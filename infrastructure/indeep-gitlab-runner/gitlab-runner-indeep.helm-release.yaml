@@ -68,5 +68,5 @@ spec:
           #    BucketName = "gitlab-cache"
           #    BucketLocation = "us-east-1"
           #    AuthenticationType = "access-key"
-      secret: gitlab-runner-rees46-ru
+      secret: gitlab-runner-indeep-secret
     terminationGracePeriodSeconds: 3600
