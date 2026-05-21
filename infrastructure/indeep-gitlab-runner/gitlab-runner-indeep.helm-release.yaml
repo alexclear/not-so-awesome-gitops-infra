@@ -1,0 +1,72 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: gitlab-runner-indeep
+  namespace: flux-system
+spec:
+  interval: 5m
+  targetNamespace: gitlab-runner-indeep
+  releaseName: gitlab-runner-indeep
+  chart:
+    spec:
+      chart: gitlab-runner
+      version: "0.86.0"
+      sourceRef:
+        kind: HelmRepository
+        name: gitlab
+        namespace: flux-system
+      interval: 1m
+  install:
+    createNamespace: true
+    crds: Create
+  upgrade:
+    crds: CreateReplace
+  values:
+    checkInterval: 10
+    concurrent: 3
+    gitlabUrl: https://gitlab.com/
+    imagePullPolicy: IfNotPresent
+    logFormat: json
+    logLevel: info
+    metrics:
+      enabled: true
+      port: 9252
+      portName: metrics
+      serviceMonitor:
+        enabled: false
+    rbac:
+      create: true
+      rules:
+      - resources: ["pods", "secrets", "configmaps"]
+        verbs: ["get", "list", "watch", "create", "patch", "delete", "update"]
+      - apiGroups: [""]
+        resources: ["pods/exec", "pods/attach"]
+        verbs: ["create", "patch", "delete"]
+      clusterWideAccess: false
+      podSecurityPolicy:
+        enabled: false
+        resourceNames:
+        - gitlab-runner
+    resources:
+      limits:
+        cpu: 500m
+        memory: 2048Mi
+      requests:
+        cpu: 100m
+        memory: 128Mi
+    runners:
+      config: |
+        [[runners]]
+          [runners.kubernetes]
+            image = "ubuntu:22.04"
+          #[runners.cache]
+          #  Type = "s3"
+          #  Path = ""
+          #  Shared = true
+          #  [runners.cache.s3]
+          #    ServerAddress = "aeka9ufu.tenpsyc.site"
+          #    BucketName = "gitlab-cache"
+          #    BucketLocation = "us-east-1"
+          #    AuthenticationType = "access-key"
+      secret: gitlab-runner-rees46-ru
+    terminationGracePeriodSeconds: 3600
