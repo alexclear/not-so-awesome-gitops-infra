@@ -1,0 +1,94 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: indeep
+  namespace: flux-system
+spec:
+  interval: 5m
+  targetNamespace: indeep
+  releaseName: indeep
+  chart:
+    spec:
+      chart: deploy/helm/indeep/
+      version: "0.1.0"
+      sourceRef:
+        kind: GitRepository
+        name: indeep
+        namespace: flux-system
+      interval: 1m
+  install:
+    createNamespace: false
+    crds: Create
+  upgrade:
+    crds: CreateReplace
+  values:
+    api:
+      enabled: true
+      image:
+        repository: registry.gitlab.com/indeep-group/indeep-project/api
+        tag: "v0.1.0"
+        pullPolicy: IfNotPresent
+
+      replicaCount: 2
+
+      service:
+        type: ClusterIP
+        port: 80
+        targetPort: 8080
+
+      ingress:
+        enabled: true
+        className: "nginx"
+        annotations:
+          cert-manager.io/cluster-issuer: local-root-ca-issuer
+        hosts:
+          - host: indeep.spbnix.com
+            paths:
+              - path: /
+                pathType: Prefix
+        tls:
+          - hosts:
+              - indeep.spbnix.com
+            secretName: indeep-spbnix-com-tls
+
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 1000m
+          memory: 512Mi
+
+      probes:
+        liveness:
+          path: /healthz
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readiness:
+          path: /readyz
+          initialDelaySeconds: 5
+          periodSeconds: 5
+
+      env:
+        APP_ENV: production
+        HTTP_ADDR: ":8080"
+        LOG_LEVEL: info
+        DB_HOST: indeep-rw.pg-indeep.svc.cluster.local
+        DB_PORT: "5432"
+        DB_NAME: indeep_db
+        DB_SSLMODE: disable
+        DB_USER:
+          valueFrom:
+            secretKeyRef:
+              name: indeep-db-credentials
+              key: DB_USER
+        DB_PASSWORD:
+          valueFrom:
+            secretKeyRef:
+              name: indeep-db-credentials
+              key: DB_PASSWORD
+        CSRF_SECRET:
+          valueFrom:
+            secretKeyRef:
+              name: indeep-app-secrets
+              key: CSRF_SECRET
