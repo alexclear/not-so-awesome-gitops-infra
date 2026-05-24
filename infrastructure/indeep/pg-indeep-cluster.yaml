@@ -19,7 +19,7 @@ spec:
         name: indeep-db-app-user
   enableSuperuserAccess: false
   failoverDelay: 0
-  imageName: ghcr.io/cloudnative-pg/postgresql:16.3-standard-bookworm
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.14-standard-trixie
   instances: 3
   logLevel: debug
   maxSyncReplicas: 1
