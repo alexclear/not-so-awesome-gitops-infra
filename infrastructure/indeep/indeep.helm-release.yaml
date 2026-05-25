@@ -7,15 +7,10 @@ spec:
   interval: 5m
   targetNamespace: indeep
   releaseName: indeep
-  chart:
-    spec:
-      chart: deploy/helm/indeep/
-      version: "0.1.0"
-      sourceRef:
-        kind: GitRepository
-        name: indeep
-        namespace: flux-system
-      interval: 1m
+  chartRef:
+    kind: OCIRepository
+    name: indeep-chart
+    namespace: flux-system
   install:
     createNamespace: false
     crds: Create

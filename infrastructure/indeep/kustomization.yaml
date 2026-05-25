@@ -7,5 +7,6 @@ resources:
   - pg-indeep-app-user.externalsecret.yaml
   - indeep-db-credentials.externalsecret.yaml
   - indeep-app-secrets.externalsecret.yaml
-  - indeep-source.gitrepository.yaml
+  - spbnix-registry-readonly.externalsecret.yaml
+  - indeep-chart.ocirepository.yaml
   - indeep.helm-release.yaml

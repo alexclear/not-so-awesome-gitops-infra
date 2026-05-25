@@ -1,0 +1,15 @@
+apiVersion: source.toolkit.fluxcd.io/v1beta2
+kind: OCIRepository
+metadata:
+  name: indeep-chart
+  namespace: flux-system
+spec:
+  interval: 5m
+  url: oci://registry.spbnix.com/indeep/indeep
+  ref:
+    tag: 0.5.0
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+  secretRef:
+    name: spbnix-registry-readonly

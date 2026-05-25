@@ -11,8 +11,9 @@ InDeep is a web application deployed via GitOps using FluxCD.
 | Namespace | `indeep` (workload) / `flux-system` (HelmRelease) |
 | Domain | `https://indeep.spbnix.com` |
 | Controller | Flux (HelmRelease) |
-| Chart Source | `https://gitlab.com/indeep-group/indeep-project` at `deploy/helm/indeep/` |
-| Chart Version | `0.1.0` |
+| Chart Source | `oci://registry.spbnix.com/indeep/indeep` |
+| Chart Version | `0.5.0` |
+| Source Controller Object | `OCIRepository/flux-system/indeep-chart` |
 | App Version | `0.1.0` |
 
 ## Container Image
@@ -102,23 +103,19 @@ Resources must be reconciled in this order (Kustomize does not guarantee operati
 5. **App secrets ExternalSecret**: `indeep-app-secrets.externalsecret.yaml`
    - Wait until `indeep-app-secrets` Secret exists in `indeep`
    - Verify: `kubectl get secret indeep-app-secrets -n indeep`
-6. **GitRepository**: `indeep-source.gitrepository.yaml` (fetches chart)
+6. **OCIRepository**: `indeep-chart.ocirepository.yaml` (fetches chart from OCI registry)
 7. **HelmRelease**: `indeep.helm-release.yaml`
 
 **Important**: The CNPG cluster references `indeep-db-app-user` during bootstrap. If the Secret does not exist, CNPG will fail to initialize the database.
 
-## Flux GitRepository
-
-The GitRepository fetches the InDeep chart from the public GitLab repository:
-- URL: `https://gitlab.com/indeep-group/indeep-project`
-- Branch: `main`
-- No authentication required for public repo
-
 ## Flux Verification Commands
 
 ```sh
-# Check sources
-flux get sources git -A | grep indeep
+# Check OCI sources
+flux get sources oci -A | grep indeep
+
+# Describe OCIRepository
+kubectl describe ocirepository indeep-chart -n flux-system
 
 # Check HelmReleases (HelmRelease is in flux-system, not indeep)
 flux get helmreleases -A | grep indeep
@@ -279,3 +276,11 @@ vault kv put secret/indeep-db-app-user \
 # Create secret for InDeep app (CSRF_SECRET only - DB credentials come from indeep-db-app-user)
 vault kv put secret/indeep-app-secrets \
   CSRF_SECRET="<random-secret>"
+
+# Create registry credentials for OCI Helm chart pull
+# Use a robot account or read-only credentials for registry.spbnix.com
+vault kv put secret/spbnix-registry-readonly \
+  username="<registry-user-or-robot>" \
+  password="<registry-password-or-token>"
+
+# Note: The ExternalSecret uses key "spbnix-registry-readonly" (no "secret/" prefix)
