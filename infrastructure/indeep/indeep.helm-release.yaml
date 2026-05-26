@@ -8,6 +8,7 @@ spec:
   targetNamespace: indeep
   releaseName: indeep
   chartRef:
+    apiVersion: source.toolkit.fluxcd.io/v1beta2
     kind: OCIRepository
     name: indeep-chart
     namespace: flux-system
