@@ -21,7 +21,7 @@ spec:
     api:
       enabled: true
       image:
-        repository: registry.gitlab.com/indeep-group/indeep-project/api
+        repository: registry.spbnix.com/indeep/api
         tag: "main"
         pullPolicy: IfNotPresent
 
