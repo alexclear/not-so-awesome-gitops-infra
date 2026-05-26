@@ -22,7 +22,7 @@ spec:
       enabled: true
       image:
         repository: registry.gitlab.com/indeep-group/indeep-project/api
-        tag: "v0.1.0"
+        tag: "main"
         pullPolicy: IfNotPresent
 
       replicaCount: 2
