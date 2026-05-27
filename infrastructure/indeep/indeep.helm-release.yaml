@@ -83,6 +83,11 @@ spec:
       extraEnv:
         - name: BIND_ADDRESS
           value: "0.0.0.0:8080"
+        - name: CSRF_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: indeep-app-secrets
+              key: CSRF_SECRET
 
       env:
         APP_ENV: production
