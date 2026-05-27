@@ -40,7 +40,7 @@ spec:
         hosts:
           - host: indeep.spbnix.com
             paths:
-              - path: /
+              - path: /api
                 pathType: Prefix
         tls:
           - hosts:
@@ -88,3 +88,50 @@ spec:
             secretKeyRef:
               name: indeep-app-secrets
               key: CSRF_SECRET
+
+    frontend:
+      enabled: true
+      image:
+        repository: registry.spbnix.com/indeep/frontend
+        tag: "main"
+        pullPolicy: IfNotPresent
+
+      replicaCount: 1
+
+      service:
+        type: ClusterIP
+        port: 80
+        targetPort: 80
+
+      probes:
+        liveness:
+          path: /
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readiness:
+          path: /
+          initialDelaySeconds: 5
+          periodSeconds: 5
+
+      ingress:
+        enabled: true
+        className: "nginx"
+        annotations:
+          cert-manager.io/cluster-issuer: local-root-ca-issuer
+        hosts:
+          - host: indeep.spbnix.com
+            paths:
+              - path: /
+                pathType: Prefix
+        tls:
+          - hosts:
+              - indeep.spbnix.com
+            secretName: indeep-spbnix-com-tls
+
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 1000m
+          memory: 512Mi
