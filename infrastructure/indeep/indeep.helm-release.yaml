@@ -92,21 +92,6 @@ spec:
         DB_PORT: "5432"
         DB_NAME: indeep_db
         DB_SSLMODE: disable
-        DB_USER:
-          valueFrom:
-            secretKeyRef:
-              name: indeep-db-credentials
-              key: DB_USER
-        DB_PASSWORD:
-          valueFrom:
-            secretKeyRef:
-              name: indeep-db-credentials
-              key: DB_PASSWORD
-        CSRF_SECRET:
-          valueFrom:
-            secretKeyRef:
-              name: indeep-app-secrets
-              key: CSRF_SECRET
         # SMTP configuration for email verification
         # Mailpit SMTP capture: ClusterIP service in same namespace
         SMTP_HOST: indeep-mailpit
