@@ -35,10 +35,6 @@ spec:
           value: "1025"
         - name: MP_HTTP_PORT
           value: "8025"
-        # Disable auth for SMTP (capture-only mode)
-        # UI access is protected via ingress basic-auth
-        - name: MP_SMTP_AUTH
-          value: "none"
         resources:
           requests:
             cpu: 50m
