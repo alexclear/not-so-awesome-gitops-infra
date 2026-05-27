@@ -24,7 +24,7 @@ spec:
       image:
         repository: registry.spbnix.com/indeep/indeep-migrator
         tag: main
-        pullPolicy: IfNotPresent
+        pullPolicy: Always
     global:
       imagePullSecrets:
         - name: harbor-secret
