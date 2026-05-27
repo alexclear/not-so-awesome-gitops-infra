@@ -18,6 +18,13 @@ spec:
   upgrade:
     crds: CreateReplace
   values:
+    migrations:
+      enabled: true
+      hookDeletePolicy: before-hook-creation
+      image:
+        repository: docker.io/migrate/migrate
+        tag: v4.18.3
+        pullPolicy: IfNotPresent
     global:
       imagePullSecrets:
         - name: harbor-secret
