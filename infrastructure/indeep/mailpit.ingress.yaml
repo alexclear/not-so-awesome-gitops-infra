@@ -17,13 +17,13 @@ spec:
   ingressClassName: nginx
   tls:
   - hosts:
-    - mailpit.indeep.spbnix.com
-    secretName: mailpit-spbnix-com-tls
+    - indeep.spbnix.com
+    secretName: indeep-spbnix-com-tls
   rules:
-  - host: mailpit.indeep.spbnix.com
+  - host: indeep.spbnix.com
     http:
       paths:
-      - path: /
+      - path: /mailpit
         pathType: Prefix
         backend:
           service:

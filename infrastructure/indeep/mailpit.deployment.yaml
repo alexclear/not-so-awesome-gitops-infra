@@ -35,6 +35,8 @@ spec:
           value: "1025"
         - name: MP_HTTP_PORT
           value: "8025"
+        - name: MP_WEBROOT
+          value: "/mailpit/"
         resources:
           requests:
             cpu: 50m
