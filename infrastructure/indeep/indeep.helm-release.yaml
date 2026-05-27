@@ -20,7 +20,7 @@ spec:
   values:
     migrations:
       enabled: true
-      hookDeletePolicy: before-hook-creation
+      includeConfigMap: false
       image:
         repository: registry.spbnix.com/indeep/indeep-migrator
         tag: main
@@ -31,6 +31,10 @@ spec:
 
     api:
       enabled: true
+      databaseSecret:
+        existingSecret: indeep-db-credentials
+        userKey: DB_USER
+        passwordKey: DB_PASSWORD
       image:
         repository: registry.spbnix.com/indeep/api
         tag: "main"
