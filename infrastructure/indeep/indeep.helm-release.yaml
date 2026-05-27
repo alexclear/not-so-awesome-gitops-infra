@@ -22,8 +22,8 @@ spec:
       enabled: true
       hookDeletePolicy: before-hook-creation
       image:
-        repository: docker.io/migrate/migrate
-        tag: v4.18.3
+        repository: registry.spbnix.com/indeep/indeep-migrator
+        tag: main
         pullPolicy: IfNotPresent
     global:
       imagePullSecrets:
