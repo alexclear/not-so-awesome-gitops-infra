@@ -107,6 +107,13 @@ spec:
             secretKeyRef:
               name: indeep-app-secrets
               key: CSRF_SECRET
+        # SMTP configuration for email verification
+        # Mailpit SMTP capture: ClusterIP service in same namespace
+        SMTP_HOST: indeep-mailpit
+        SMTP_PORT: "1025"
+        SMTP_FROM_ADDRESS: noreply@indeep.info
+        # PUBLIC_BASE_URL must be set for verification links to work correctly
+        PUBLIC_BASE_URL: https://indeep.spbnix.com
 
     frontend:
       enabled: true

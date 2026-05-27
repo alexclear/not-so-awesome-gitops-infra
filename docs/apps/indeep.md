@@ -66,6 +66,55 @@ The app receives structured DB environment variables (no DATABASE_URL):
 | `DB_USER` | From `indeep-db-credentials` Secret |
 | `DB_PASSWORD` | From `indeep-db-credentials` Secret |
 
+## SMTP / Mailpit Configuration
+
+InDeep uses Mailpit as an internal SMTP capture service for development and testing of email functionality.
+
+| Environment Variable | Value |
+|---------------------|-------|
+| `SMTP_HOST` | `indeep-mailpit` (ClusterIP service) |
+| `SMTP_PORT` | `1025` |
+| `SMTP_FROM_ADDRESS` | `noreply@indeep.info` |
+| `PUBLIC_BASE_URL` | `https://indeep.spbnix.com` |
+
+### Mailpit Components
+
+| Component | Type | Details |
+|-----------|------|---------|
+| `indeep-mailpit` Deployment | Deployment | SMTP capture on port 1025, HTTP UI on port 8025 |
+| `indeep-mailpit` Service | ClusterIP | Ports: 1025 (SMTP), 8025 (HTTP) |
+| `indeep-mailpit` Ingress | nginx + basic-auth | `mailpit.indeep.spbnix.com` with htpasswd protection |
+
+### Mailpit Security
+
+- **SMTP port 1025**: ClusterIP only, internal-only access from InDeep API
+- **HTTP port 8025**: Exposed only through nginx ingress with basic-auth
+- **No public SMTP exposure**: SMTP is not accessible from outside the cluster
+- **htpasswd authentication**: UI access requires credentials stored in Vault
+
+### Vault Setup for Mailpit Auth
+
+```sh
+# Generate htpasswd entry:
+htpasswd -nb admin '<your-password>'
+
+# Store in Vault (use the full htpasswd line):
+vault kv put secret/mailpit-basic-auth auth="admin:$apr1$..."
+```
+
+### Mailpit Verification
+
+```sh
+# Check Mailpit deployment
+kubectl -n indeep get deploy,svc,ingress | grep mailpit
+
+# Check Mailpit logs
+kubectl -n indeep logs deploy/indeep-mailpit --tail=50
+
+# Check if API receives SMTP env
+kubectl -n indeep exec deploy/indeep-api -- env | grep -E '^SMTP_|^PUBLIC_BASE_URL'
+```
+
 ## Database
 
 - PostgreSQL 16+ required
@@ -282,5 +331,11 @@ vault kv put secret/indeep-app-secrets \
 vault kv put secret/spbnix-registry-readonly \
   username="<registry-user-or-robot>" \
   password="<registry-password-or-token>"
+
+# Create Mailpit basic-auth credentials for UI access
+# Generate htpasswd: htpasswd -nb admin '<password>'
+# Store the full htpasswd line (e.g., "admin:$apr1$H6uskkkW$IgXLP6ewTrSuBkTrqE8wj/")
+vault kv put secret/mailpit-basic-auth \
+  auth="admin:\$apr1\$..."
 
 # Note: The ExternalSecret uses key "spbnix-registry-readonly" (no "secret/" prefix)

@@ -1,0 +1,32 @@
+# Ingress for Mailpit web UI with basic-auth protection
+# SMTP port 1025 is NOT exposed - only HTTP UI through authenticated ingress
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: indeep-mailpit
+  namespace: indeep
+  labels:
+    app.kubernetes.io/name: indeep-mailpit
+    app.kubernetes.io/part-of: indeep
+  annotations:
+    cert-manager.io/cluster-issuer: local-root-ca-issuer
+    nginx.ingress.kubernetes.io/auth-type: basic
+    nginx.ingress.kubernetes.io/auth-secret: mailpit-basic-auth
+    nginx.ingress.kubernetes.io/auth-realm: "InDeep Mailpit"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - mailpit.indeep.spbnix.com
+    secretName: mailpit-spbnix-com-tls
+  rules:
+  - host: mailpit.indeep.spbnix.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: indeep-mailpit
+            port:
+              number: 8025

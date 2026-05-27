@@ -9,4 +9,10 @@ resources:
   - indeep-app-secrets.externalsecret.yaml
   - spbnix-registry-readonly.externalsecret.yaml
   - indeep-chart.ocirepository.yaml
+  # Mailpit SMTP capture service
+  - mailpit-basic-auth.externalsecret.yaml
+  - mailpit.deployment.yaml
+  - mailpit.service.yaml
+  - mailpit.ingress.yaml
+  # InDeep application
   - indeep.helm-release.yaml

@@ -1,0 +1,48 @@
+# Mailpit SMTP capture service for InDeep
+# SMTP is ClusterIP-only, not exposed publicly
+# HTTP/UI is exposed only through authenticated ingress
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indeep-mailpit
+  namespace: indeep
+  labels:
+    app.kubernetes.io/name: indeep-mailpit
+    app.kubernetes.io/part-of: indeep
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: indeep-mailpit
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: indeep-mailpit
+        app.kubernetes.io/part-of: indeep
+    spec:
+      containers:
+      - name: mailpit
+        image: axllent/mailpit:latest
+        ports:
+        - name: smtp
+          containerPort: 1025
+          protocol: TCP
+        - name: http
+          containerPort: 8025
+          protocol: TCP
+        env:
+        - name: MP_SMTP_PORT
+          value: "1025"
+        - name: MP_HTTP_PORT
+          value: "8025"
+        # Disable auth for SMTP (capture-only mode)
+        # UI access is protected via ingress basic-auth
+        - name: MP_SMTP_AUTH
+          value: "none"
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi

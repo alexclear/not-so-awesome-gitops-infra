@@ -1,0 +1,24 @@
+# Service for Mailpit SMTP capture
+# SMTP port 1025: ClusterIP only, internal-only access
+# HTTP port 8025: ClusterIP only, accessed via authenticated ingress
+apiVersion: v1
+kind: Service
+metadata:
+  name: indeep-mailpit
+  namespace: indeep
+  labels:
+    app.kubernetes.io/name: indeep-mailpit
+    app.kubernetes.io/part-of: indeep
+spec:
+  type: ClusterIP
+  ports:
+  - name: smtp
+    port: 1025
+    targetPort: 1025
+    protocol: TCP
+  - name: http
+    port: 8025
+    targetPort: 8025
+    protocol: TCP
+  selector:
+    app.kubernetes.io/name: indeep-mailpit
