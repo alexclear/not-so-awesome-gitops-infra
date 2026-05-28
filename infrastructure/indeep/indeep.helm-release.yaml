@@ -23,7 +23,7 @@ spec:
       includeConfigMap: false
       image:
         repository: registry.spbnix.com/indeep/indeep-migrator
-        tag: main
+        tag: "93eeaba3"
         pullPolicy: Always
     global:
       imagePullSecrets:
@@ -37,7 +37,7 @@ spec:
         passwordKey: DB_PASSWORD
       image:
         repository: registry.spbnix.com/indeep/api
-        tag: "6a0ac190"
+        tag: "93eeaba3"
         pullPolicy: Always
 
       replicaCount: 2
@@ -109,7 +109,7 @@ spec:
       enabled: true
       image:
         repository: registry.spbnix.com/indeep/frontend
-        tag: "main"
+        tag: "93eeaba3"
         pullPolicy: Always
 
       replicaCount: 1
