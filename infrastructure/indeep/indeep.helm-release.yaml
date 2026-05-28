@@ -37,7 +37,7 @@ spec:
         passwordKey: DB_PASSWORD
       image:
         repository: registry.spbnix.com/indeep/api
-        tag: "main"
+        tag: "6a0ac190"
         pullPolicy: Always
 
       replicaCount: 2
