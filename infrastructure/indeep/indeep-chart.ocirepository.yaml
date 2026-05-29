@@ -7,7 +7,7 @@ spec:
   interval: 5m
   url: oci://registry.spbnix.com/indeep/indeep
   ref:
-    tag: 0.20.0
+    tag: 0.24.0
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
