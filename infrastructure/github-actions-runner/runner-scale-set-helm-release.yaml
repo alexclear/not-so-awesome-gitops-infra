@@ -1,0 +1,41 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: spbnix-k8s-runner-scale-set
+  namespace: flux-system
+spec:
+  interval: 5m
+  targetNamespace: github-actions-runner
+  releaseName: spbnix-k8s
+  chartRef:
+    kind: OCIRepository
+    name: arc-runner-scale-set
+    namespace: flux-system
+  install:
+    createNamespace: true
+    crds: Create
+  upgrade:
+    crds: CreateReplace
+  values:
+    githubConfigUrl: https://github.com/alexclear
+    githubConfigSecret: github-runner-auth
+    runnerScaleSetName: spbnix-k8s
+    minRunners: 0
+    maxRunners: 2
+    runnerGroup: "Default"
+    # No DinD container mode is configured.
+    # No host Docker socket is mounted by this repo.
+    # Simple resources for the runner pod
+    resources:
+      limits:
+        cpu: "1"
+        memory: 512Mi
+      requests:
+        cpu: "250m"
+        memory: 256Mi
+    # Environment variables for runner
+    env:
+      - name: RUNNER_NAME_PREFIX
+        value: "spbnix-k8s-runner"
+      - name: DISABLE_AUTOMATIC_DOCKER_PROXY_DOWNLOAD
+        value: "false"

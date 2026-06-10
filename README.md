@@ -39,6 +39,7 @@ This repository standardizes several reusable platform primitives:
 - Observability via Prometheus/Grafana, VictoriaMetrics, VictoriaLogs, Vector, and related exporters.
 - Load balancer IP management via MetalLB.
 - Storage experiments and backends via Rook/Ceph and Vitastor.
+- Self-hosted GitHub Actions runners via Actions Runner Controller.
 
 ## Repository doctrine
 
