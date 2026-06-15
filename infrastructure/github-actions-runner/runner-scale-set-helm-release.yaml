@@ -22,7 +22,7 @@ spec:
   upgrade:
     crds: CreateReplace
   values:
-    githubConfigUrl: https://github.com/alexclear
+    githubConfigUrl: https://github.com/s1onique/k9b
     githubConfigSecret: github-runner-auth
     runnerScaleSetName: spbnix-k8s
     minRunners: 0
