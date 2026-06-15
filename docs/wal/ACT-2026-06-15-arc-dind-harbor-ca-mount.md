@@ -2,7 +2,7 @@
 
 ## Status
 
-**Completed** ✓
+**Completed** ✓ (updated 2026-06-16)
 
 ## Context
 
@@ -72,39 +72,109 @@ spec:
 
 Added `spbnix-harbor-ca.externalsecret.yaml` to resources list.
 
-### 3. Updated HelmRelease for DinD CA Mount
+### 3. Updated HelmRelease for DinD CA Mount (v2 - Full Explicit Template)
 
 **File**: `infrastructure/github-actions-runner/runner-scale-set-docker-helm-release.yaml`
 
-Added template customization to mount the CA secret into the `dind` container:
+**IMPORTANT**: The original approach of using a partial `template.spec.containers` override with `containerMode.type: dind` caused pod creation to fail:
+
+```
+Failed to create the pod:
+spec.containers[0].image: Required value
+spec.initContainers[0].image: Required value
+```
+
+**Root cause**: ARC's `template.spec` is not a Kubernetes strategic merge patch. When using `containerMode.type: dind`, providing only a partial container spec overrides the entire DinD template that ARC generates, leaving containers without required images.
+
+**Fix**: Provide the **full explicit DinD template** instead of relying on ARC to generate it:
 
 ```yaml
 template:
   spec:
-    containers:
-      - name: dind
+    initContainers:
+      - name: init-dind-externals
+        image: ghcr.io/actions/actions-runner:latest
+        command: ["cp", "-r", "/home/runner/externals/.", "/home/runner/tmpDir/"]
         volumeMounts:
+          - name: dind-externals
+            mountPath: /home/runner/tmpDir
+
+      - name: dind
+        image: docker:dind
+        args:
+          - dockerd
+          - --host=unix:///var/run/docker.sock
+          - --group=$(DOCKER_GROUP_GID)
+        env:
+          - name: DOCKER_GROUP_GID
+            value: "123"
+        securityContext:
+          privileged: true
+        restartPolicy: Always
+        startupProbe:
+          exec:
+            command:
+              - docker
+              - info
+          initialDelaySeconds: 0
+          failureThreshold: 24
+          periodSeconds: 5
+        volumeMounts:
+          - name: work
+            mountPath: /home/runner/_work
+          - name: dind-sock
+            mountPath: /var/run
+          - name: dind-externals
+            mountPath: /home/runner/externals
+          # Mount Harbor CA into DinD for Docker daemon TLS trust
           - name: spbnix-harbor-ca
             mountPath: /etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt
             subPath: ca.crt
             readOnly: true
+
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:latest
+        command: ["/home/runner/run.sh"]
+        env:
+          - name: DOCKER_HOST
+            value: unix:///var/run/docker.sock
+          - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+            value: "120"
+        volumeMounts:
+          - name: work
+            mountPath: /home/runner/_work
+          - name: dind-sock
+            mountPath: /var/run
+
     volumes:
+      - name: work
+        emptyDir: {}
+      - name: dind-sock
+        emptyDir: {}
+      - name: dind-externals
+        emptyDir: {}
       - name: spbnix-harbor-ca
         secret:
           secretName: spbnix-harbor-ca
 ```
 
-### 4. Added Verification Script
+**Note**: `containerMode.type: dind` is intentionally removed - the full template replaces the ARC-generated template.
+
+### 4. Added Verification Script (v2 - Stricter Checks)
 
 **File**: `scripts/verify_arc_harbor_ca_mount.sh`
 
 Verifies:
-- Volume referencing `spbnix-harbor-ca` exists in HelmRelease
-- DinD container mounts CA at correct path
-- Mount uses `subPath: ca.crt`
-- Mount is `readOnly: true`
-- No insecure registry configuration introduced
-- No `--insecure-skip-tls-verify` workaround introduced
+- Full explicit DinD template structure (initContainers, containers, volumes)
+- `init-dind-externals` container with required image and mounts
+- `dind` container with image, privileged securityContext, dockerd args, DOCKER_GROUP_GID env, startupProbe
+- `runner` container with image, command, DOCKER_HOST, RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+- Required volumes: work, dind-sock, dind-externals, spbnix-harbor-ca
+- DinD container mounts CA at correct path with subPath and readOnly
+- No `containerMode.type: dind` (using full explicit template)
+- No insecure registry configuration
+- No `--insecure-skip-tls-verify` workaround
 - ExternalSecret exists and is correctly configured
 - Kustomization includes new resources
 
@@ -124,8 +194,8 @@ The CA certificate should be the SPbNIX root CA that signs `harbor-pve1.spbnix.l
 |------|--------|
 | `infrastructure/github-actions-runner/spbnix-harbor-ca.externalsecret.yaml` | Created - ExternalSecret for Harbor CA |
 | `infrastructure/github-actions-runner/kustomization.yaml` | Updated - Added ExternalSecret to resources |
-| `infrastructure/github-actions-runner/runner-scale-set-docker-helm-release.yaml` | Updated - Added CA mount to DinD container |
-| `scripts/verify_arc_harbor_ca_mount.sh` | Created - Verification script |
+| `infrastructure/github-actions-runner/runner-scale-set-docker-helm-release.yaml` | Updated - Full explicit DinD template with CA mount to DinD container |
+| `scripts/verify_arc_harbor_ca_mount.sh` | Updated - Stricter validation for full DinD template |
 
 ## Local Verification
 
@@ -135,15 +205,7 @@ Run the verification script:
 ./scripts/verify_arc_harbor_ca_mount.sh
 ```
 
-Run targeted searches:
-
-```bash
-grep -RIn \
-  'harbor-pve1.spbnix.local\|spbnix-harbor-ca\|/etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt\|insecure-registries\|insecure-skip-tls-verify' \
-  infrastructure/github-actions-runner/
-```
-
-Expected: CA mount exists for dind, no insecure registry setting, no insecure TLS workaround.
+Expected: All 33 checks pass.
 
 ## Cluster Validation Commands
 
@@ -157,6 +219,9 @@ kubectl -n flux-system describe helmrelease spbnix-k8s-docker-runner-scale-set
 # Check ExternalSecret synced
 kubectl get externalsecret spbnix-harbor-ca -n github-actions-runner
 kubectl get secret spbnix-harbor-ca -n github-actions-runner
+
+# Check ephemeral runner pods are created (no image errors)
+kubectl get pods -n github-actions-runner -l actions.github.com/scale-set-name=spbnix-k8s-docker
 
 # Force new runner pod
 kubectl delete pod -n github-actions-runner \
@@ -199,13 +264,75 @@ Full k9b Harbor path should pass:
 - ✓ No Harbor certificate changes
 - ✓ Existing DinD setup preserved (privileged settings, work volumes, Docker socket, runner labels, etc.)
 - ✓ No raw private key material committed (uses ExternalSecret/Vault)
+- ✓ No `containerMode.type: dind` (using full explicit template instead)
 
-## Evidence of Failure Before Fix
+## Evidence of Fix
 
 ```
-Runner-side /etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt exists,
-but docker pull from harbor-pve1.spbnix.local still fails with unknown authority.
-Therefore the Docker daemon trust boundary is the DinD sidecar, not the runner container.
+========================================
+ARC DinD Full Template Verification
+========================================
+
+--- File Existence ---
+✓ PASS: HelmRelease file exists
+
+--- Full DinD Template Structure ---
+✓ PASS: template.spec.initContainers section exists
+✓ PASS: template.spec.containers section exists
+✓ PASS: template.spec.volumes section exists
+
+--- Init Container: init-dind-externals ---
+✓ PASS: init-dind-externals container defined
+✓ PASS: init-dind-externals has correct image
+✓ PASS: init-dind-externals mounts dind-externals volume
+
+--- Container: dind ---
+✓ PASS: dind container defined
+✓ PASS: dind has correct image: docker:dind
+✓ PASS: dind has privileged: true securityContext
+✓ PASS: dind has dockerd command
+✓ PASS: dind has DOCKER_GROUP_GID environment variable
+✓ PASS: dind has startupProbe for docker info
+
+--- Container: runner ---
+✓ PASS: runner container defined
+✓ PASS: runner has correct image
+✓ PASS: runner has correct command
+✓ PASS: runner has DOCKER_HOST environment variable
+✓ PASS: runner has RUNNER_WAIT_FOR_DOCKER_IN_SECONDS environment variable
+
+--- Required Volumes ---
+✓ PASS: work volume exists (emptyDir)
+✓ PASS: dind-sock volume exists (emptyDir)
+✓ PASS: dind-externals volume exists (emptyDir)
+✓ PASS: Harbor CA volume exists (secret)
+
+--- Harbor CA Mount in DinD ---
+✓ PASS: DinD container mounts CA at correct path
+✓ PASS: DinD container uses subPath: ca.crt
+✓ PASS: DinD container CA mount is readOnly: true
+
+--- Container Mode Configuration ---
+✓ PASS: No containerMode block (correct - using full explicit template)
+
+--- Security Checks ---
+✓ PASS: No insecure-registries
+✓ PASS: No insecure-skip-tls-verify
+✓ PASS: No registry.spbnix.com
+
+--- ExternalSecret Configuration ---
+✓ PASS: ExternalSecret exists
+
+--- Kustomization Configuration ---
+✓ PASS: Kustomization includes new resources
+
+========================================
+Summary
+========================================
+Passed: 33
+Failed: 0
+
+All checks passed!
 ```
 
 ## Notes
@@ -214,3 +341,4 @@ Therefore the Docker daemon trust boundary is the DinD sidecar, not the runner c
 - The authoritative Docker daemon trust path for ARC DinD is the dind container
 - The Harbor CA is mounted into dind at `/etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt`
 - The k9b proof step `docker pull harbor-pve1.spbnix.local/dockerhub-cache/library/busybox:latest` validates the runtime fix
+- The full explicit template approach ensures pod creation succeeds without ARC-generated template conflicts

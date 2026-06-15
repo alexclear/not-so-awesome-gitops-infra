@@ -28,9 +28,6 @@ spec:
     minRunners: 0
     maxRunners: 2
     runnerGroup: "Default"
-    # DinD container mode for Docker-in-Docker workloads (image builds, etc.)
-    containerMode:
-      type: dind
     # Resources for the runner pod - slightly more generous for Docker workloads
     resources:
       limits:
@@ -45,18 +42,80 @@ spec:
         value: "spbnix-k8s-docker-runner"
       - name: DISABLE_AUTOMATIC_DOCKER_PROXY_DOWNLOAD
         value: "false"
-    # Template customization to mount Harbor CA into DinD sidecar
+    # Full explicit DinD template (required when using containerMode.type: dind)
+    # This is NOT a strategic merge patch - the entire template.spec must be provided
+    # When containerMode is used, template.spec becomes the runner pod spec that ARC configures
     template:
       spec:
-        containers:
-          # Mount Harbor CA into the dind sidecar for Docker daemon TLS trust
-          - name: dind
+        initContainers:
+          # Initialize Docker externals (binfmt, etc.)
+          - name: init-dind-externals
+            image: ghcr.io/actions/actions-runner:latest
+            command: ["cp", "-r", "/home/runner/externals/.", "/home/runner/tmpDir/"]
             volumeMounts:
+              - name: dind-externals
+                mountPath: /home/runner/tmpDir
+
+          # DinD sidecar container (Docker daemon)
+          - name: dind
+            image: docker:dind
+            args:
+              - dockerd
+              - --host=unix:///var/run/docker.sock
+              - --group=$(DOCKER_GROUP_GID)
+            env:
+              - name: DOCKER_GROUP_GID
+                value: "123"
+            securityContext:
+              privileged: true
+            restartPolicy: Always
+            startupProbe:
+              exec:
+                command:
+                  - docker
+                  - info
+              initialDelaySeconds: 0
+              failureThreshold: 24
+              periodSeconds: 5
+            volumeMounts:
+              - name: work
+                mountPath: /home/runner/_work
+              - name: dind-sock
+                mountPath: /var/run
+              - name: dind-externals
+                mountPath: /home/runner/externals
+              # Mount Harbor CA into DinD for Docker daemon TLS trust
               - name: spbnix-harbor-ca
                 mountPath: /etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt
                 subPath: ca.crt
                 readOnly: true
+
+        containers:
+          # Runner container that executes GitHub Actions workflow steps
+          - name: runner
+            image: ghcr.io/actions/actions-runner:latest
+            command: ["/home/runner/run.sh"]
+            env:
+              - name: DOCKER_HOST
+                value: unix:///var/run/docker.sock
+              - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+                value: "120"
+            volumeMounts:
+              - name: work
+                mountPath: /home/runner/_work
+              - name: dind-sock
+                mountPath: /var/run
+
         volumes:
+          # Ephemeral working directory
+          - name: work
+            emptyDir: {}
+          # Docker socket for DinD communication
+          - name: dind-sock
+            emptyDir: {}
+          # Docker binaries and tools
+          - name: dind-externals
+            emptyDir: {}
           # Secret containing the SPbNIX Harbor CA certificate
           - name: spbnix-harbor-ca
             secret:

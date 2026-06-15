@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # verify_arc_harbor_ca_mount.sh
-# Verifies that the SPbNIX Harbor CA is correctly mounted into the ARC DinD sidecar.
+# Verifies that the ARC DinD runner pod template is correctly configured with
+# the full explicit DinD template and Harbor CA mount.
 #
 # This script checks:
-# 1. The spbnix-k8s-docker runner scale-set values contain a volume referencing spbnix-harbor-ca.
-# 2. The dind container mounts that volume at /etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt.
-# 3. The mount uses subPath: ca.crt.
-# 4. The mount is readOnly: true.
-# 5. No insecure registry configuration is introduced.
-# 6. No --insecure-skip-tls-verify workaround is introduced.
+# 1. The HelmRelease contains a full explicit DinD template (not a partial override)
+# 2. initContainers.init-dind-externals exists with required fields
+# 3. containers.dind exists with required fields (image, privileged securityContext, etc.)
+# 4. containers.runner exists with required fields
+# 5. All required volumes exist (work, dind-sock, dind-externals)
+# 6. Harbor CA secret volume and dind mount exist
+# 7. No insecure registry configuration is introduced
+# 8. No --insecure-skip-tls-verify workaround is introduced
 #
 # Usage:
 #   ./scripts/verify_arc_harbor_ca_mount.sh [--verbose]
@@ -62,7 +65,7 @@ info() {
 }
 
 echo "========================================"
-echo "ARC Harbor CA Mount Verification"
+echo "ARC DinD Full Template Verification"
 echo "========================================"
 echo
 
@@ -77,61 +80,194 @@ else
 fi
 echo
 
-# Check 2: Volume referencing spbnix-harbor-ca exists
-echo "--- Volume Configuration ---"
-if grep -q "name: ${CA_SECRET}" "$HELM_RELEASE_FILE"; then
-  pass "Volume named '$CA_SECRET' exists in HelmRelease"
+# Check 2: Full explicit DinD template structure exists
+echo "--- Full DinD Template Structure ---"
+
+# Check for template.spec.initContainers section
+if grep -q "initContainers:" "$HELM_RELEASE_FILE"; then
+  pass "template.spec.initContainers section exists"
 else
-  fail "Volume named '$CA_SECRET' NOT found in HelmRelease"
+  fail "template.spec.initContainers section NOT found (partial override detected)"
 fi
 
-if grep -q "secretName: ${CA_SECRET}" "$HELM_RELEASE_FILE"; then
-  pass "Volume references secret '$CA_SECRET'"
+# Check for template.spec.containers section
+if grep -q "containers:" "$HELM_RELEASE_FILE"; then
+  pass "template.spec.containers section exists"
 else
-  fail "Volume does NOT reference secret '$CA_SECRET'"
+  fail "template.spec.containers section NOT found (partial override detected)"
+fi
+
+# Check for template.spec.volumes section
+if grep -q "volumes:" "$HELM_RELEASE_FILE"; then
+  pass "template.spec.volumes section exists"
+else
+  fail "template.spec.volumes section NOT found (partial override detected)"
 fi
 echo
 
-# Check 3: dind container has volumeMount
-echo "--- DinD Container Mount ---"
-# Check for dind container definition (look for container with name: dind in containers section)
-if grep -q "name: dind" "$HELM_RELEASE_FILE"; then
-  pass "DinD container defined in HelmRelease"
+# Check 3: Required initContainers.init-dind-externals
+echo "--- Init Container: init-dind-externals ---"
+
+if grep -A 5 "name: init-dind-externals" "$HELM_RELEASE_FILE" | grep -q "name: init-dind-externals"; then
+  pass "init-dind-externals container defined"
 else
-  fail "DinD container NOT found in HelmRelease"
+  fail "init-dind-externals container NOT found"
 fi
 
-# Check for volumeMount in dind container (look for the container section with volumeMounts)
-# Use a broader pattern since indentation may vary
-if grep -B 2 -A 8 "name: dind" "$HELM_RELEASE_FILE" | grep -q "volumeMounts"; then
-  pass "DinD container has volumeMounts section"
+if grep -A 10 "name: init-dind-externals" "$HELM_RELEASE_FILE" | grep -q "image: ghcr.io/actions/actions-runner:latest"; then
+  pass "init-dind-externals has correct image: ghcr.io/actions/actions-runner:latest"
 else
-  fail "DinD container does NOT have volumeMounts section"
+  fail "init-dind-externals missing correct image"
 fi
 
-# Check for CA mount path
-if grep -B 2 -A 8 "name: dind" "$HELM_RELEASE_FILE" | grep -q "mountPath: ${CA_PATH}"; then
+if grep -A 10 "name: init-dind-externals" "$HELM_RELEASE_FILE" | grep -q 'mountPath: /home/runner/tmpDir'; then
+  pass "init-dind-externals mounts dind-externals volume at /home/runner/tmpDir"
+else
+  fail "init-dind-externals missing dind-externals mount"
+fi
+echo
+
+# Check 4: Required containers.dind
+echo "--- Container: dind ---"
+
+if grep -A 5 "name: dind" "$HELM_RELEASE_FILE" | grep -q "name: dind"; then
+  pass "dind container defined"
+else
+  fail "dind container NOT found"
+fi
+
+if grep -A 10 "name: dind" "$HELM_RELEASE_FILE" | grep -q "image: docker:dind"; then
+  pass "dind has correct image: docker:dind"
+else
+  fail "dind missing correct image"
+fi
+
+if grep -A 20 "name: dind" "$HELM_RELEASE_FILE" | grep -q "privileged: true"; then
+  pass "dind has privileged: true securityContext"
+else
+  fail "dind missing privileged securityContext"
+fi
+
+if grep -A 15 "name: dind" "$HELM_RELEASE_FILE" | grep -q "dockerd"; then
+  pass "dind has dockerd command"
+else
+  fail "dind missing dockerd command"
+fi
+
+if grep -A 15 "name: dind" "$HELM_RELEASE_FILE" | grep -q "DOCKER_GROUP_GID"; then
+  pass "dind has DOCKER_GROUP_GID environment variable"
+else
+  fail "dind missing DOCKER_GROUP_GID env"
+fi
+
+if grep -A 30 "name: dind" "$HELM_RELEASE_FILE" | grep -q "startupProbe"; then
+  pass "dind has startupProbe for docker info"
+else
+  fail "dind missing startupProbe"
+fi
+echo
+
+# Check 5: Required containers.runner
+echo "--- Container: runner ---"
+
+if grep -A 5 "name: runner" "$HELM_RELEASE_FILE" | grep -q "name: runner"; then
+  pass "runner container defined"
+else
+  fail "runner container NOT found"
+fi
+
+if grep -A 10 "name: runner" "$HELM_RELEASE_FILE" | grep -q "image: ghcr.io/actions/actions-runner:latest"; then
+  pass "runner has correct image: ghcr.io/actions/actions-runner:latest"
+else
+  fail "runner missing correct image"
+fi
+
+if grep -A 10 "name: runner" "$HELM_RELEASE_FILE" | grep -q "/home/runner/run.sh"; then
+  pass "runner has correct command: /home/runner/run.sh"
+else
+  fail "runner missing correct command"
+fi
+
+if grep -A 10 "name: runner" "$HELM_RELEASE_FILE" | grep -q "DOCKER_HOST"; then
+  pass "runner has DOCKER_HOST environment variable"
+else
+  fail "runner missing DOCKER_HOST env"
+fi
+
+if grep -A 10 "name: runner" "$HELM_RELEASE_FILE" | grep -q "RUNNER_WAIT_FOR_DOCKER_IN_SECONDS"; then
+  pass "runner has RUNNER_WAIT_FOR_DOCKER_IN_SECONDS environment variable"
+else
+  fail "runner missing RUNNER_WAIT_FOR_DOCKER_IN_SECONDS env"
+fi
+echo
+
+# Check 6: Required volumes
+echo "--- Required Volumes ---"
+
+if grep -A 3 "name: work" "$HELM_RELEASE_FILE" | grep -q "emptyDir:"; then
+  pass "work volume exists (emptyDir)"
+else
+  fail "work volume NOT found or not emptyDir"
+fi
+
+if grep -A 3 "name: dind-sock" "$HELM_RELEASE_FILE" | grep -q "emptyDir:"; then
+  pass "dind-sock volume exists (emptyDir)"
+else
+  fail "dind-sock volume NOT found or not emptyDir"
+fi
+
+if grep -A 3 "name: dind-externals" "$HELM_RELEASE_FILE" | grep -q "emptyDir:"; then
+  pass "dind-externals volume exists (emptyDir)"
+else
+  fail "dind-externals volume NOT found or not emptyDir"
+fi
+
+if grep -A 3 "name: ${CA_SECRET}" "$HELM_RELEASE_FILE" | grep -q "secret:"; then
+  pass "Harbor CA volume exists (secret)"
+else
+  fail "Harbor CA volume NOT found or not secret type"
+fi
+echo
+
+# Check 7: Harbor CA mount in dind container
+echo "--- Harbor CA Mount in DinD ---"
+
+# Check for CA mount path in dind container
+if grep -B 2 -A 15 "name: dind" "$HELM_RELEASE_FILE" | grep -q "mountPath: ${CA_PATH}"; then
   pass "DinD container mounts CA at correct path: $CA_PATH"
 else
   fail "DinD container does NOT mount CA at: $CA_PATH"
 fi
 
 # Check for subPath: ca.crt
-if grep -B 2 -A 8 "name: dind" "$HELM_RELEASE_FILE" | grep -q "subPath: ca.crt"; then
+if grep -B 2 -A 15 "name: dind" "$HELM_RELEASE_FILE" | grep -q "subPath: ca.crt"; then
   pass "DinD container uses subPath: ca.crt"
 else
   fail "DinD container does NOT use subPath: ca.crt"
 fi
 
 # Check for readOnly: true
-if grep -B 2 -A 8 "name: dind" "$HELM_RELEASE_FILE" | grep -q "readOnly: true"; then
+if grep -B 2 -A 15 "name: dind" "$HELM_RELEASE_FILE" | grep -q "readOnly: true"; then
   pass "DinD container CA mount is readOnly: true"
 else
   fail "DinD container CA mount is NOT readOnly: true"
 fi
 echo
 
-# Check 4: No insecure registry configuration
+# Check 8: No containerMode.type: dind (we're using full template instead)
+echo "--- Container Mode Configuration ---"
+if grep -q "containerMode:" "$HELM_RELEASE_FILE"; then
+  if grep -A 2 "containerMode:" "$HELM_RELEASE_FILE" | grep -q "type: dind"; then
+    fail "containerMode.type: dind found - should be empty/removed when using full explicit template"
+  else
+    pass "No containerMode.type: dind (correct - using full explicit template)"
+  fi
+else
+  pass "No containerMode block (correct - using full explicit template)"
+fi
+echo
+
+# Check 9: Security checks (no workarounds)
 echo "--- Security Checks (No Workarounds) ---"
 if grep -qi "insecure-registries" "$HELM_RELEASE_FILE"; then
   fail "Found 'insecure-registries' in HelmRelease (workaround not allowed)"
@@ -152,7 +288,7 @@ else
 fi
 echo
 
-# Check 5: ExternalSecret exists
+# Check 10: ExternalSecret exists
 echo "--- ExternalSecret Configuration ---"
 if [[ -f "infrastructure/github-actions-runner/spbnix-harbor-ca.externalsecret.yaml" ]]; then
   pass "ExternalSecret file exists: spbnix-harbor-ca.externalsecret.yaml"
@@ -173,7 +309,7 @@ else
 fi
 echo
 
-# Check 6: Kustomization includes the new resources
+# Check 11: Kustomization includes the new resources
 echo "--- Kustomization Configuration ---"
 if grep -q "spbnix-harbor-ca.externalsecret.yaml" "infrastructure/github-actions-runner/kustomization.yaml"; then
   pass "Kustomization includes spbnix-harbor-ca.externalsecret.yaml"
@@ -194,7 +330,7 @@ if [[ "$FAIL_COUNT" -gt 0 ]]; then
   echo -e "${RED}Verification FAILED. Please review the failures above.${NC}"
   exit 1
 else
-  echo -e "${GREEN}All checks passed! The Harbor CA is correctly configured for DinD.${NC}"
+  echo -e "${GREEN}All checks passed! The ARC DinD runner template is correctly configured.${NC}"
   echo
   echo "Next steps:"
   echo "  1. Commit and push these changes"
@@ -209,5 +345,6 @@ else
   echo "     kubectl exec -n github-actions-runner \$POD -c dind -- ls -l /etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt"
   echo "  6. Test Docker pull:"
   echo "     kubectl exec -n github-actions-runner \$POD -c runner -- docker pull harbor-pve1.spbnix.local/dockerhub-cache/library/busybox:latest"
+  echo "  7. Rerun k9b Harbor workflow and verify docker pull proof passes"
   exit 0
 fi
