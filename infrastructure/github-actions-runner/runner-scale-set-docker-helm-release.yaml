@@ -1,0 +1,47 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: spbnix-k8s-docker-runner-scale-set
+  namespace: flux-system
+spec:
+  interval: 5m
+  targetNamespace: github-actions-runner
+  releaseName: spbnix-k8s-docker
+  chart:
+    spec:
+      chart: gha-runner-scale-set
+      version: "0.10.0"
+      sourceRef:
+        kind: HelmRepository
+        name: actions-runner-controller
+        namespace: flux-system
+      interval: 1h
+  install:
+    createNamespace: true
+    crds: Create
+  upgrade:
+    crds: CreateReplace
+  values:
+    githubConfigUrl: https://github.com/s1onique/k9b
+    githubConfigSecret: github-runner-auth
+    runnerScaleSetName: spbnix-k8s-docker
+    minRunners: 0
+    maxRunners: 2
+    runnerGroup: "Default"
+    # DinD container mode for Docker-in-Docker workloads (image builds, etc.)
+    containerMode:
+      type: dind
+    # Resources for the runner pod - slightly more generous for Docker workloads
+    resources:
+      limits:
+        cpu: "2"
+        memory: 4Gi
+      requests:
+        cpu: "500m"
+        memory: 1Gi
+    # Environment variables for runner
+    env:
+      - name: RUNNER_NAME_PREFIX
+        value: "spbnix-k8s-docker-runner"
+      - name: DISABLE_AUTOMATIC_DOCKER_PROXY_DOWNLOAD
+        value: "false"

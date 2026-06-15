@@ -5,4 +5,5 @@ resources:
   - helm-repo.yaml
   - controller-helm-release.yaml
   - runner-scale-set-helm-release.yaml
+  - runner-scale-set-docker-helm-release.yaml
   - github-runner-auth.externalsecret.yaml

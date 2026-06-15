@@ -12,27 +12,73 @@ Charts are sourced from GHCR using Flux `HelmRepository` with `type: oci` at `oc
 
 ## Runner Scale Set Configuration
 
+### Generic Runner (`spbnix-k8s`)
+
 | Parameter | Value |
 |-----------|-------|
 | Name | `spbnix-k8s` |
 | Namespace | `github-actions-runner` |
-| Target | `https://github.com/alexclear` |
+| Target | `https://github.com/s1onique/k9b` |
 | minRunners | 0 |
 | maxRunners | 2 |
 | Runner Group | Default |
 | Container Mode | None (no DinD) |
 
+### Docker-Capable Runner (`spbnix-k8s-docker`)
+
+| Parameter | Value |
+|-----------|-------|
+| Name | `spbnix-k8s-docker` |
+| Namespace | `github-actions-runner` |
+| Target | `https://github.com/s1onique/k9b` |
+| minRunners | 0 |
+| maxRunners | 2 |
+| Runner Group | Default |
+| Container Mode | DinD (Docker-in-Docker) |
+| Resources | CPU: 2 cores, Memory: 4Gi |
+
 ## Usage in Workflows
 
-To use these runners in GitHub Actions workflows, add the following to your workflow YAML:
+### Generic Jobs
+
+To use the generic runners in GitHub Actions workflows, add the following to your workflow YAML:
 
 ```yaml
 jobs:
-  publish:
+  build:
     runs-on: spbnix-k8s
     steps:
       - uses: actions/checkout@v4
       # ... your steps
+```
+
+### Docker/Image Build Jobs
+
+For Docker image builds, use the dedicated Docker-capable runner:
+
+```yaml
+jobs:
+  build-image:
+    runs-on: spbnix-k8s-docker
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker preflight
+        run: |
+          set -eux
+          which docker
+          docker version
+          docker info
+          docker buildx version
+          ls -l /var/run/docker.sock
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          push: true
+          tags: ghcr.io/s1onique/k9b:${{ github.sha }}
 ```
 
 ## Security Warnings
@@ -52,14 +98,24 @@ Self-hosted runners execute workflow code **inside personal infrastructure**. Th
 | Public PR verification | GitHub-hosted runners only |
 | Trusted branch/tag CI | `spbnix-k8s` ✓ |
 | Trusted branch/tag publishing | `spbnix-k8s` ✓ |
+| Docker image builds | `spbnix-k8s-docker` ✓ |
 | External contributions | GitHub-hosted runners only |
 
 ### Container Security
 
+#### Generic Runner (`spbnix-k8s`)
 - **No** Docker-in-Docker (DinD) container mode is configured
 - **No** host Docker socket mounted
 - **No** privileged container mode
 - Runners are suitable for most container-based actions without privileged access
+
+#### Docker-Capable Runner (`spbnix-k8s-docker`)
+- **DinD** container mode enabled via `containerMode.type=dind`
+- Uses ARC-managed sidecar container for Docker daemon
+- **No** host Docker socket mounted
+- **No** hostPath Docker socket
+- DinD capability is isolated to this runner scale set only
+- Suitable for Docker image builds, multi-arch builds with QEMU, etc.
 
 ## Required Secret Configuration
 
