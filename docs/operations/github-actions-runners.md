@@ -8,7 +8,7 @@ ARC consists of two components:
 1. **Controller** (`gha-runner-scale-set-controller`) - manages runner scale sets
 2. **Runner Scale Set** (`gha-runner-scale-set`) - manages runner pods
 
-Charts are sourced from GitHub Container Registry via Flux OCIRepository resources.
+Charts are sourced from the official ARC HelmRepository via Flux HelmRepository resources.
 
 ## Runner Scale Set Configuration
 

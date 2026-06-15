@@ -7,10 +7,15 @@ spec:
   interval: 5m
   targetNamespace: github-actions-runner
   releaseName: spbnix-k8s
-  chartRef:
-    kind: OCIRepository
-    name: arc-runner-scale-set
-    namespace: flux-system
+  chart:
+    spec:
+      chart: gha-runner-scale-set
+      version: "0.10.0"
+      sourceRef:
+        kind: HelmRepository
+        name: actions-runner-controller
+        namespace: flux-system
+      interval: 1h
   install:
     createNamespace: true
     crds: Create
