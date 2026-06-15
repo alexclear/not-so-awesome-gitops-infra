@@ -45,3 +45,19 @@ spec:
         value: "spbnix-k8s-docker-runner"
       - name: DISABLE_AUTOMATIC_DOCKER_PROXY_DOWNLOAD
         value: "false"
+    # Template customization to mount Harbor CA into DinD sidecar
+    template:
+      spec:
+        containers:
+          # Mount Harbor CA into the dind sidecar for Docker daemon TLS trust
+          - name: dind
+            volumeMounts:
+              - name: spbnix-harbor-ca
+                mountPath: /etc/docker/certs.d/harbor-pve1.spbnix.local/ca.crt
+                subPath: ca.crt
+                readOnly: true
+        volumes:
+          # Secret containing the SPbNIX Harbor CA certificate
+          - name: spbnix-harbor-ca
+            secret:
+              secretName: spbnix-harbor-ca
