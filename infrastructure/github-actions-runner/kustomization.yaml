@@ -7,4 +7,5 @@ resources:
   - runner-scale-set-helm-release.yaml
   - runner-scale-set-docker-helm-release.yaml
   - github-runner-auth.externalsecret.yaml
+  - spbnix-harbor-ca-rbac.yaml
   - spbnix-harbor-ca.externalsecret.yaml
