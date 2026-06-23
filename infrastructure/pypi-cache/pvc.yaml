@@ -1,0 +1,14 @@
+# PersistentVolumeClaim for devpi-server data
+# devpi persists package index and metadata here
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: devpi-data
+  namespace: pypi-cache
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: ceph-block-3

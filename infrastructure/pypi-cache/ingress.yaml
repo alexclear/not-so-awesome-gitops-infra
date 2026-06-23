@@ -1,0 +1,30 @@
+# Ingress for PyPI cache external access
+# Optional: enables https://pypi-cache-pve1.spbnix.local/root/pypi/+simple/
+# Uses nginx ingress class and local-root-ca-issuer (matches repo conventions)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pypi-cache
+  namespace: pypi-cache
+  labels:
+    app.kubernetes.io/name: pypi-cache
+    app.kubernetes.io/part-of: pypi-cache
+  annotations:
+    cert-manager.io/cluster-issuer: local-root-ca-issuer
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - pypi-cache-pve1.spbnix.local
+    secretName: pypi-cache-pve1-tls
+  rules:
+  - host: pypi-cache-pve1.spbnix.local
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: pypi-cache
+            port:
+              number: 80

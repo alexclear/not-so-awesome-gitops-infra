@@ -1,0 +1,78 @@
+# devpi-server Deployment
+# - Single replica (RWO PVC, cache state must survive restarts)
+# - Port 3141: devpi-server API and web UI
+# - /root/pypi/+simple/: PyPI mirror endpoint for pip/uv
+#
+# Image: devpi/devpi-server:6.11.0 from Docker Hub
+#   - devpi-init runs idempotently on each startup
+#   - Safe to re-run: only initializes if serverdir is empty
+#   - root/pypi/+simple/ is the default PyPI mirror endpoint (no --mirrors needed)
+#
+# Image availability:
+#   - Cluster must have Docker Hub access OR use a pre-cached mirror
+#   - Alternative: push to registry.spbnix.com/dockerhub-cache/devpi/devpi-server
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pypi-cache
+  namespace: pypi-cache
+  labels:
+    app.kubernetes.io/name: pypi-cache
+    app.kubernetes.io/part-of: pypi-cache
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pypi-cache
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pypi-cache
+        app.kubernetes.io/part-of: pypi-cache
+    spec:
+      containers:
+      - name: devpi-server
+        image: devpi/devpi-server:6.11.0
+        ports:
+        - name: http
+          containerPort: 3141
+          protocol: TCP
+        # devpi-init initializes serverdir idempotently (only runs if empty)
+        # devpi-server starts after init completes
+        # root/pypi/+simple/ is the default PyPI mirror (no --mirrors flag needed)
+        command:
+        - /bin/sh
+        - -c
+        - |
+          devpi-init --serverdir /devpi || true
+          exec devpi-server --serverdir /devpi --host 0.0.0.0 --port 3141
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: devpi-data
+          mountPath: /devpi
+      volumes:
+      - name: devpi-data
+        persistentVolumeClaim:
+          claimName: devpi-data

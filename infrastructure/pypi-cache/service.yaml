@@ -1,0 +1,19 @@
+# ClusterIP Service for PyPI cache
+# In-cluster endpoint: http://pypi-cache.pypi-cache.svc.cluster.local/root/pypi/+simple/
+apiVersion: v1
+kind: Service
+metadata:
+  name: pypi-cache
+  namespace: pypi-cache
+  labels:
+    app.kubernetes.io/name: pypi-cache
+    app.kubernetes.io/part-of: pypi-cache
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+    protocol: TCP
+  selector:
+    app.kubernetes.io/name: pypi-cache
