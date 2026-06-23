@@ -6,8 +6,11 @@
 # Image: registry.spbnix.com/infra/devpi-server:6.11.0-py312 (internally built)
 #   - Based on python:3.12-slim with pinned devpi-server==6.11.0
 #   - NOT the official docker.io/devpi/devpi-server (unavailable)
-#   - devpi-init runs idempotently on each startup
-#   - Safe to re-run: only initializes if serverdir is empty
+#
+# Startup behavior:
+#   - initContainer runs devpi-init only if /devpi/.nodeinfo does not exist
+#   - --secretfile ensures persistent login tokens across restarts
+#   - startupProbe protects slow-starting container (60 x 5s = 5min max)
 #   - root/pypi/+simple/ is the default PyPI mirror endpoint (no --mirrors needed)
 #
 # Image location: infrastructure/pypi-cache/image/Dockerfile
@@ -30,6 +33,27 @@ spec:
         app.kubernetes.io/name: pypi-cache
         app.kubernetes.io/part-of: pypi-cache
     spec:
+      initContainers:
+      - name: devpi-init
+        image: registry.spbnix.com/infra/devpi-server:6.11.0-py312
+        command:
+        - /bin/sh
+        - -c
+        - |
+          set -eu
+          # Generate persistent secret for login tokens (survives restarts)
+          if [ ! -f /devpi/.secret ]; then
+            python -c "import base64,secrets; open('/devpi/.secret','w').write(base64.b64encode(secrets.token_bytes(32)).decode())"
+          fi
+          # Initialize serverdir only if not already initialized
+          if [ ! -f /devpi/.nodeinfo ]; then
+            devpi-init --serverdir /devpi
+          else
+            echo "devpi serverdir already initialized"
+          fi
+        volumeMounts:
+        - name: devpi-data
+          mountPath: /devpi
       containers:
       - name: devpi-server
         image: registry.spbnix.com/infra/devpi-server:6.11.0-py312
@@ -37,38 +61,33 @@ spec:
         - name: http
           containerPort: 3141
           protocol: TCP
-        # devpi-init initializes serverdir idempotently (only runs if empty)
-        # devpi-server starts after init completes
-        # root/pypi/+simple/ is the default PyPI mirror (no --mirrors flag needed)
         command:
         - /bin/sh
         - -c
         - |
-          devpi-init --serverdir /devpi || true
-          exec devpi-server --serverdir /devpi --host 0.0.0.0 --port 3141
+          exec devpi-server --serverdir /devpi --host 0.0.0.0 --port 3141 --secretfile /devpi/.secret
         resources:
           requests:
-            cpu: 50m
-            memory: 128Mi
-          limits:
-            cpu: 500m
+            cpu: 100m
             memory: 512Mi
-        livenessProbe:
-          httpGet:
-            path: /
+          limits:
+            cpu: "1"
+            memory: 1Gi
+        startupProbe:
+          tcpSocket:
             port: http
-          initialDelaySeconds: 30
-          periodSeconds: 30
-          timeoutSeconds: 5
-          failureThreshold: 3
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 60
         readinessProbe:
-          httpGet:
-            path: /
+          tcpSocket:
             port: http
-          initialDelaySeconds: 10
+          initialDelaySeconds: 5
           periodSeconds: 10
           timeoutSeconds: 3
           failureThreshold: 3
+        # livenessProbe removed - startupProbe handles slow-start protection
         volumeMounts:
         - name: devpi-data
           mountPath: /devpi

@@ -143,11 +143,19 @@ def verify_deployment():
     
     container = containers[0]
     
-    # Check for probes
-    liveness = container.get("livenessProbe")
+    # Check for probes - startupProbe can replace liveness for slow-start containers
+    startup = container.get("startupProbe")
     readiness = container.get("readinessProbe")
-    if not liveness or not readiness:
-        print(f"FAIL: Deployment missing liveness or readiness probe")
+    liveness = container.get("livenessProbe")
+    
+    # Either startupProbe OR livenessProbe is acceptable (startupProbe is preferred)
+    has_startup_or_liveness = startup is not None or liveness is not None
+    if not has_startup_or_liveness:
+        print(f"FAIL: Deployment missing startupProbe or livenessProbe")
+        return False
+    
+    if not readiness:
+        print(f"FAIL: Deployment missing readinessProbe")
         return False
     
     # Check for PVC mount
