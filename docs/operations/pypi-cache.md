@@ -196,16 +196,23 @@ kubectl delete namespace pypi-cache
 
 ## Image Availability
 
-The deployment uses `devpi/devpi-server:6.11.0` from Docker Hub.
+The deployment uses `registry.spbnix.com/infra/devpi-server:6.11.0-py312` - an internally built image based on `python:3.12-slim` with pinned `devpi-server==6.11.0`.
 
-**If Docker Hub access is restricted:**
-- Mirror the image to `registry.spbnix.com/dockerhub-cache/devpi/devpi-server:6.11.0`
-- Update the deployment image accordingly
+**This is NOT the official Docker Hub image** (`devpi/devpi-server`) which is unavailable.
+
+The image build recipe is located at: `infrastructure/pypi-cache/image/Dockerfile`
+
+**Build and push the image:**
+```bash
+cd infrastructure/pypi-cache/image
+podman build -t registry.spbnix.com/infra/devpi-server:6.11.0-py312 .
+podman push registry.spbnix.com/infra/devpi-server:6.11.0-py312
+```
 
 **Verify image CLI shape (after cluster deployment):**
 ```bash
 kubectl run -n pypi-cache devpi-image-proof --rm -it \
-  --image=devpi/devpi-server:6.11.0 \
+  --image=registry.spbnix.com/infra/devpi-server:6.11.0-py312 \
   --restart=Never --command -- \
   sh -c 'command -v devpi-server && command -v devpi-init && devpi-server --version'
 ```
@@ -221,6 +228,8 @@ kubectl exec -n pypi-cache deploy/pypi-cache -- devpi-init --serverdir /devpi
 | Component | Details |
 |-----------|---------|
 | Software | devpi-server 6.11.0 |
+| Container Image | registry.spbnix.com/infra/devpi-server:6.11.0-py312 |
+| Image Recipe | infrastructure/pypi-cache/image/Dockerfile |
 | Namespace | pypi-cache |
 | Storage | 20Gi PVC on ceph-block-3 |
 | Replicas | 1 (RWO storage limitation) |
@@ -268,8 +277,9 @@ kubectl exec -n pypi-cache deploy/pypi-cache -- devpi getconfig
 # Check image pull status
 kubectl describe pod -n pypi-cache -l app.kubernetes.io/name=pypi-cache | grep -A5 "Events:"
 
-# If Docker Hub is restricted, mirror the image:
-# podman pull docker.io/devpi/devpi-server:6.11.0
-# podman tag docker.io/devpi/devpi-server:6.11.0 registry.spbnix.com/dockerhub-cache/devpi/devpi-server:6.11.0
-# podman push registry.spbnix.com/dockerhub-cache/devpi/devpi-server:6.11.0
+# If image pull fails, verify the image exists:
+# podman pull registry.spbnix.com/infra/devpi-server:6.11.0-py312
+# podman push registry.spbnix.com/infra/devpi-server:6.11.0-py312
+#
+# Image recipe: infrastructure/pypi-cache/image/Dockerfile
 ```

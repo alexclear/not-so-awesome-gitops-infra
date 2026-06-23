@@ -161,6 +161,38 @@ def verify_deployment():
     return True
 
 
+def verify_image_registry():
+    """Verify deployment uses internal registry.spbnix.com image, not docker.io/devpi/devpi-server."""
+    deploy_path = "infrastructure/pypi-cache/deployment.yaml"
+    if not check_file_exists(deploy_path):
+        print(f"FAIL: {deploy_path} does not exist")
+        return False
+    
+    data = read_yaml(deploy_path)
+    containers = data.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+    if not containers:
+        print(f"FAIL: Deployment has no containers")
+        return False
+    
+    container = containers[0]
+    image = container.get("image", "")
+    
+    # Reject docker.io/devpi/devpi-server (official image unavailable)
+    if "docker.io/devpi/devpi-server" in image:
+        print(f"FAIL: Image '{image}' uses docker.io/devpi/devpi-server which is unavailable")
+        print(f"HINT: Use registry.spbnix.com/infra/devpi-server:6.11.0-py312 instead")
+        return False
+    
+    # Require registry.spbnix.com image
+    if not image.startswith("registry.spbnix.com/"):
+        print(f"FAIL: Image '{image}' is not from registry.spbnix.com")
+        print(f"HINT: Use registry.spbnix.com/infra/devpi-server:6.11.0-py312")
+        return False
+    
+    print(f"PASS: Image uses internal registry.spbnix.com: {image}")
+    return True
+
+
 def verify_service():
     """Verify Service exists and exposes ClusterIP."""
     svc_path = "infrastructure/pypi-cache/service.yaml"
@@ -370,6 +402,7 @@ def main():
         ("Namespace is pypi-cache", verify_namespace),
         ("PVC uses ceph-block-3", verify_pvc),
         ("Deployment configuration", verify_deployment),
+        ("Image registry", verify_image_registry),
         ("Service configuration", verify_service),
         ("Ingress configuration", verify_ingress),
         ("Documentation", verify_docs),

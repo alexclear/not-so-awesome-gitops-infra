@@ -3,14 +3,14 @@
 # - Port 3141: devpi-server API and web UI
 # - /root/pypi/+simple/: PyPI mirror endpoint for pip/uv
 #
-# Image: devpi/devpi-server:6.11.0 from Docker Hub
+# Image: registry.spbnix.com/infra/devpi-server:6.11.0-py312 (internally built)
+#   - Based on python:3.12-slim with pinned devpi-server==6.11.0
+#   - NOT the official docker.io/devpi/devpi-server (unavailable)
 #   - devpi-init runs idempotently on each startup
 #   - Safe to re-run: only initializes if serverdir is empty
 #   - root/pypi/+simple/ is the default PyPI mirror endpoint (no --mirrors needed)
 #
-# Image availability:
-#   - Cluster must have Docker Hub access OR use a pre-cached mirror
-#   - Alternative: push to registry.spbnix.com/dockerhub-cache/devpi/devpi-server
+# Image location: infrastructure/pypi-cache/image/Dockerfile
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,7 +32,7 @@ spec:
     spec:
       containers:
       - name: devpi-server
-        image: devpi/devpi-server:6.11.0
+        image: registry.spbnix.com/infra/devpi-server:6.11.0-py312
         ports:
         - name: http
           containerPort: 3141
