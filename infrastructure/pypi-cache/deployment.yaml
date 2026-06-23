@@ -43,6 +43,7 @@ spec:
           set -eu
           # Generate persistent secret for login tokens (survives restarts)
           if [ ! -f /devpi/.secret ]; then
+            umask 077
             python -c "import base64,secrets; open('/devpi/.secret','w').write(base64.b64encode(secrets.token_bytes(32)).decode())"
           fi
           # Initialize serverdir only if not already initialized
