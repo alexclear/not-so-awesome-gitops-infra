@@ -9,3 +9,4 @@ resources:
   - github-runner-auth.externalsecret.yaml
   - spbnix-harbor-ca-rbac.yaml
   - spbnix-harbor-ca.externalsecret.yaml
+  - runner-tool-cache-pvc.yaml

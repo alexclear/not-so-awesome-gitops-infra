@@ -44,3 +44,41 @@ spec:
         value: "spbnix-k8s-runner"
       - name: DISABLE_AUTOMATIC_DOCKER_PROXY_DOWNLOAD
         value: "false"
+    # Runner pod template with persistent tool cache mount
+    # NOTE: This is a FULL template override - ARC will replace the entire pod spec
+    template:
+      spec:
+        # fsGroup: 1001 allows the runner user (UID 1001) to write to mounted volumes
+        securityContext:
+          fsGroup: 1001
+        containers:
+          # Main runner container that executes GitHub Actions workflow steps
+          - name: runner
+            image: ghcr.io/actions/actions-runner:latest
+            command: ["/home/runner/run.sh"]
+            env:
+              # Preserve existing runner env vars
+              - name: RUNNER_NAME_PREFIX
+                value: "spbnix-k8s-runner"
+              - name: DISABLE_AUTOMATIC_DOCKER_PROXY_DOWNLOAD
+                value: "false"
+              # Tool cache configuration - persist across ephemeral runner pods
+              - name: RUNNER_TOOL_CACHE
+                value: /home/runner/_work/_tool
+              - name: AGENT_TOOLSDIRECTORY
+                value: /home/runner/_work/_tool
+            volumeMounts:
+              # Ephemeral work directory
+              - name: work
+                mountPath: /home/runner/_work
+              # Persistent tool cache for Python, Node, etc.
+              - name: runner-tool-cache
+                mountPath: /home/runner/_work/_tool
+        volumes:
+          # Ephemeral working directory - cleared between jobs
+          - name: work
+            emptyDir: {}
+          # Persistent tool cache volume - survives pod restarts
+          - name: runner-tool-cache
+            persistentVolumeClaim:
+              claimName: gha-runner-tool-cache

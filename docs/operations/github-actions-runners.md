@@ -23,6 +23,57 @@ Charts are sourced from GHCR using Flux `HelmRepository` with `type: oci` at `oc
 | maxRunners | 2 |
 | Runner Group | Default |
 | Container Mode | None (no DinD) |
+| Persistent Tool Cache | Enabled (`/home/runner/_work/_tool`) |
+
+#### Tool Cache Configuration
+
+The `spbnix-k8s` runner scale set includes a **persistent tool cache** mounted at `/home/runner/_work/_tool`. This allows tools like `actions/setup-python` and `actions/setup-node` to cache their tool installations across ephemeral runner pod restarts.
+
+**Environment Variables:**
+
+| Variable | Value | Purpose |
+|----------|-------|---------|
+| `RUNNER_TOOL_CACHE` | `/home/runner/_work/_tool` | Path for runner tool cache (used by setup actions) |
+| `AGENT_TOOLSDIRECTORY` | `/home/runner/_work/_tool` | Alternative path for tools (used by some actions) |
+
+**Benefits:**
+- **Faster CI runs**: Python, Node, and other tools are pre-cached and don't need re-downloading
+- **Reduced network traffic**: Tools are stored locally instead of fetched from the internet
+- **Cost savings**: Less bandwidth consumption for tool downloads
+
+**Verification in Workflow:**
+
+```yaml
+- name: Verify tool cache
+  run: |
+    echo "RUNNER_TOOL_CACHE=$RUNNER_TOOL_CACHE"
+    echo "AGENT_TOOLSDIRECTORY=$AGENT_TOOLSDIRECTORY"
+    ls -la $RUNNER_TOOL_CACHE
+```
+
+**Available Cache Keys:**
+
+You can use `${{ runner.tool_cache }}` in workflows to reference the tool cache path:
+
+```yaml
+- uses: actions/setup-python@v5
+  with:
+    python-version: '3.13'
+    cache: 'pip'
+    cache-dependency-path: '**/requirements.txt'
+```
+
+**Rollback:**
+
+To remove the tool cache persistence:
+
+1. Remove `runner-tool-cache-pvc.yaml` from `infrastructure/github-actions-runner/kustomization.yaml`
+2. Remove the `template.spec` section from `infrastructure/github-actions-runner/runner-scale-set-helm-release.yaml`
+3. Flux will reconcile and remove the PVC (after runner pods are terminated)
+
+**⚠️ Important: Storage Class**
+
+The tool cache PVC uses the **ceph-filesystem** storage class which provides ReadWriteMany (RWX) access mode. This is required because `maxRunners` is set to 2, allowing multiple runner pods to simultaneously access the persistent tool cache.
 
 ### Docker-Capable Runner (`spbnix-k8s-docker`)
 

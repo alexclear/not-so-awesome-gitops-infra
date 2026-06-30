@@ -1,0 +1,24 @@
+# PersistentVolumeClaim for GitHub Actions runner tool cache
+#
+# PURPOSE:
+# Persists the tool cache directory (/home/runner/_work/_tool) across ephemeral
+# ARC runner pods. This allows actions/setup-python to reuse cached Python
+# versions instead of downloading and installing them on every job run.
+#
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gha-runner-tool-cache
+  namespace: github-actions-runner
+  labels:
+    app.kubernetes.io/name: gha-runner-scale-set
+    app.kubernetes.io/component: runner-tool-cache
+    # Label for easy selection: kubectl get pvc -l tool-cache=runner
+    tool-cache: runner
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: ceph-filesystem
