@@ -25,11 +25,25 @@ Charts are sourced from GHCR using Flux `HelmRepository` with `type: oci` at `oc
 | Container Mode | None (no DinD) |
 | Persistent Tool Cache | Enabled (`/home/runner/_work/_tool`) |
 
-#### Tool Cache Configuration
+### Docker-Capable Runner (`spbnix-k8s-docker`)
 
-The `spbnix-k8s` runner scale set includes a **persistent tool cache** mounted at `/home/runner/_work/_tool`. This allows tools like `actions/setup-python` and `actions/setup-node` to cache their tool installations across ephemeral runner pod restarts.
+| Parameter | Value |
+|-----------|-------|
+| Name | `spbnix-k8s-docker` |
+| Namespace | `github-actions-runner` |
+| Target | `https://github.com/s1onique/k9b` |
+| minRunners | 0 |
+| maxRunners | 2 |
+| Runner Group | Default |
+| Container Mode | DinD (Docker-in-Docker) |
+| Persistent Tool Cache | Enabled (`/home/runner/_work/_tool`) |
+| Resources | CPU: 2 cores, Memory: 4Gi |
 
-**Environment Variables:**
+## Persistent Tool Cache Configuration
+
+Both runner scale sets include a **persistent tool cache** mounted at `/home/runner/_work/_tool`. This allows tools like `actions/setup-python` and `actions/setup-node` to cache their tool installations across ephemeral runner pod restarts.
+
+**Environment Variables (both scale sets):**
 
 | Variable | Value | Purpose |
 |----------|-------|---------|
@@ -40,6 +54,26 @@ The `spbnix-k8s` runner scale set includes a **persistent tool cache** mounted a
 - **Faster CI runs**: Python, Node, and other tools are pre-cached and don't need re-downloading
 - **Reduced network traffic**: Tools are stored locally instead of fetched from the internet
 - **Cost savings**: Less bandwidth consumption for tool downloads
+- **Shared cache**: Both scale sets share the same PVC, so tools cached on one runner are available to the other
+
+**What is cached:**
+- Python versions (via `actions/setup-python`)
+- Node.js versions (via `actions/setup-node`)
+- Other setup-action tool caches (Go, PyPy, etc.)
+
+**What is NOT cached:**
+- GitHub action repository downloads (handled by GitHub's built-in caching)
+- Docker layer cache (handled by Harbor-backed BuildKit registry cache)
+
+**⚠️ Important: Docker Layer Cache vs. Tool Cache**
+
+The persistent tool cache caches **setup-action tools** (Python, Node, etc.), NOT Docker image layers.
+
+For Docker image builds, the runner uses:
+- **DinD (Docker-in-Docker)**: The `spbnix-k8s-docker` runner runs a Docker daemon sidecar
+- **Harbor-backed BuildKit registry cache**: Docker layer caching is configured via Harbor's registry cache
+
+The Harbor CA certificate is mounted into the DinD container to enable TLS trust with the Harbor registry.
 
 **Verification in Workflow:**
 
@@ -63,30 +97,24 @@ You can use `${{ runner.tool_cache }}` in workflows to reference the tool cache 
     cache-dependency-path: '**/requirements.txt'
 ```
 
-**Rollback:**
-
-To remove the tool cache persistence:
-
-1. Remove `runner-tool-cache-pvc.yaml` from `infrastructure/github-actions-runner/kustomization.yaml`
-2. Remove the `template.spec` section from `infrastructure/github-actions-runner/runner-scale-set-helm-release.yaml`
-3. Flux will reconcile and remove the PVC (after runner pods are terminated)
-
 **⚠️ Important: Storage Class**
 
 The tool cache PVC uses the **ceph-filesystem** storage class which provides ReadWriteMany (RWX) access mode. This is required because `maxRunners` is set to 2, allowing multiple runner pods to simultaneously access the persistent tool cache.
 
-### Docker-Capable Runner (`spbnix-k8s-docker`)
+**Rollback:**
 
-| Parameter | Value |
-|-----------|-------|
-| Name | `spbnix-k8s-docker` |
-| Namespace | `github-actions-runner` |
-| Target | `https://github.com/s1onique/k9b` |
-| minRunners | 0 |
-| maxRunners | 2 |
-| Runner Group | Default |
-| Container Mode | DinD (Docker-in-Docker) |
-| Resources | CPU: 2 cores, Memory: 4Gi |
+To remove the tool cache persistence:
+
+For `spbnix-k8s`:
+1. Remove the `template.spec` section from `infrastructure/github-actions-runner/runner-scale-set-helm-release.yaml`
+
+For `spbnix-k8s-docker`:
+1. Remove the tool cache volume mount from the runner container
+2. Remove the `RUNNER_TOOL_CACHE` and `AGENT_TOOLSDIRECTORY` environment variables from the runner container
+3. Remove the `runner-tool-cache` volume from the volumes section
+4. Optionally remove `runner-tool-cache-pvc.yaml` from `infrastructure/github-actions-runner/kustomization.yaml`
+
+Flux will reconcile and remove the PVC (after runner pods are terminated).
 
 ## Usage in Workflows
 
@@ -161,7 +189,7 @@ Self-hosted runners execute workflow code **inside personal infrastructure**. Th
 - Runners are suitable for most container-based actions without privileged access
 
 #### Docker-Capable Runner (`spbnix-k8s-docker`)
-- **DinD** container mode enabled via `containerMode.type=dind`
+- **DinD** container mode enabled via ARC-managed sidecar container
 - Uses ARC-managed sidecar container for Docker daemon
 - **No** host Docker socket mounted
 - **No** hostPath Docker socket
@@ -208,10 +236,29 @@ kubectl get secret -n github-actions-runner
 kubectl get externalsecret -n github-actions-runner
 ```
 
+### Check Tool Cache PVC
+
+```bash
+kubectl get pvc -n github-actions-runner
+kubectl describe pvc gha-runner-tool-cache -n github-actions-runner
+```
+
 ### Check Controller Logs
 
 ```bash
 kubectl logs -n github-actions-runner -l app.kubernetes.io/name=gha-runner-scale-set-controller
+```
+
+### Force Runner Pod Restart
+
+To pick up configuration changes (tool cache mount):
+
+```bash
+# Generic runner
+kubectl delete pod -n github-actions-runner -l actions.github.com/scale-set-name=spbnix-k8s
+
+# Docker runner
+kubectl delete pod -n github-actions-runner -l actions.github.com/scale-set-name=spbnix-k8s-docker
 ```
 
 ### Manual Runner Scaling
@@ -237,8 +284,24 @@ kubectl patch hr spbnix-k8s-runner-scale-set -n flux-system \
 
 ```bash
 flux reconcile hr spbnix-k8s-runner-scale-set -n flux-system --with-source
+flux reconcile hr spbnix-k8s-docker-runner-scale-set -n flux-system --with-source
 flux reconcile hr actions-runner-controller -n flux-system --with-source
 ```
+
+### Tool Cache Not Working
+
+1. Verify PVC exists and is bound:
+   ```bash
+   kubectl get pvc gha-runner-tool-cache -n github-actions-runner
+   ```
+2. Check runner has the tool cache mount:
+   ```bash
+   kubectl describe pod -n github-actions-runner -l actions.github.com/scale-set-name=spbnix-k8s
+   ```
+3. Check environment variables in runner:
+   ```bash
+   kubectl exec -n github-actions-runner <runner-pod-name> -- printenv | grep -E "(RUNNER_TOOL_CACHE|AGENT_TOOLSDIRECTORY)"
+   ```
 
 ## Future Enhancements
 

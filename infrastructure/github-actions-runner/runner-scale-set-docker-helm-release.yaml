@@ -47,6 +47,9 @@ spec:
     # When containerMode is used, template.spec becomes the runner pod spec that ARC configures
     template:
       spec:
+        # fsGroup: 1001 allows the runner user (UID 1001) to write to mounted volumes
+        securityContext:
+          fsGroup: 1001
         initContainers:
           # Initialize Docker externals (binfmt, etc.)
           - name: init-dind-externals
@@ -100,14 +103,22 @@ spec:
                 value: unix:///var/run/docker.sock
               - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
                 value: "120"
+              # Tool cache configuration - persist across ephemeral runner pods
+              - name: RUNNER_TOOL_CACHE
+                value: /home/runner/_work/_tool
+              - name: AGENT_TOOLSDIRECTORY
+                value: /home/runner/_work/_tool
             volumeMounts:
               - name: work
                 mountPath: /home/runner/_work
               - name: dind-sock
                 mountPath: /var/run
+              # Persistent tool cache for Python, Node, etc.
+              - name: runner-tool-cache
+                mountPath: /home/runner/_work/_tool
 
         volumes:
-          # Ephemeral working directory
+          # Ephemeral working directory - cleared between jobs
           - name: work
             emptyDir: {}
           # Docker socket for DinD communication
@@ -120,3 +131,7 @@ spec:
           - name: spbnix-harbor-ca
             secret:
               secretName: spbnix-harbor-ca
+          # Persistent tool cache volume - survives pod restarts
+          - name: runner-tool-cache
+            persistentVolumeClaim:
+              claimName: gha-runner-tool-cache

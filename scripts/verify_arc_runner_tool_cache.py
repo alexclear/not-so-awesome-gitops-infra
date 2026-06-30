@@ -2,18 +2,21 @@
 """
 verify_arc_runner_tool_cache.py
 
-Verifies that the ARC runner tool cache is correctly configured for the spbnix-k8s
-runner scale set.
+Verifies that the ARC runner tool cache is correctly configured for both
+spbnix-k8s and spbnix-k8s-docker runner scale sets.
 
-This script checks:
+This script checks for each scale set:
 1. The PVC is included in the Flux/Kustomize resource graph
 2. The PVC exists and is correctly configured (name, namespace, access mode)
-3. The HelmRelease targets the correct scale set (spbnix-k8s)
+3. The HelmRelease targets the correct scale set
 4. The runner container has the required environment variables
 5. The runner container mounts the tool cache at the correct path
 6. The pod volumes define the PVC correctly
 7. Security context is properly configured for runner user access
-8. The Docker runner scale set is NOT modified (unless intentionally justified)
+
+For the Docker scale set (spbnix-k8s-docker), additional checks verify:
+- DinD container/configuration still exists
+- Docker-specific volumes/config are preserved
 
 Usage:
     python scripts/verify_arc_runner_tool_cache.py [--verbose]
@@ -148,16 +151,16 @@ def check_pvc_structure(pvc: dict) -> bool:
     return success
 
 
-def check_runner_container_in_helm_release(helm_release: dict) -> bool:
-    """Verify the runner container has the required configuration."""
+def check_runner_container_in_helm_release(helm_release: dict, scale_set_name: str) -> bool:
+    """Verify the runner container has the required configuration for tool cache."""
     success = True
     
-    # Check this is the spbnix-k8s scale set (not spbnix-k8s-docker)
+    # Check this targets the expected scale set
     release_name = helm_release.get("spec", {}).get("releaseName", "")
-    if release_name == "spbnix-k8s":
+    if release_name == scale_set_name:
         pass_msg(f"HelmRelease targets correct scale set: {release_name}")
     else:
-        fail_msg(f"HelmRelease targets wrong scale set: {release_name} (expected 'spbnix-k8s')")
+        fail_msg(f"HelmRelease targets wrong scale set: {release_name} (expected '{scale_set_name}')")
         return False
     
     # Check template.spec exists in values (HelmRelease stores pod template in spec.values.template)
@@ -211,8 +214,6 @@ def check_runner_container_in_helm_release(helm_release: dict) -> bool:
     env_dict = {e.get("name"): e.get("value") for e in env}
     
     expected_env_vars = {
-        "RUNNER_NAME_PREFIX": "spbnix-k8s-runner",
-        "DISABLE_AUTOMATIC_DOCKER_PROXY_DOWNLOAD": "false",
         "RUNNER_TOOL_CACHE": "/home/runner/_work/_tool",
         "AGENT_TOOLSDIRECTORY": "/home/runner/_work/_tool",
     }
@@ -226,11 +227,8 @@ def check_runner_container_in_helm_release(helm_release: dict) -> bool:
                 fail_msg(f"Runner env var {env_name} has wrong value: {actual_value} (expected: {expected_value})")
                 success = False
         else:
-            if env_name in ["RUNNER_TOOL_CACHE", "AGENT_TOOLSDIRECTORY"]:
-                fail_msg(f"Runner env var NOT found: {env_name} (required for tool cache)")
-                success = False
-            else:
-                warn_msg(f"Runner env var NOT found: {env_name} (may be expected if not configured)")
+            fail_msg(f"Runner env var NOT found: {env_name} (required for tool cache)")
+            success = False
     
     # Check volume mounts
     volume_mounts = runner_container.get("volumeMounts", [])
@@ -296,8 +294,8 @@ def check_runner_container_in_helm_release(helm_release: dict) -> bool:
     return success
 
 
-def check_docker_scale_set_unchanged(docker_helm_release: dict) -> bool:
-    """Verify the Docker runner scale set is not modified."""
+def check_docker_scale_set_dind(docker_helm_release: dict) -> bool:
+    """Verify the Docker runner scale set retains DinD configuration."""
     success = True
     
     # Check this is the spbnix-k8s-docker scale set
@@ -308,35 +306,64 @@ def check_docker_scale_set_unchanged(docker_helm_release: dict) -> bool:
         fail_msg(f"Docker HelmRelease has unexpected release name: {release_name}")
         return False
     
-    # Check that it has its own DinD template (not modified to include tool cache)
-    # In HelmRelease, the template is under spec.values.template
+    # Check that it has DinD template
     values = docker_helm_release.get("spec", {}).get("values", {})
     template = values.get("template", {})
     template_spec = template.get("spec", {})
     
-    # Docker scale set should have its own template (DinD)
-    if template_spec:
-        # Check for DinD-specific elements
-        containers = template_spec.get("containers", [])
-        has_dind = any(c.get("name") == "dind" for c in containers)
-        
-        if has_dind:
-            pass_msg("Docker scale set retains DinD configuration")
-        else:
-            warn_msg("Docker scale set template exists but no 'dind' container found")
-        
-        # Check for tool cache mount - should NOT be in DinD scale set
-        volumes = template_spec.get("volumes", [])
-        volume_names = [v.get("name") for v in volumes]
-        
-        if "runner-tool-cache" in volume_names:
-            fail_msg("Docker scale set (spbnix-k8s-docker) should NOT have runner-tool-cache volume")
-            fail_msg("Tool cache is only for the non-DinD spbnix-k8s scale set")
-            success = False
-        else:
-            pass_msg("Docker scale set does NOT have runner-tool-cache (correct)")
-    else:
+    if not template_spec:
         fail_msg("Docker HelmRelease has no spec.values.template.spec")
+        return False
+    
+    # Check for DinD-specific elements
+    containers = template_spec.get("containers", [])
+    init_containers = template_spec.get("initContainers", [])
+    all_containers = containers + init_containers
+    
+    # Check for dind container
+    has_dind = any(c.get("name") == "dind" for c in all_containers)
+    if has_dind:
+        pass_msg("Docker scale set retains DinD 'dind' container")
+    else:
+        fail_msg("Docker scale set is MISSING 'dind' container - DinD configuration lost!")
+        success = False
+    
+    # Check for init-dind-externals init container
+    has_init_dind = any(c.get("name") == "init-dind-externals" for c in all_containers)
+    if has_init_dind:
+        pass_msg("Docker scale set retains 'init-dind-externals' init container")
+    else:
+        warn_msg("Docker scale set is missing 'init-dind-externals' init container")
+    
+    # Check for DinD-specific volumes
+    volumes = template_spec.get("volumes", [])
+    volume_names = [v.get("name") for v in volumes]
+    
+    dind_required_volumes = ["dind-sock", "dind-externals", "spbnix-harbor-ca"]
+    for vol_name in dind_required_volumes:
+        if vol_name in volume_names:
+            pass_msg(f"Docker scale set retains '{vol_name}' volume")
+        else:
+            fail_msg(f"Docker scale set is MISSING '{vol_name}' volume - DinD configuration may be broken!")
+            success = False
+    
+    # Check for Docker-related env vars in runner container
+    runner_container = next((c for c in containers if c.get("name") == "runner"), None)
+    if runner_container:
+        env = runner_container.get("env", [])
+        env_dict = {e.get("name"): e.get("value") for e in env}
+        
+        if "DOCKER_HOST" in env_dict:
+            pass_msg("Docker scale set runner has DOCKER_HOST env var")
+        else:
+            warn_msg("Docker scale set runner may be missing DOCKER_HOST env var")
+        
+        if "RUNNER_WAIT_FOR_DOCKER_IN_SECONDS" in env_dict:
+            pass_msg("Docker scale set runner has RUNNER_WAIT_FOR_DOCKER_IN_SECONDS env var")
+        else:
+            warn_msg("Docker scale set runner may be missing RUNNER_WAIT_FOR_DOCKER_IN_SECONDS env var")
+    else:
+        fail_msg("Could not find runner container to check Docker env vars")
         success = False
     
     return success
@@ -354,9 +381,9 @@ def main():
     
     global PASS_COUNT, FAIL_COUNT, WARN_COUNT
     
-    print("=" * 50)
+    print("=" * 60)
     print("ARC Runner Tool Cache Verification")
-    print("=" * 50)
+    print("=" * 60)
     print()
     
     repo_root = Path(__file__).parent.parent.resolve()
@@ -386,18 +413,29 @@ def main():
     pvc_ok = check_pvc_structure(pvc)
     print()
     
+    print("=" * 60)
+    print("Generic Runner Scale Set (spbnix-k8s)")
+    print("=" * 60)
+    print()
     print("--- Runner Container Configuration ---")
-    runner_ok = check_runner_container_in_helm_release(helm_release)
+    runner_ok = check_runner_container_in_helm_release(helm_release, "spbnix-k8s")
     print()
     
-    print("--- Docker Scale Set (Unchanged Check) ---")
-    docker_ok = check_docker_scale_set_unchanged(docker_helm_release)
+    print("=" * 60)
+    print("Docker-Capable Runner Scale Set (spbnix-k8s-docker)")
+    print("=" * 60)
+    print()
+    print("--- Runner Container Configuration ---")
+    docker_runner_ok = check_runner_container_in_helm_release(docker_helm_release, "spbnix-k8s-docker")
+    print()
+    print("--- DinD Configuration Preservation ---")
+    docker_dind_ok = check_docker_scale_set_dind(docker_helm_release)
     print()
     
     # Summary
-    print("=" * 50)
+    print("=" * 60)
     print("Summary")
-    print("=" * 50)
+    print("=" * 60)
     print(f"Passed: {GREEN}{PASS_COUNT}{NC}")
     print(f"Failed: {RED}{FAIL_COUNT}{NC}")
     print(f"Warnings: {YELLOW}{WARN_COUNT}{NC}")
@@ -412,15 +450,21 @@ def main():
         else:
             print(f"{GREEN}All checks passed! The ARC runner tool cache is correctly configured.{NC}")
         print()
+        print("Both runner scale sets now have persistent tool cache:")
+        print("  - spbnix-k8s (non-DinD)")
+        print("  - spbnix-k8s-docker (DinD-enabled)")
+        print()
         print("Next steps:")
         print("  1. Commit and push these changes")
         print("  2. Wait for Flux to reconcile")
         print("  3. Verify in cluster:")
         print("     kubectl get pvc -n github-actions-runner")
         print("     kubectl get pods -n github-actions-runner")
-        print("  4. Force new runner pod:")
+        print("  4. Force new runner pod (generic):")
         print("     kubectl delete pod -n github-actions-runner -l actions.github.com/scale-set-name=spbnix-k8s")
-        print("  5. Test tool cache in a workflow:")
+        print("  5. Force new runner pod (Docker):")
+        print("     kubectl delete pod -n github-actions-runner -l actions.github.com/scale-set-name=spbnix-k8s-docker")
+        print("  6. Test tool cache in a workflow:")
         print("     - name: Verify tool cache")
         print("       run: echo $RUNNER_TOOL_CACHE && ls -la $RUNNER_TOOL_CACHE")
         sys.exit(0)
