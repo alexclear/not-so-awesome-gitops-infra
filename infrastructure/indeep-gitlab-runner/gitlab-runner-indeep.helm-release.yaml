@@ -59,6 +59,7 @@ spec:
         [[runners]]
           [runners.kubernetes]
             image = "ubuntu:22.04"
+            image_pull_secrets = ["spbnix-registry-readonly"]
           #[runners.cache]
           #  Type = "s3"
           #  Path = ""
