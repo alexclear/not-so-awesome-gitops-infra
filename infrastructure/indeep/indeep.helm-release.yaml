@@ -109,7 +109,7 @@ spec:
       enabled: true
       image:
         repository: registry.spbnix.com/indeep/frontend
-        tag: "ea2d7118"
+        tag: "cd721182"
         pullPolicy: Always
 
       replicaCount: 1
