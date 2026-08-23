@@ -82,23 +82,24 @@ spec:
             - -c
             - |
               set -eu
-              # Runtime directory preflight. /home/borg/.ssh is already
-              # provided by the authorized-keys Secret volume mount
-              # (which projects authorized_keys into a read-only
-              # directory at /home/borg/.ssh). We do NOT mkdir it here:
-              # kubelet mounts volumes before the process starts, and
-              # any mkdir would race against (or be masked by) the
-              # volume mount. The image Dockerfile also creates
-              # /home/borg/.ssh at build time, so the directory is
-              # present even on filesystems that allow it underneath
-              # the (read-only) Secret mount.
+              # Runtime directory preflight.
               #
-              # /var/run/sshd and /run are the remaining runtime
-              # directories sshd needs that are not backed by a
-              # volume.
-              mkdir -p /var/run/sshd
-              chmod 0755 /var/run/sshd
-              mkdir -p /run
+              # /home/borg/.ssh is provided by the authorized-keys
+              # Secret volume mount (which projects authorized_keys
+              # into a read-only directory at /home/borg/.ssh). The
+              # image Dockerfile also creates /home/borg/.ssh at build
+              # time.
+              #
+              # /var/run/sshd and /run are mounted as emptyDir volumes
+              # by the StatefulSet (see `volumes` and `volumeMounts`
+              # below); kubelet creates them before the process
+              # starts. This non-root container (UID 1000, GID 1000,
+              # readOnlyRootFilesystem=true) MUST NOT attempt to
+              # mkdir or chmod root-owned runtime paths; doing so
+              # would either fail with EROFS or abort under `set -eu`
+              # on the chmod, masking the actual sshd startup
+              # failure with a noise signal.
+              #
               # Validate the rendered sshd_config before exec.
               /usr/sbin/sshd -t -f {{ .Values.ssh.configPath }}
               # Validate that the operator-provided host-key Secret
