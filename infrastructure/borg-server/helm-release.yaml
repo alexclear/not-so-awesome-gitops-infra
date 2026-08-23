@@ -178,4 +178,4 @@ spec:
       macbook:
         repository: macbook
         permissions: all
-        publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMLdIlXe5c1lxy4VO30O7rO7sP46D7xgSmj1YV20lpHq macbook@chistyakov.local"
+        publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOKTRnMJ3xl/ORPvOrcGsi0rZO/OnW0kkd8ny7H//7/6 chistyakov@MacBook-Pro-3.local"
