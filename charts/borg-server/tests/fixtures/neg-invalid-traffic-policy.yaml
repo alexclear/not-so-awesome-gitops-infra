@@ -1,0 +1,19 @@
+# Negative case: externalTrafficPolicy must be either "Cluster" or
+# "Local". Any other value (here: "Keep") must be rejected at schema
+# validation. The chart's stated enum is
+#   values.schema.json -> service.externalTrafficPolicy
+# and a Helm render with an unknown value should not produce a
+# Service that the cluster would accept.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+service:
+  type: LoadBalancer
+  port: 22
+  externalTrafficPolicy: Keep
+
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

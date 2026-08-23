@@ -1,0 +1,24 @@
+# Positive case: LoadBalancer with externalTrafficPolicy=Local.
+# This combination is what a Borg server fronted by a restrictive
+# NetworkPolicy ipBlock MUST use: kube-proxy preserves the external
+# client source IP, so an ipBlock matching the operator's real WAN
+# egress actually matches. Rendered Service MUST contain
+# `externalTrafficPolicy: Local`.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+service:
+  type: LoadBalancer
+  port: 22
+  loadBalancerIP: "192.168.50.246"
+  externalTrafficPolicy: Local
+
+persistence:
+  storageClass: ceph-block-3
+  size: 200Gi
+
+clients:
+  macbook:
+    repository: macbook
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleMacbookKeyDoNotUse ch@macbook"

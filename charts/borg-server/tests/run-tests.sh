@@ -160,6 +160,70 @@ run_positive "loadbalancer" "$FIXTURES_DIR/loadbalancer.yaml" \
   "type: LoadBalancer" \
   "storageClassName: \"ceph-block-3\""
 
+# T2.x: externalTrafficPolicy rendering contract.
+#
+# Goal:
+#   LoadBalancer + default       -> renders "externalTrafficPolicy: Cluster"
+#   LoadBalancer + Local         -> renders "externalTrafficPolicy: Local"
+#   LoadBalancer + Cluster       -> renders "externalTrafficPolicy: Cluster"
+#   ClusterIP (any)              -> MUST NOT render externalTrafficPolicy
+#                                   (the field is meaningless for in-cluster
+#                                    callers and has no effect).
+#   Invalid value                -> rejected by JSON-schema.
+run_positive "loadbalancer-local" "$FIXTURES_DIR/loadbalancer-local.yaml" \
+  "type: LoadBalancer" \
+  "externalTrafficPolicy: Local"
+
+run_positive "loadbalancer-cluster" "$FIXTURES_DIR/loadbalancer-cluster.yaml" \
+  "type: LoadBalancer" \
+  "externalTrafficPolicy: Cluster"
+
+# Verify the legacy loadbalancer fixture renders the DEFAULT ("Cluster")
+# explicitly so that the source-preserving Local mode is a deliberate
+# operator opt-in, not an accidental surprise.
+if grep -q 'externalTrafficPolicy: Cluster' "$RENDER_DIR/loadbalancer.yaml"; then
+  pass=$((pass+1))
+  echo "  PASS [loadbalancer-default-cluster] default loadbalancer fixture renders externalTrafficPolicy: Cluster"
+else
+  fail=$((fail+1))
+  fail_msgs+=("[loadbalancer-default-cluster] expected externalTrafficPolicy: Cluster (chart default), got none or wrong value; see $RENDER_DIR/loadbalancer.yaml")
+fi
+
+# Verify the LoadBalancer+Local case carries Local through.
+if grep -q 'externalTrafficPolicy: Local' "$RENDER_DIR/loadbalancer-local.yaml"; then
+  pass=$((pass+1))
+  echo "  PASS [loadbalancer-local-policy] LoadBalancer+Local renders externalTrafficPolicy: Local (LOADBALANCER_LOCAL_TRAFFIC_POLICY_RENDER)"
+else
+  fail=$((fail+1))
+  fail_msgs+=("[loadbalancer-local-policy] expected externalTrafficPolicy: Local, got none; see $RENDER_DIR/loadbalancer-local.yaml")
+fi
+
+# Verify the LoadBalancer+Cluster case carries Cluster through.
+if grep -q 'externalTrafficPolicy: Cluster' "$RENDER_DIR/loadbalancer-cluster.yaml"; then
+  pass=$((pass+1))
+  echo "  PASS [loadbalancer-cluster-policy] LoadBalancer+Cluster renders externalTrafficPolicy: Cluster"
+else
+  fail=$((fail+1))
+  fail_msgs+=("[loadbalancer-cluster-policy] expected externalTrafficPolicy: Cluster, got none or wrong value; see $RENDER_DIR/loadbalancer-cluster.yaml")
+fi
+
+# Negative: invalid enum value MUST be rejected.
+run_negative "neg-invalid-traffic-policy" "$FIXTURES_DIR/neg-invalid-traffic-policy.yaml"
+
+# Verify ClusterIP services do NOT render externalTrafficPolicy at all.
+# This prevents a future regression where someone copy-pastes the field
+# outside the conditional and ends up writing a meaningless setting to
+# the API server.
+for svc_render in "$RENDER_DIR/minimal.yaml" "$RENDER_DIR/existing-pvc.yaml"; do
+  if grep -q '^  externalTrafficPolicy:' "$svc_render"; then
+    fail=$((fail+1))
+    fail_msgs+=("[$svc_render] ClusterIP Service rendered an externalTrafficPolicy field (CLUSTERIP_TRAFFIC_POLICY_ABSENT)")
+  else
+    pass=$((pass+1))
+    echo "  PASS [$svc_render] ClusterIP Service correctly OMITS externalTrafficPolicy (CLUSTERIP_TRAFFIC_POLICY_ABSENT)"
+  fi
+done
+
 run_positive "multiclient" "$FIXTURES_DIR/multiclient.yaml" \
   "command=\"borg serve --restrict-to-repository /repository/macbook\",restrict" \
   "command=\"borg serve --restrict-to-repository /repository/nas --append-only\",restrict" \

@@ -145,6 +145,11 @@
           ]
         },
         "loadBalancerIP": { "type": "string" },
+        "externalTrafficPolicy": {
+          "type": "string",
+          "enum": ["Cluster", "Local"],
+          "description": "Only rendered when service.type is LoadBalancer or NodePort; ignored for ClusterIP. With LoadBalancer+Cluster, kube-proxy SNATs the source IP, which causes NetworkPolicy ipBlocks targeting external clients to effectively match the node IP instead. Use Local to preserve the original client IP and make restrictive NetworkPolicies authoritative."
+        },
         "annotations": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },

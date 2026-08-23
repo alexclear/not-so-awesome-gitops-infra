@@ -1,0 +1,22 @@
+# Positive case: LoadBalancer with the default externalTrafficPolicy=Cluster.
+# Verifies that an explicit "Cluster" value is still honored (not
+# silently overridden). Rendered Service MUST contain
+# `externalTrafficPolicy: Cluster`.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+service:
+  type: LoadBalancer
+  port: 22
+  loadBalancerIP: "192.168.50.246"
+  externalTrafficPolicy: Cluster
+
+persistence:
+  storageClass: ceph-block-3
+  size: 200Gi
+
+clients:
+  macbook:
+    repository: macbook
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleMacbookKeyDoNotUse ch@macbook"

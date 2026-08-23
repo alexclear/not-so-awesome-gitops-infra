@@ -168,6 +168,22 @@ service:
   # -- loadBalancerIP (only when service.type == LoadBalancer and your
   # environment supports assigning a specific IP).
   loadBalancerIP: ""
+  # -- externalTrafficPolicy (only rendered when service.type is
+  # LoadBalancer or NodePort; ignored for ClusterIP).
+  #   * "Cluster"  -- kube-proxy SNATs traffic to a healthy backend.
+  #                   For LoadBalancer services, this OBFUSCATES the
+  #                   external client source IP inside the Pod's
+  #                   connection (Kubernetes docs: "Using Source IP").
+  #                   Any NetworkPolicy with an `ipBlock` peer that
+  #                   targets an EXTERNAL client will see the
+  #                   cluster-internal source and bypass the rule.
+  #   * "Local"    -- kube-proxy preserves the original client source
+  #                   IP. MetalLB Layer2 understands this and only
+  #                   announces the VIP where the backend Pod is
+  #                   scheduled. For a single-replica Borg server
+  #                   fronted by a restrictive NetworkPolicy
+  #                   ipBlock, this is the correct choice.
+  externalTrafficPolicy: Cluster
   # -- Service annotations.
   annotations: {}
 

@@ -6,6 +6,15 @@
   externally as 22). Using the named port gives a single source of
   truth: the chart declares the listener port once on the container,
   and the Service routes to it by name.
+
+  externalTrafficPolicy is intentionally rendered only for
+  LoadBalancer/NodePort Service types. For ClusterIP there is no
+  external traffic to preserve and no benefit from setting it; kube
+  proxy / iptables hairpin logic is fine for in-cluster callers.
+  For LoadBalancer/NodePort, the default "Cluster" SNATs the client
+  source IP, which silently invalidates any NetworkPolicy ipBlock
+  that targets an external client. Operators who need a restrictive
+  NetworkPolicy MUST set this to "Local".
 */ -}}
 apiVersion: v1
 kind: Service
@@ -22,6 +31,9 @@ spec:
   type: {{ .Values.service.type }}
   {{- if and (eq .Values.service.type "LoadBalancer") .Values.service.loadBalancerIP }}
   loadBalancerIP: {{ .Values.service.loadBalancerIP }}
+  {{- end }}
+  {{- if or (eq .Values.service.type "LoadBalancer") (eq .Values.service.type "NodePort") }}
+  externalTrafficPolicy: {{ .Values.service.externalTrafficPolicy }}
   {{- end }}
   ports:
     - name: ssh
