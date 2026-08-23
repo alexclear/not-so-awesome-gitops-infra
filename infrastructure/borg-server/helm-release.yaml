@@ -1,0 +1,181 @@
+# HelmRelease for the borg-server chart.
+#
+# This HelmRelease deploys the chart living in ../../charts/borg-server
+# (already committed at commit 747b16f of this repository) into the
+# `backup` namespace using Flux's "in-Repo Helm chart" support:
+#
+#   * sourceRef.kind = GitRepository
+#     The chart is not packaged or pushed to a Helm/OCI registry; Flux
+#     just clones the same Git repository, points Helm Controller at
+#     `./charts/borg-server`, and lets it install a `HelmChart` artifact
+#     in-cluster.
+#
+#   * reconcileStrategy = Revision
+#     Chart edits in this Git repository are driven by the Flux
+#     GitRevision, not by Chart.yaml version bumps. Documented behaviour:
+#     https://fluxcd.io/flux/components/source/helmcharts/#source-reconciliation-strategy
+#
+# Requires (operator-managed, OUT OF BAND of this commit):
+#   * The namespace `backup` (declared in ./namespace.yaml).
+#   * A Secret `borg-host-keys` in the `backup` namespace containing
+#     `ssh_host_ed25519_key`. The chart's default sshd_config is
+#     Ed25519-only. Create this once via:
+#
+#         ssh-keygen -t ed25519 -N '' -f ssh_host_ed25519_key
+#         kubectl create secret generic borg-host-keys \
+#           --namespace=backup \
+#           --from-file=ssh_host_ed25519_key=./ssh_host_ed25519_key
+#
+#     See ./README.md and charts/borg-server/README.md for the full
+#     contract.
+#
+# Requires (commit-time):
+#   * The container image
+#     `registry.spbnix.com/infra/borg-server:1.4.5-1`
+#     (or a digest-pinned variant of it) must already exist in
+#     `registry.spbnix.com/infra/borg-server`.
+#     Built locally with:
+#         podman build \
+#           --build-arg BORG_VERSION=1.4.5 \
+#           -t registry.spbnix.com/infra/borg-server:1.4.5-1 \
+#           -f image/Dockerfile image/
+#         podman push registry.spbnix.com/infra/borg-server:1.4.5-1
+#
+# For initial rollout we pin to the tag above. After the first successful
+# deployment operators are STRONGLY ENCOURAGED to replace `tag:` with
+# `digest: sha256:...` so future image rebuilds cannot silently change
+# what the cluster runs.
+#
+# Image pull secret:
+#   The chart does not require an imagePullSecrets list. The Borg image
+#   is in the public `infra` Harbor project (public=true per Harbor API)
+#   so cluster nodes pull it anonymously over the
+#   registry.spbnix.com endpoint. If at any point the project becomes
+#   private, add the canonical `spbnix-harbor-ca` secret pattern used by
+#   github-actions-runner here:
+#       imagePullSecrets:
+#         - name: spbnix-harbor-ca
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: borg-server
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: borg-server
+    app.kubernetes.io/part-of: borg-server
+spec:
+  interval: 5m
+  targetNamespace: backup
+  releaseName: borg-server
+  chart:
+    spec:
+      # Path relative to the Git repository root.
+      chart: ./charts/borg-server
+      sourceRef:
+        kind: GitRepository
+        # The same GitRepository that owns the infra Kustomization; this
+        # avoids introducing a second Git clone into the cluster.
+        name: infra-repo
+        namespace: flux-system
+      # Drive chart upgrades off Git revisions, not Chart.yaml version
+      # bumps.
+      reconcileStrategy: Revision
+      interval: 1m
+  install:
+    createNamespace: false  # the `backup` namespace is created by ./namespace.yaml
+  upgrade:
+    # We never auto-create or replace CRDs from this chart.
+    crds: Create
+  values:
+    image:
+      repository: registry.spbnix.com/infra/borg-server
+      tag: "1.4.5-1"
+      # Image pinned by SHA256 of the OCI image manifest.
+      # Re-discovery of this digest against Harbor:
+      #
+      #   TOKEN=$(curl -fsS --user 'robot$infra+github:<password>' \
+      #     'https://registry.spbnix.com/service/token?service=harbor-registry&scope=repository:infra/borg-server:pull' \
+      #     | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+      #   curl -sSI -H "Authorization: Bearer $TOKEN" \
+      #     -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+      #     https://registry.spbnix.com/v2/infra/borg-server/manifests/1.4.5-1 \
+      #     | grep -i docker-content-digest
+      digest: "sha256:751cdf2ffd303a6cd5f14062e9e8ad2671a9215783d6131109305a62575d6190"
+      pullPolicy: IfNotPresent
+
+    ssh:
+      hostKeysSecretName: borg-host-keys
+
+    persistence:
+      enabled: true
+      storageClass: ceph-block-3
+      accessModes:
+        - ReadWriteOnce
+      size: 500Gi
+
+    service:
+      # LoadBalancer because MetalLB is configured (see
+      # applications-raw/metallb/metallb-manifests/lb-pool.yaml) with VIPs
+      # 192.168.50.241-247. 192.168.50.241 is taken by ingress-nginx (and
+      # incidentally by the harbor-pve1 L2 responder); we pick 192.168.50.246
+      # as the borg-server VIP. If that VIP is already in use at deployment
+      # time, change this and re-commit.
+      type: LoadBalancer
+      port: 22
+      loadBalancerIP: "192.168.50.246"
+      # externalTrafficPolicy: Local.
+      #
+      # Default Kubernetes behavior for LoadBalancer services is
+      # `externalTrafficPolicy: Cluster`, which kube-proxy SNATs through
+      # the node. With Cluster, the Borg Pod sees connections arriving
+      # from the MetalLB leader's node IP, NOT from the actual Mac
+      # client. That would silently invalidate the NetworkPolicy's
+      # ipBlock=192.168.99.0/24 (the operator's real WAN egress) because
+      # every external connection looks like 192.168.50.<node> at the
+      # Pod level.
+      #
+      # Local preserves the original client source IP and is therefore
+      # the only mode that makes the `192.168.99.0/24` NetworkPolicy
+      # authoritative. MetalLB Layer2 understands Local and only
+      # announces the VIP where the Pod is scheduled (we have a single
+      # replica, so this is fine).
+      externalTrafficPolicy: Local
+      annotations: {}
+
+    networkPolicy:
+      enabled: true
+      ingress:
+        fromNamespaceSelectors: []
+        fromPodSelectors: []
+        fromCIDRs:
+          # The MacBook operator is on the 192.168.99.0/24 home subnet,
+          # which is the only client we expect to drive backups. MetalLB
+          # hands the SSH endpoint out as 192.168.50.246, so the actual
+          # client IP that hits the Pod is 192.168.99.<host> (because
+          # service.externalTrafficPolicy=Local preserves the source).
+          # If you add an external backup client (e.g. on another LAN),
+          # append its CIDR here. The chart fail-closes ingress if
+          # every list is empty.
+          - 192.168.99.0/24
+          # Cluster/node subnet allowed temporarily for in-cluster
+          # qualification and operational access. Container probes
+          # (kubelet-side healthchecks on the Borg Pod) originate from
+          # the cluster nodes, so this CIDR is the simplest way to let
+          # them through without enumerating each node's address.
+          # Follow-up ACT: once the live dataplane test confirms what
+          # source the CNI presents for probes, this entry can likely
+          # be removed.
+          - 192.168.50.0/24
+      egress:
+        allowDNS: true
+        toCIDRs: []
+
+    clients:
+      # Initial rollout uses exactly one client: the operator's MacBook.
+      # The public key lives HERE in plaintext by design — SSH public
+      # keys are not confidential.
+      macbook:
+        repository: macbook
+        permissions: all
+        publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMLdIlXe5c1lxy4VO30O7rO7sP46D7xgSmj1YV20lpHq macbook@chistyakov.local"
