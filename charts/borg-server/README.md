@@ -196,15 +196,16 @@ clients:
   `command="borg serve --restrict-to-repository <path>[ --append-only]",restrict <key> <comment>`.
   All inputs are regex-validated in `values.schema.json` and
   double-checked in the template. Newline/CR injection is rejected.
-  The Secret is mounted as a **read-only directory** at
-  `/etc/ssh/authorized-keys` (a system path; not under `$HOME/.ssh`).
-  `sshd_config` sets `AuthorizedKeysFile /etc/ssh/authorized-keys/authorized_keys`.
-  This is a deliberate departure from the conventional `~/.ssh/authorized_keys`
-  layout: kubelet-managed Secret volumes land with world-writable
-  directory mode bits (`drwxrwsrwt 3777`), which OpenSSH's
-  `StrictModes=yes` correctly rejects when the path is `~/.ssh`.
-  Hosting authorized_keys under a system path sidesteps that
-  interaction without fighting kubelet or disabling StrictModes.
+  The Secret is mounted as a **read-only subPath FILE** at
+  `/etc/ssh/authorized_keys` (a system path; not under `$HOME/.ssh`).
+  `sshd_config` sets `AuthorizedKeysFile /etc/ssh/authorized_keys`.
+  This is a deliberate departure from the conventional
+  `~/.ssh/authorized_keys` layout: kubelet-managed Secret-volume
+  directories land with mode `drwxrwsrwt 3777`, which OpenSSH's
+  `StrictModes=yes` correctly rejects. Using a subPath FILE
+  mount under the image-baked `/etc/ssh/` directory (mode 0755
+  root:root) keeps the parent directory StrictModes-compliant
+  without fighting kubelet or disabling StrictModes.
 * **Host keys**: mounted from a separate operator-managed Secret
   read-only. The chart refuses to render if `ssh.hostKeysSecretName`
   is empty.

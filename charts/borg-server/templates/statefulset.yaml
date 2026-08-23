@@ -115,7 +115,7 @@ spec:
               if [ ! -s /etc/ssh/keys/ssh_host_rsa_key ]; then
                 echo "INFO: /etc/ssh/keys/ssh_host_rsa_key not present; serving Ed25519 host key only." >&2
               fi
-              if [ ! -s /etc/ssh/authorized-keys/authorized_keys ]; then
+              if [ ! -s /etc/ssh/authorized_keys ]; then
                 echo "WARNING: authorized_keys is empty. No client will be able to authenticate." >&2
               fi
               # exec so signals reach sshd
@@ -144,22 +144,41 @@ spec:
             - name: ssh-host-keys
               mountPath: /etc/ssh/keys
               readOnly: true
-            # Mount the authorized-keys Secret as a DIRECTORY at a
-            # SYSTEM path, not under $HOME. The Secret volume is
-            # managed by kubelet and ends up with world-writable
-            # directory mode bits (drwxrwsrwt 3777) — which
-            # OpenSSH's StrictModes=yes correctly rejects when the
-            # path is ~/.ssh, silently disabling pubkey auth for
-            # every client. The fix is to keep StrictModes=yes and
-            # host authorized_keys under a path that does not
-            # carry per-user security semantics. /etc/ssh is
-            # already part of the image's runtime namespace; this
-            # path is namespaced under ssh/ so it cannot collide
-            # with anything else OpenSSH reads (config, keys).
+            # Mount the authorized-keys Secret as a SINGLE FILE at the
+            # system path /etc/ssh/authorized_keys (NOT a directory,
+            # NOT under $HOME).
+            #
+            # Why this exact path:
+            #
+            # 1. /etc/ssh/ already exists in the image with mode 0755
+            #    root:root, so StrictModes=yes on the parent directory
+            #    is satisfied. A kubelet-managed Secret-volume
+            #    directory lands with mode 3777 (drwxrwsrwt), which
+            #    StrictModes correctly rejects — confirmed live:
+            #      Authentication refused: bad ownership or modes for
+            #      directory /etc/ssh/authorized-keys
+            #    Using a subPath FILE mount avoids creating the
+            #    intermediate directory; the Secret file appears
+            #    directly at /etc/ssh/authorized_keys under the
+            #    image-baked /etc/ssh/ directory.
+            #
+            # 2. We MUST use subPath because mounting the Secret as a
+            #    DIRECTORY at /etc/ssh/authorized-keys replaces the
+            #    parent directory with one whose mode is 3777.
+            #
+            # 3. The earlier CORRECTION06 subPath-under-emptyDir bug
+            #    does NOT apply here because /etc/ssh/ is part of the
+            #    image (root filesystem), not an emptyDir overlay.
+            #    There is no parent-dir creation race.
+            #
+            # 4. file mode 0444 (defaultMode on the Secret volume) is
+            #    also StrictModes-compliant for public-key material.
+            #
             # see https://manpages.debian.org/testing/openssh-server/authorized_keys.5.en.html
             # see https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/
             - name: authorized-keys
-              mountPath: /etc/ssh/authorized-keys
+              mountPath: /etc/ssh/authorized_keys
+              subPath: authorized_keys
               readOnly: true
             - name: tmp
               mountPath: /tmp

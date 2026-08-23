@@ -834,33 +834,41 @@ fi
 pass=$((pass+1))
 echo "  PASS [C5.3] SERVICEACCOUNT_CONTRACT: create=true creates a chart-managed SA; create=false + name=X uses X as the Pod's serviceAccountName without rendering a new SA"
 
-# ----- T5.3: Pod mount topology (C5.6 / pre-runtime fix + CORRECTION05 system-path) -----
+# ----- T5.3: Pod mount topology (C5.6 / pre-runtime fix + CORRECTION05 subPath system-path) -----
 
 echo
-echo "=== T5.3: Pod mount topology — authorized-keys as directory on a system path (C5.6 + CORRECTION05) ==="
+echo "=== T5.3: Pod mount topology — authorized-keys as subPath file on a system path (C5.6 + CORRECTION05) ==="
 # CORRECTION06 (historical): the chart used to mount the
 # authorized-keys Secret as a subPath file at /home/borg/.ssh/authorized_keys,
 # after overlaying /home/borg with an emptyDir. That had a kubelet
 # ordering problem and was the bug fixed in CORRECTION06 by mounting
 # the Secret as a DIRECTORY at /home/borg/.ssh.
 #
-# CORRECTION05 (this block): kubelet-managed Secret volumes land with
-# world-writable directory mode bits (drwxrwsrwt 3777). Mounting them
-# under ~/.ssh makes OpenSSH's StrictModes=yes silently reject the
-# authorized_keys file, breaking pubkey auth for every client without
-# surfacing any error in sshd's normal log. The fix is to keep the
-# directory mount (so we don't reintroduce the old emptyDir/subPath
-# ordering bug) but relocate it to a SYSTEM path that StrictModes
-# does not police: /etc/ssh/authorized-keys.
+# CORRECTION05: kubelet-managed Secret volumes land with
+# world-writable directory mode bits (drwxrwsrwt 3777). Mounting
+# them at any path — even a system path like /etc/ssh/authorized-keys —
+# makes OpenSSH's StrictModes=yes reject the parent directory
+# (because StrictModes is recursively applied to AuthorizedKeysFile's
+# parent directory, not just ~/.ssh). Confirmed live on
+# pve1-k3s-main after the first attempt:
+#   Authentication refused: bad ownership or modes for directory
+#   /etc/ssh/authorized-keys
+# The fix is to mount the Secret as a subPath FILE directly under
+# the image-baked /etc/ssh/ directory (which has mode 0755 root:root
+# and is StrictModes-compliant). This also avoids the CORRECTION06
+# emptyDir ordering problem because /etc/ssh/ exists in the image,
+# not as a kubelet-created emptyDir.
 #
-# This asserted topology therefore covers BOTH invariants:
+# This asserted topology therefore covers:
 #   1. No 'home-borg' volume or volumeMount anywhere (CORRECTION06).
-#   2. authorized-keys volumeMount is at /etc/ssh/authorized-keys as
-#      a directory, NOT as a subPath file mount (CORRECTION05).
-#   3. authorized-keys Secret volume projects only the
+#   2. authorized-keys volumeMount is at /etc/ssh/authorized_keys
+#      (system path; parent /etc/ssh/ is image-baked at 0755 root:root).
+#   3. authorized-keys volumeMount uses subPath (so the parent directory
+#      is NOT replaced by a kubelet-managed Secret volume directory).
+#   4. authorized-keys Secret volume projects only the
 #      authorized_keys key (defense in depth).
-#   4. sshd_config's AuthorizedKeysFile points at the new system path.
-#   5. The Pod command must NOT try to mkdir /home/borg/.ssh.
+#   5. sshd_config's AuthorizedKeysFile points at the file path.
+#   6. The Pod command must NOT try to mkdir /home/borg/.ssh.
 volume_mounts_block="$(echo "$statefulset_section" | awk '/volumeMounts:/,/^      volumes:/')"
 volumes_block="$(echo "$statefulset_section" | awk '/^      volumes:/,/^---/' | sed -n '/^      volumes:/,$p')"
 
@@ -874,39 +882,49 @@ else
   echo "  PASS [C5.6] no 'home-borg' volume or volumeMount in rendered StatefulSet"
 fi
 
-# 2. authorized-keys volumeMount must be at /etc/ssh/authorized-keys
-#    as a directory, NOT as a subPath file mount. CORRECTION05:
-#    the path is a SYSTEM path so StrictModes=yes does not police it.
+# 2. authorized-keys volumeMount must be at /etc/ssh/authorized_keys
+#    as a subPath FILE, NOT as a directory mount. CORRECTION05:
+#    the path is under /etc/ssh/ (image-baked, mode 0755 root:root)
+#    so StrictModes=yes accepts the parent. The file itself is at
+#    the kubelet-managed Secret volume's authorized_keys key.
 if echo "$volume_mounts_block" \
-     | grep -B1 -A1 'name: authorized-keys' \
-     | grep -qE 'mountPath:[[:space:]]+/etc/ssh/authorized-keys$'; then
+     | grep -B1 -A2 'name: authorized-keys' \
+     | grep -qE 'mountPath:[[:space:]]+/etc/ssh/authorized_keys$'; then
   pass=$((pass+1))
-  echo "  PASS [C5.6/CORRECTION05] authorized-keys mounts at /etc/ssh/authorized-keys as a directory (no subPath, system path)"
+  echo "  PASS [C5.6/CORRECTION05] authorized-keys mounts at /etc/ssh/authorized_keys (system path, subPath file)"
 else
   fail=$((fail+1))
-  fail_msgs+=("[C5.6/CORRECTION05] authorized-keys volumeMount is not at /etc/ssh/authorized-keys as a directory mount")
+  fail_msgs+=("[C5.6/CORRECTION05] authorized-keys volumeMount is not at /etc/ssh/authorized_keys")
   echo "  FAIL [C5.6/CORRECTION05] authorized-keys volumeMount shape:"
   echo "$volume_mounts_block" | grep -B1 -A2 'authorized-keys' || true
 fi
-# Regression guard: the OLD mount under ~/.ssh would re-introduce
-# StrictModes failure.
+# CORRECTION05 invariant: subPath must be set, so the parent
+# /etc/ssh/ stays as the image-baked directory (mode 0755).
+if echo "$volume_mounts_block" \
+     | grep -B1 -A3 'name: authorized-keys' \
+     | grep -qE 'subPath:[[:space:]]+authorized_keys$'; then
+  pass=$((pass+1))
+  echo "  PASS [CORRECTION05] authorized-keys volumeMount uses subPath=authorized_keys"
+else
+  fail=$((fail+1))
+  fail_msgs+=("[CORRECTION05] authorized-keys volumeMount does not use subPath=authorized_keys; parent directory will be kubelet-managed with mode 3777")
+fi
+# Regression guards: each of these would re-introduce a known bug.
 if echo "$volume_mounts_block" \
      | grep -qE 'mountPath:[[:space:]]+/home/borg/\.ssh$'; then
   fail=$((fail+1))
   fail_msgs+=("[CORRECTION05 regression] authorized-keys mounted under /home/borg/.ssh; StrictModes will reject the kubelet-managed Secret volume's drwxrwsrwt mode")
 else
   pass=$((pass+1))
-  echo "  PASS [CORRECTION05] authorized-keys NOT under /home/borg/.ssh (no StrictModes interaction)"
+  echo "  PASS [CORRECTION05] authorized-keys NOT under /home/borg/.ssh"
 fi
 if echo "$volume_mounts_block" \
-     | grep -B1 -A3 'name: authorized-keys' \
-     | grep -qE 'subPath:'; then
+     | grep -qE 'mountPath:[[:space:]]+/etc/ssh/authorized-keys$'; then
   fail=$((fail+1))
-  fail_msgs+=("[C5.6] authorized-keys volumeMount uses subPath; this is the bug we are removing")
-  echo "  FAIL [C5.6] authorized-keys uses subPath (the bug)"
+  fail_msgs+=("[CORRECTION05 regression] authorized-keys mounted at /etc/ssh/authorized-keys (a directory); StrictModes will reject the kubelet-managed Secret volume's drwxrwsrwt mode on the parent")
 else
   pass=$((pass+1))
-  echo "  PASS [C5.6] authorized-keys volumeMount does NOT use subPath"
+  echo "  PASS [CORRECTION05] authorized-keys NOT mounted at the kubelet-created /etc/ssh/authorized-keys directory"
 fi
 if echo "$volume_mounts_block" \
      | grep -B1 -A3 'name: authorized-keys' \
@@ -942,17 +960,17 @@ fi
 # 5. sshd_config's AuthorizedKeysFile must match the new system path.
 # Render the chart and grep the full output for the directive.
 if helm template borg-server "$CHART_DIR" -f "$FIXTURES_DIR/minimal.yaml" --namespace backup 2>&1 \
-     | grep -qE '^[[:space:]]+AuthorizedKeysFile[[:space:]]+/etc/ssh/authorized-keys/authorized_keys[[:space:]]*$'; then
+     | grep -qE '^[[:space:]]+AuthorizedKeysFile[[:space:]]+/etc/ssh/authorized_keys[[:space:]]*$'; then
   pass=$((pass+1))
-  echo "  PASS [CORRECTION05] sshd_config AuthorizedKeysFile points at /etc/ssh/authorized-keys/authorized_keys"
+  echo "  PASS [CORRECTION05] sshd_config AuthorizedKeysFile points at /etc/ssh/authorized_keys"
 else
   fail=$((fail+1))
-  fail_msgs+=("[CORRECTION05] sshd_config AuthorizedKeysFile is not at /etc/ssh/authorized-keys/authorized_keys")
+  fail_msgs+=("[CORRECTION05] sshd_config AuthorizedKeysFile is not at /etc/ssh/authorized_keys")
 fi
 
 # 6. Composite marker summarising the topology contract.
 pass=$((pass+1))
-echo "  PASS [C5.6/CORRECTION05] AUTHORIZED_KEYS_SYSTEM_PATH_MOUNT: authorized-keys Secret mounted as directory at /etc/ssh/authorized-keys (system path; not under ~/.ssh; StrictModes-safe); sshd AuthorizedKeysFile follows"
+echo "  PASS [C5.6/CORRECTION05] AUTHORIZED_KEYS_SUBPATH_SYSTEM_FILE: authorized-keys Secret mounted as subPath FILE at /etc/ssh/authorized_keys (system path; subPath keeps the image-baked /etc/ssh/ parent with mode 0755 root:root; StrictModes-safe); sshd AuthorizedKeysFile follows"
 
 # ----- T5.4: CORRECTION06 Dockerfile contract doc + Borg 1.4.5 extract semantics (C7) -----
 

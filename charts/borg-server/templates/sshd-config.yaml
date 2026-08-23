@@ -74,12 +74,16 @@ data:
     # `restrict` directive in authorized_keys.
 
     # --- Authorized keys ---
-    # Mounted by the StatefulSet at /etc/ssh/authorized-keys
-    # (NOT under $HOME — see statefulset.yaml for the rationale).
-    # An absolute AuthorizedKeysFile is supported by OpenSSH and
-    # avoids any StrictModes interaction with the kubelet-managed
-    # Secret volume's directory mode bits.
-    AuthorizedKeysFile /etc/ssh/authorized-keys/authorized_keys
+    # Mounted by the StatefulSet as a subPath FILE at
+    # /etc/ssh/authorized_keys (NOT a directory; NOT under $HOME —
+    # see statefulset.yaml for the rationale). The parent
+    # /etc/ssh/ is the image-baked rootfs path with mode 0755
+    # root:root, which StrictModes=yes accepts. The file itself is
+    # the Secret volume's authorized_keys key (mode 0444). This
+    # avoids the kubelet-managed-Secret-volume directory mode
+    # trap (drwxrwsrwt 3777) that breaks StrictModes when the
+    # mount is a directory.
+    AuthorizedKeysFile /etc/ssh/authorized_keys
 
     # --- Forced command: not needed globally. Per-key `command=` is set
     # in authorized_keys so each client is confined to its repository.
