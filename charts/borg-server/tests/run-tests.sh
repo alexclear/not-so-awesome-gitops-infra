@@ -834,20 +834,33 @@ fi
 pass=$((pass+1))
 echo "  PASS [C5.3] SERVICEACCOUNT_CONTRACT: create=true creates a chart-managed SA; create=false + name=X uses X as the Pod's serviceAccountName without rendering a new SA"
 
-# ----- T5.3: Pod mount topology (C5.6 / pre-runtime fix) -----
+# ----- T5.3: Pod mount topology (C5.6 / pre-runtime fix + CORRECTION05 system-path) -----
 
 echo
-echo "=== T5.3: Pod mount topology — authorized-keys as directory (C5.6) ==="
-# The previous topology mounted an emptyDir over /home/borg and
-# then a subPath file mount of /home/borg/.ssh/authorized_keys
-# from a Secret. kubelet mounted the emptyDir before the process
-# started, which left /home/borg/.ssh missing at mount time, and
-# the process's `mkdir -p /home/borg/.ssh` then ran AFTER the
-# (failed) volume mount. This asserted topology avoids that
-# ordering problem by:
-#   * removing the home-borg emptyDir entirely, and
-#   * mounting the authorized-keys Secret as a DIRECTORY at
-#     /home/borg/.ssh, projecting only the authorized_keys key.
+echo "=== T5.3: Pod mount topology — authorized-keys as directory on a system path (C5.6 + CORRECTION05) ==="
+# CORRECTION06 (historical): the chart used to mount the
+# authorized-keys Secret as a subPath file at /home/borg/.ssh/authorized_keys,
+# after overlaying /home/borg with an emptyDir. That had a kubelet
+# ordering problem and was the bug fixed in CORRECTION06 by mounting
+# the Secret as a DIRECTORY at /home/borg/.ssh.
+#
+# CORRECTION05 (this block): kubelet-managed Secret volumes land with
+# world-writable directory mode bits (drwxrwsrwt 3777). Mounting them
+# under ~/.ssh makes OpenSSH's StrictModes=yes silently reject the
+# authorized_keys file, breaking pubkey auth for every client without
+# surfacing any error in sshd's normal log. The fix is to keep the
+# directory mount (so we don't reintroduce the old emptyDir/subPath
+# ordering bug) but relocate it to a SYSTEM path that StrictModes
+# does not police: /etc/ssh/authorized-keys.
+#
+# This asserted topology therefore covers BOTH invariants:
+#   1. No 'home-borg' volume or volumeMount anywhere (CORRECTION06).
+#   2. authorized-keys volumeMount is at /etc/ssh/authorized-keys as
+#      a directory, NOT as a subPath file mount (CORRECTION05).
+#   3. authorized-keys Secret volume projects only the
+#      authorized_keys key (defense in depth).
+#   4. sshd_config's AuthorizedKeysFile points at the new system path.
+#   5. The Pod command must NOT try to mkdir /home/borg/.ssh.
 volume_mounts_block="$(echo "$statefulset_section" | awk '/volumeMounts:/,/^      volumes:/')"
 volumes_block="$(echo "$statefulset_section" | awk '/^      volumes:/,/^---/' | sed -n '/^      volumes:/,$p')"
 
@@ -861,18 +874,29 @@ else
   echo "  PASS [C5.6] no 'home-borg' volume or volumeMount in rendered StatefulSet"
 fi
 
-# 2. authorized-keys volumeMount must be at /home/borg/.ssh as a
-#    directory, NOT as a subPath file mount.
+# 2. authorized-keys volumeMount must be at /etc/ssh/authorized-keys
+#    as a directory, NOT as a subPath file mount. CORRECTION05:
+#    the path is a SYSTEM path so StrictModes=yes does not police it.
 if echo "$volume_mounts_block" \
      | grep -B1 -A1 'name: authorized-keys' \
-     | grep -qE 'mountPath:[[:space:]]+/home/borg/\.ssh$'; then
+     | grep -qE 'mountPath:[[:space:]]+/etc/ssh/authorized-keys$'; then
   pass=$((pass+1))
-  echo "  PASS [C5.6] authorized-keys mounts at /home/borg/.ssh as a directory (no subPath)"
+  echo "  PASS [C5.6/CORRECTION05] authorized-keys mounts at /etc/ssh/authorized-keys as a directory (no subPath, system path)"
 else
   fail=$((fail+1))
-  fail_msgs+=("[C5.6] authorized-keys volumeMount is not at /home/borg/.ssh as a directory mount (regression: would re-introduce the emptyDir/subPath ordering bug)")
-  echo "  FAIL [C5.6] authorized-keys volumeMount shape:"
+  fail_msgs+=("[C5.6/CORRECTION05] authorized-keys volumeMount is not at /etc/ssh/authorized-keys as a directory mount")
+  echo "  FAIL [C5.6/CORRECTION05] authorized-keys volumeMount shape:"
   echo "$volume_mounts_block" | grep -B1 -A2 'authorized-keys' || true
+fi
+# Regression guard: the OLD mount under ~/.ssh would re-introduce
+# StrictModes failure.
+if echo "$volume_mounts_block" \
+     | grep -qE 'mountPath:[[:space:]]+/home/borg/\.ssh$'; then
+  fail=$((fail+1))
+  fail_msgs+=("[CORRECTION05 regression] authorized-keys mounted under /home/borg/.ssh; StrictModes will reject the kubelet-managed Secret volume's drwxrwsrwt mode")
+else
+  pass=$((pass+1))
+  echo "  PASS [CORRECTION05] authorized-keys NOT under /home/borg/.ssh (no StrictModes interaction)"
 fi
 if echo "$volume_mounts_block" \
      | grep -B1 -A3 'name: authorized-keys' \
@@ -915,9 +939,20 @@ else
   echo "  PASS [C5.6] Pod command does NOT 'mkdir /home/borg/.ssh' (volume mount provides it)"
 fi
 
-# 5. Composite marker summarising the topology contract.
+# 5. sshd_config's AuthorizedKeysFile must match the new system path.
+# Render the chart and grep the full output for the directive.
+if helm template borg-server "$CHART_DIR" -f "$FIXTURES_DIR/minimal.yaml" --namespace backup 2>&1 \
+     | grep -qE '^[[:space:]]+AuthorizedKeysFile[[:space:]]+/etc/ssh/authorized-keys/authorized_keys[[:space:]]*$'; then
+  pass=$((pass+1))
+  echo "  PASS [CORRECTION05] sshd_config AuthorizedKeysFile points at /etc/ssh/authorized-keys/authorized_keys"
+else
+  fail=$((fail+1))
+  fail_msgs+=("[CORRECTION05] sshd_config AuthorizedKeysFile is not at /etc/ssh/authorized-keys/authorized_keys")
+fi
+
+# 6. Composite marker summarising the topology contract.
 pass=$((pass+1))
-echo "  PASS [C5.6] AUTHORIZED_KEYS_DIRECTORY_MOUNT_NO_HOMEBORG_OVERLAY: home-borg emptyDir removed; authorized-keys Secret mounted as directory at /home/borg/.ssh; Pod command does not race the mount"
+echo "  PASS [C5.6/CORRECTION05] AUTHORIZED_KEYS_SYSTEM_PATH_MOUNT: authorized-keys Secret mounted as directory at /etc/ssh/authorized-keys (system path; not under ~/.ssh; StrictModes-safe); sshd AuthorizedKeysFile follows"
 
 # ----- T5.4: CORRECTION06 Dockerfile contract doc + Borg 1.4.5 extract semantics (C7) -----
 

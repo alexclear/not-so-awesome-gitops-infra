@@ -74,7 +74,12 @@ data:
     # `restrict` directive in authorized_keys.
 
     # --- Authorized keys ---
-    AuthorizedKeysFile /home/borg/.ssh/authorized_keys
+    # Mounted by the StatefulSet at /etc/ssh/authorized-keys
+    # (NOT under $HOME — see statefulset.yaml for the rationale).
+    # An absolute AuthorizedKeysFile is supported by OpenSSH and
+    # avoids any StrictModes interaction with the kubelet-managed
+    # Secret volume's directory mode bits.
+    AuthorizedKeysFile /etc/ssh/authorized-keys/authorized_keys
 
     # --- Forced command: not needed globally. Per-key `command=` is set
     # in authorized_keys so each client is confined to its repository.

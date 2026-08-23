@@ -84,11 +84,11 @@ spec:
               set -eu
               # Runtime directory preflight.
               #
-              # /home/borg/.ssh is provided by the authorized-keys
-              # Secret volume mount (which projects authorized_keys
-              # into a read-only directory at /home/borg/.ssh). The
-              # image Dockerfile also creates /home/borg/.ssh at build
-              # time.
+              # The authorized-keys Secret is mounted at the SYSTEM
+              # path /etc/ssh/authorized-keys (NOT under $HOME), to
+              # avoid OpenSSH StrictModes rejecting the kubelet-managed
+              # Secret volume's directory mode bits. See the
+              # volumeMounts block for the rationale.
               #
               # /var/run/sshd and /run are mounted as emptyDir volumes
               # by the StatefulSet (see `volumes` and `volumeMounts`
@@ -115,7 +115,7 @@ spec:
               if [ ! -s /etc/ssh/keys/ssh_host_rsa_key ]; then
                 echo "INFO: /etc/ssh/keys/ssh_host_rsa_key not present; serving Ed25519 host key only." >&2
               fi
-              if [ ! -s /home/borg/.ssh/authorized_keys ]; then
+              if [ ! -s /etc/ssh/authorized-keys/authorized_keys ]; then
                 echo "WARNING: authorized_keys is empty. No client will be able to authenticate." >&2
               fi
               # exec so signals reach sshd
@@ -144,21 +144,22 @@ spec:
             - name: ssh-host-keys
               mountPath: /etc/ssh/keys
               readOnly: true
-            # Mount the authorized-keys Secret as a DIRECTORY at
-            # /home/borg/.ssh. The Secret projects only the
-            # `authorized_keys` key, so the directory contains
-            # exactly that one file. This avoids the
-            # emptyDir-over-/home/borg + subPath file mount
-            # arrangement, which had a startup-time ordering
-            # problem: kubelet mounts the emptyDir before the
-            # process starts, hiding the image's /home/borg tree,
-            # and the subPath then requires /home/borg/.ssh to
-            # exist inside that emptyDir. With a directory mount
-            # the kubelet provides /home/borg/.ssh itself, and
-            # the image's /home/borg tree is preserved elsewhere.
-            # see https://kubernetes.io/docs/concepts/storage/volumes/
+            # Mount the authorized-keys Secret as a DIRECTORY at a
+            # SYSTEM path, not under $HOME. The Secret volume is
+            # managed by kubelet and ends up with world-writable
+            # directory mode bits (drwxrwsrwt 3777) — which
+            # OpenSSH's StrictModes=yes correctly rejects when the
+            # path is ~/.ssh, silently disabling pubkey auth for
+            # every client. The fix is to keep StrictModes=yes and
+            # host authorized_keys under a path that does not
+            # carry per-user security semantics. /etc/ssh is
+            # already part of the image's runtime namespace; this
+            # path is namespaced under ssh/ so it cannot collide
+            # with anything else OpenSSH reads (config, keys).
+            # see https://manpages.debian.org/testing/openssh-server/authorized_keys.5.en.html
+            # see https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/
             - name: authorized-keys
-              mountPath: /home/borg/.ssh
+              mountPath: /etc/ssh/authorized-keys
               readOnly: true
             - name: tmp
               mountPath: /tmp
@@ -187,7 +188,13 @@ spec:
             items:
               - key: authorized_keys
                 path: authorized_keys
-            defaultMode: 0600
+            # 0444 (read-only for everyone) is safe for public-keys
+            # material and avoids any future StrictModes surprise at
+            # the FILE level. The DIRECTORY mode is kubelet-controlled
+            # (drwxrwsrwt 3777) and intentionally not changed; we
+            # address that by mounting under a system path that
+            # StrictModes does not police.
+            defaultMode: 0444
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
