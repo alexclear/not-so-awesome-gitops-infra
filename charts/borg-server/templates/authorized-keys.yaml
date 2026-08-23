@@ -1,0 +1,101 @@
+{{- /*
+  Render authorized_keys for the borg user.
+
+  Each client in .Values.clients contributes exactly one line of the form:
+    command="borg serve --restrict-to-repository /repository/<repo>[ --append-only]",restrict <key> <comment>
+
+  SECURITY NOTES (per Borg upstream docs):
+   * The forced command must confine the key to the exact repository
+     via --restrict-to-repository. We refuse to template --restrict-to-path.
+   * Inputs are validated by values.schema.json (regex + length + no ..).
+     We additionally fail at template render time if any input still
+     contains control characters or newlines.
+   * The OpenSSH `restrict` directive disables port/agent/X11/PTY
+     forwarding; we keep it.
+   * We never use --restrict-to-path: each key maps to exactly one repo.
+*/ -}}
+{{- $mountPath := .Values.borg.repositoryMountPath -}}
+{{- $clients := .Values.clients -}}
+{{- $lines := list -}}
+
+{{- range $name, $c := $clients -}}
+{{- $repo := $c.repository -}}
+{{- $perm := $c.permissions -}}
+{{- $key  := $c.publicKey -}}
+
+{{- /* --- Defensive template-time checks. Fail closed. --- */ -}}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._-]*$" $repo) -}}
+{{- fail (printf "borg-server: client %q has invalid repository name %q. Must match ^[A-Za-z0-9][A-Za-z0-9._-]*$ and not contain '..'." $name $repo) -}}
+{{- end -}}
+{{- if or (contains "/" $repo) (contains ".." $repo) (contains " " $repo) (contains "\n" $repo) (contains "\r" $repo) (contains "\t" $repo) -}}
+{{- fail (printf "borg-server: client %q has unsafe characters in repository name %q" $name $repo) -}}
+{{- end -}}
+{{- if not (regexMatch "^/" $mountPath) -}}
+{{- fail (printf "borg-server: borg.repositoryMountPath %q must be an absolute path" $mountPath) -}}
+{{- end -}}
+{{- /*
+  Reject path-traversal or canonicalization-ambiguous forms. The schema's
+  regex already enforces a single safe segment, but the template guard
+  also fails closed if the schema is bypassed or a future change weakens
+  the regex. Anything other than `/` + one canonical segment of
+  [A-Za-z0-9._-] is rejected here.
+*/ -}}
+{{- if not (regexMatch "^/[A-Za-z0-9._-]+$" $mountPath) -}}
+{{- fail (printf "borg-server: borg.repositoryMountPath %q must be a single canonical absolute path (e.g. /repository); no nesting, no '.', no '..', no double slashes, no trailing slash." $mountPath) -}}
+{{- end -}}
+{{- if or (contains "//" $mountPath) (hasSuffix $mountPath "/") -}}
+{{- fail (printf "borg-server: borg.repositoryMountPath %q must not contain '//' or a trailing slash" $mountPath) -}}
+{{- end -}}
+{{- if contains "\n" $key -}}
+{{- fail (printf "borg-server: client %q publicKey contains a newline; refusing to render" $name) -}}
+{{- end -}}
+{{- if contains "\r" $key -}}
+{{- fail (printf "borg-server: client %q publicKey contains a carriage return; refusing to render" $name) -}}
+{{- end -}}
+{{- if not (regexMatch "^ssh-(ed25519|rsa|dss|ecdsa) AAAA[0-9A-Za-z+/=]+(\\s.*)?$" (trim $key)) -}}
+{{- fail (printf "borg-server: client %q publicKey is not a valid OpenSSH public key line" $name) -}}
+{{- end -}}
+{{- if not (or (eq $perm "all") (eq $perm "append-only")) -}}
+{{- fail (printf "borg-server: client %q permissions must be 'all' or 'append-only'" $name) -}}
+{{- end -}}
+
+{{- /* Build the forced command. Repository path = mountPath + "/" + repo. */ -}}
+{{- $repoPath := printf "%s/%s" $mountPath $repo -}}
+{{- $cmd := printf "borg serve --restrict-to-repository %s" $repoPath -}}
+{{- if eq $perm "append-only" -}}
+{{- $cmd = printf "%s --append-only" $cmd -}}
+{{- end -}}
+
+{{- /* Trim trailing whitespace from key, then concatenate exactly. */ -}}
+{{- $trimmedKey := trim $key -}}
+{{- $line := printf "command=\"%s\",restrict %s" $cmd $trimmedKey -}}
+{{- $lines = append $lines $line -}}
+{{- end -}}
+
+{{- $authorizedKeys := join "\n" $lines -}}
+{{- if eq (len $clients) 0 -}}
+{{- /* Render an empty file; the borg user simply has no authorized keys.
+     This is intentionally the safest possible default. */ -}}
+{{- $authorizedKeys = "" -}}
+{{- end -}}
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "borg-server.resourceName" (dict "ctx" . "suffix" "-authorized-keys") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "borg-server.labels" . | nindent 4 }}
+  annotations:
+    # The contents of this Secret are public client SSH public keys.
+    # They are not confidential, but treating them as a Secret keeps the
+    # authorized_keys set authoritative and atomic for the operator.
+    borg.spbnix.local/contents: client-ssh-public-keys
+type: Opaque
+stringData:
+  authorized_keys: |
+{{- if $authorizedKeys }}
+    {{- range $line := $lines }}
+    {{ $line }}
+    {{- end }}
+{{- end }}

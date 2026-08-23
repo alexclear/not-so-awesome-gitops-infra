@@ -1,0 +1,34 @@
+apiVersion: v2
+name: borg-server
+description: |
+  A small, Kubernetes-native Borg 1.4.x repository server for external Borg/Borgmatic
+  clients. Exposes a single Pod running `sshd` + `borg serve` with a forced-command
+  `authorized_keys` model and exact `--restrict-to-repository` confinement. Storage is
+  a plain PVC (storage-class agnostic; Ceph RBD is the intended default).
+type: application
+
+# Chart version (SemVer). Bump on chart changes only.
+version: 0.1.0
+
+# Application version. Pinned to the Borg generation this chart is built around.
+# Borg 1.4.5 is the latest 1.x stable; Borg 2.x remains pre-release and is NOT
+# supported by this chart.
+appVersion: "1.4.5"
+
+kubeVersion: ">=1.28.0-0"
+
+home: https://github.com/borgbackup/borg
+sources:
+  - https://github.com/borgbackup/borg
+  - https://borgbackup.readthedocs.io/en/1.4.5/
+
+keywords:
+  - borg
+  - borgbackup
+  - borgmatic
+  - backup
+  - ssh
+  - repository-server
+
+maintainers:
+  - name: SPbNIX Platform

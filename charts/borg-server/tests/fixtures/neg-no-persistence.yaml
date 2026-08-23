@@ -1,0 +1,11 @@
+# Negative: persistence.enabled = false violates the schema's const:true
+# (and would be caught by the template guard if the schema were bypassed).
+ssh:
+  hostKeysSecretName: borg-host-keys
+persistence:
+  enabled: false
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

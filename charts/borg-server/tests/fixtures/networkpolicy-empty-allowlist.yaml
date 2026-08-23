@@ -1,0 +1,22 @@
+# C5.1 negative case: NetworkPolicy enabled with NO ingress allowlist.
+# The chart MUST render ingress: [] (deny-all), NOT an ingress rule
+# with an empty `from` (which Kubernetes treats as "match all sources"
+# and would silently allow TCP/2222 from anywhere).
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+networkPolicy:
+  enabled: true
+  ingress:
+    fromCIDRs: []
+    fromPodSelectors: []
+    fromNamespaceSelectors: []
+  egress:
+    allowDNS: true
+    toCIDRs: []
+
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

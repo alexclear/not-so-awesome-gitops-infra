@@ -1,0 +1,15 @@
+# Negative: borg.repositoryMountPath with '..' (path traversal).
+# The chart must reject this at the schema AND at the template
+# guard, because the forced command would otherwise become
+# `borg serve --restrict-to-repository /repository/../other/...`
+# which is canonically equivalent to /other and bypasses the
+# intended repository boundary.
+borg:
+  repositoryMountPath: /repository/../other
+ssh:
+  hostKeysSecretName: borg-host-keys
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

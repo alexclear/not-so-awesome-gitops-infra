@@ -1,0 +1,8 @@
+# Negative: repository name with `..` (path traversal).
+ssh:
+  hostKeysSecretName: borg-host-keys
+clients:
+  evil:
+    repository: "../../etc"
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleEvilKeyDoNotUse evil"

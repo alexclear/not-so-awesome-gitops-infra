@@ -1,0 +1,17 @@
+# Positive case: PVC annotations + retainOnUninstall produce a single
+# merged annotations map (no duplicate `annotations:` key).
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+persistence:
+  enabled: true
+  retainOnUninstall: true
+  annotations:
+    foo.example/test: bar
+    backup.example/schedule: nightly
+
+clients:
+  macbook:
+    repository: macbook
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleMacbookKeyDoNotUse ch@macbook"

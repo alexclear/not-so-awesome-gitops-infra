@@ -1,0 +1,34 @@
+# Default values for the borg-server-notes-helper TEST HELPER chart.
+# The test harness always passes the production chart's
+# `tests/fixtures/minimal.yaml` on top of these values via
+# `-f minimal.yaml`. Since minimal.yaml only overrides a small set
+# of keys, this values.yaml exists to provide the rest, matching
+# the production chart's `values.yaml` defaults. If the production
+# chart's defaults change, update this file too.
+#
+# This file is part of the test-helper chart at
+# tests/notes-helper/. It is NOT shipped with the production chart.
+
+borg:
+  version: "1.4.5"
+  repositoryMountPath: /repository
+
+image:
+  repository: registry.spbnix.com/infra/borg-server
+  tag: 1.4.5-1
+
+service:
+  type: ClusterIP
+  port: 22
+
+ssh:
+  hostKeysSecretName: borg-host-keys
+  containerPort: 2222
+  clientAliveInterval: 10
+  clientAliveCountMax: 30
+  logLevel: INFO
+
+persistence:
+  enabled: true
+
+replicaCount: 1

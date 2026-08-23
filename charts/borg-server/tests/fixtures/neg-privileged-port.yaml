@@ -1,0 +1,14 @@
+# Negative: ssh.containerPort below 1024 violates the schema's
+# minimum:1024 constraint. Privileged ports are forbidden because
+# the chart's security model requires the sshd process to be
+# non-root and unprivileged.
+ssh:
+  hostKeysSecretName: borg-host-keys
+  containerPort: 22
+service:
+  port: 22
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

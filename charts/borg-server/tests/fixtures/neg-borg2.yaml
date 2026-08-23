@@ -1,0 +1,10 @@
+# Negative: Borg 2.x version rejected by the schema's `^1\\.4\\.[0-9]+$` regex.
+borg:
+  version: "2.0.0"
+ssh:
+  hostKeysSecretName: borg-host-keys
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

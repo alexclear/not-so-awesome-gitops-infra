@@ -1,0 +1,17 @@
+# Positive case: 1 client, LoadBalancer, ceph-block-3 storage class.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+service:
+  type: LoadBalancer
+  port: 22
+
+persistence:
+  storageClass: ceph-block-3
+  size: 200Gi
+
+clients:
+  macbook:
+    repository: macbook
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleMacbookKeyDoNotUse ch@macbook"

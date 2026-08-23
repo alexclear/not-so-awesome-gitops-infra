@@ -1,0 +1,8 @@
+# Negative: empty public key.
+ssh:
+  hostKeysSecretName: borg-host-keys
+clients:
+  evil:
+    repository: ok
+    permissions: all
+    publicKey: ""

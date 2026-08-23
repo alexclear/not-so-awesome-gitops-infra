@@ -1,0 +1,12 @@
+# Negative: borg.repositoryMountPath with '//' (double slash).
+# Canonicalization-ambiguous; rejected by the schema's regex and
+# by the template guard.
+borg:
+  repositoryMountPath: /foo//bar
+ssh:
+  hostKeysSecretName: borg-host-keys
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

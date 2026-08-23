@@ -1,0 +1,13 @@
+# Namespace for the Borg repository server.
+# The chart's HelmRelease will install into this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backup
+  labels:
+    # NetworkPolicy convention used elsewhere in this repository.
+    # Pods in this namespace are not subject to a deny-all default,
+    # but operators may add one at the cluster level.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,0 +1,9 @@
+# Minimal positive case: 1 client, ClusterIP, new PVC, default storage class.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+clients:
+  macbook:
+    repository: macbook
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleMacbookKeyDoNotUse ch@macbook"

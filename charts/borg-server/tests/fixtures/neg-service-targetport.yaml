@@ -1,0 +1,17 @@
+# C5.2 negative case: setting service.targetPort is rejected by the
+# schema (`not: { required: [targetPort] }`) because the chart now
+# hard-wires targetPort to the named container port "ssh". There is
+# exactly one source of truth for the sshd listener port, and that
+# source is ssh.containerPort on the container declaration.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+service:
+  port: 22
+  targetPort: 22
+
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

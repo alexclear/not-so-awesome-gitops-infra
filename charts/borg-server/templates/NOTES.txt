@@ -1,0 +1,9 @@
+{{- /*
+  Post-install NOTES body. The actual content lives in the
+  borg-server.notes define in _helpers.tpl so the test-helper
+  chart at tests/notes-helper/ can render it for CI assertions
+  (with a byte-identity drift guard on the shared define). The
+  output here is exactly what `helm install` prints to the
+  operator.
+*/ -}}
+{{ include "borg-server.notes" . }}

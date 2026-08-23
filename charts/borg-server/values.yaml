@@ -1,0 +1,247 @@
+# -- Default values for borg-server.
+# ------------------------------------------------------------
+# IMPORTANT: This chart is intentionally narrow in scope. It is
+# the *repository server* only. Borgmatic, scheduling, retention,
+# S3 adapters, and dump orchestration are EXPLICITLY OUT OF SCOPE
+# and belong to client-side configuration.
+# ------------------------------------------------------------
+
+# -- Number of replicas. The Borg server holds a single repository
+# on a single RWO volume and must never be scaled out concurrently.
+# Hard-pinned to 1.
+replicaCount: 1
+
+image:
+  # -- Container image repository (e.g. registry.spbnix.com/infra/borg-server).
+  # The default is the platform's internal image. Override in production
+  # after publishing your own tag.
+  repository: registry.spbnix.com/infra/borg-server
+  # -- Image tag. Pin to a specific image version. Do NOT use mutable tags.
+  # Default is a build identifier that follows the bundled Dockerfile.
+  tag: "1.4.5-1"
+  # -- Optional image digest (sha256:...). Strongly recommended for
+  # production to make image identity immutable.
+  digest: ""
+  # -- Image pull policy. Use "IfNotPresent" for pinned/digested images.
+  pullPolicy: IfNotPresent
+
+# -- Image pull secrets for the configured image repository.
+imagePullSecrets: []
+
+# -- Override the chart's computed app.kubernetes.io/name label.
+nameOverride: ""
+# -- Override the release name used in resource naming.
+fullnameOverride: ""
+
+serviceAccount:
+  # -- Whether the chart should create a ServiceAccount.
+  #   * create: true  -> the chart creates a ServiceAccount whose
+  #     name is `serviceAccount.name` if set, otherwise the chart
+  #     fullname.
+  #   * create: false -> the chart does NOT create a ServiceAccount.
+  #     If `serviceAccount.name` is set, the Pod uses that existing
+  #     ServiceAccount. If `serviceAccount.name` is empty, the Pod
+  #     falls back to the namespace's "default" ServiceAccount.
+  # The Borg server does not normally need Kubernetes API access;
+  # `automountServiceAccountToken: false` enforces that.
+  create: true
+  # -- Name of the ServiceAccount to use. When `create: true` this
+  # is the name the chart assigns to the ServiceAccount it creates;
+  # when `create: false` this is the name of an existing
+  # ServiceAccount the chart's Pod will reference. If empty, the
+  # chart uses its fullname (when creating) or "default" (when not
+  # creating).
+  name: ""
+  # -- Annotations to add to the ServiceAccount (only when create: true).
+  annotations: {}
+  # -- The Borg repository server does not need API credentials.
+  # Default false enforces principle of least privilege.
+  automountServiceAccountToken: false
+
+# -- Pod-level annotations.
+podAnnotations: {}
+# -- Pod-level labels (immutable-compatible only; do not include selectors).
+podLabels: {}
+
+# -- Pod-level security context.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Container-level security context.
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Borg repository server container configuration.
+borg:
+  # -- Pinned Borg generation. The chart assumes a Borg 1.4.x server binary.
+  # This value is informational; it MUST match the binary actually shipped
+  # in the container image. It is used in templated NOTES and to make
+  # the contract explicit.
+  version: "1.4.5"
+  # -- Path inside the container where the repository volume is mounted.
+  # Repository names are joined to this path as /repository/<repo>.
+  # Do not change unless you also update the forced-command template.
+  repositoryMountPath: /repository
+  # -- Default umask for the borg process (octal string). Borg 1.4.x has
+  # no --umask flag for borg serve; this is informational for the operator
+  # and the Dockerfile, which chmods the repo root accordingly.
+  umask: "077"
+
+# -- SSH server configuration. sshd listens inside the container on
+# `ssh.containerPort`; the Service exposes `service.port` -> `containerPort`.
+ssh:
+  # -- Path to the rendered sshd_config inside the container.
+  configPath: /etc/ssh/sshd_config
+  # -- Port sshd listens on inside the container. Non-22 lets the
+  # process run unprivileged (no CAP_NET_BIND_SERVICE needed).
+  containerPort: 2222
+  # -- Host keys. REQUIRED: provide an externally-managed Secret
+  # containing ssh_host_ed25519_key. The chart's default sshd_config
+  # is Ed25519-only; an ssh_host_rsa_key is OPTIONAL and is silently
+  # ignored by the default chart-rendered sshd_config (you would
+  # need to overlay the ConfigMap to advertise it as a HostKey).
+  # The chart will mount this Secret read-only into /etc/ssh and
+  # use it directly. Do NOT commit private host keys to Git.
+  # The default value is the recommended Secret name; operators must
+  # create the Secret in the same namespace as the release.
+  hostKeysSecretName: borg-host-keys
+  # -- Keepalive intervals. Borg upstream warns that broken SSH
+  # connections can leave borg serve holding repository locks until
+  # sshd detects the disconnect. These values tune that detection.
+  # https://borgbackup.readthedocs.io/en/1.4.5/usage/serve.html
+  clientAliveInterval: 10
+  clientAliveCountMax: 30
+  # -- Log level for sshd.
+  logLevel: INFO
+
+# -- Client public keys mapped to Borg repositories.
+# Each entry generates one authorized_keys line with a forced
+# `command="borg serve --restrict-to-repository ..."` plus the
+# OpenSSH `restrict` directive.
+#
+# Required fields per client:
+#   publicKey:    string, the SSH public key (must be a single key line).
+#                 Whitespace and newlines are stripped; lines that
+#                 contain anything beyond standard key types/options
+#                 are rejected.
+#   repository:   string, repository name relative to repositoryMountPath.
+#                 Must match ^[A-Za-z0-9][A-Za-z0-9._-]*$ and must not
+#                 contain "..", "/", or whitespace.
+#   permissions:  one of "all" | "append-only" (Borg 1.4.5 supports
+#                 --restrict-to-repository. --append-only constrains
+#                 segment rewrites/compaction; it does NOT prevent
+#                 logical delete/prune, but those cannot permanently
+#                 destroy committed segment data while --append-only
+#                 is enforced. See Borg docs "Append-only mode".)
+#
+# Example (fake key — DO NOT use real keys in committed values):
+#   clients:
+#     macbook:
+#       repository: macbook
+#       permissions: all
+#       publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch@macbook"
+clients: {}
+
+service:
+  # -- Kubernetes Service type. ClusterIP is the secure default.
+  # For home/lab external reachability, LoadBalancer or NodePort may be used.
+  type: ClusterIP
+  # -- Service port (exposed to consumers). The container port is
+  # fixed by the chart (see ssh.containerPort below) and is
+  # referenced by the Service via the named port "ssh" so there is
+  # exactly one source of truth for the sshd listener port.
+  port: 22
+  # -- nodePort (only when service.type == NodePort).
+  nodePort: ""
+  # -- loadBalancerIP (only when service.type == LoadBalancer and your
+  # environment supports assigning a specific IP).
+  loadBalancerIP: ""
+  # -- Service annotations.
+  annotations: {}
+
+# -- Persistence: Borg repository storage.
+# Storage-class agnostic. Chart will provision a new PVC by default
+# unless `persistence.existingClaim` is set.
+persistence:
+  # -- Enable persistence. Must be true for a working server.
+  enabled: true
+  # -- Use an existing PVC by name instead of creating a new one.
+  # When set, size/storageClass/accessModes below are ignored.
+  existingClaim: ""
+  # -- Storage class name. Leave empty to use the cluster default.
+  # The intended production class is "ceph-block-3" (RWO Ceph RBD).
+  storageClass: ""
+  # -- Access modes. Borg repository is single-writer; ReadWriteOnce only.
+  accessModes:
+    - ReadWriteOnce
+  # -- Volume size.
+  size: 100Gi
+  # -- Optional annotations on the PVC.
+  annotations: {}
+  # -- Retain the PVC on chart uninstall. Borg repositories are
+  # long-lived state; default to retain. Operators must delete the
+  # PVC manually once they have confirmed backups are no longer needed.
+  retainOnUninstall: true
+
+# -- Resources. Empty by default; operators should set per-environment.
+resources: {}
+  # limits:
+  #   cpu: "1"
+  #   memory: 1Gi
+  # requests:
+  #   cpu: 100m
+  #   memory: 256Mi
+
+# -- Probes. The readiness probe verifies sshd is listening. The startup
+# probe protects against slow sshd startup. No liveness probe (house
+# convention avoids them; startup probe is the long-window guard).
+probes:
+  startup:
+    failureThreshold: 30
+    periodSeconds: 5
+    timeoutSeconds: 3
+  readiness:
+    failureThreshold: 3
+    periodSeconds: 10
+    timeoutSeconds: 3
+
+# -- Graceful shutdown. Borg operations are long-running; give
+# sshd and child borg processes time to release repository locks.
+terminationGracePeriodSeconds: 60
+
+# -- Optional NetworkPolicy. Off by default; operators must set
+# ingress rules explicitly when enabling.
+networkPolicy:
+  enabled: false
+  # -- Allowed ingress sources for the SSH port.
+  ingress:
+    # -- List of CIDR ranges.
+    fromCIDRs: []
+    # -- List of pod selectors in the same namespace.
+    fromPodSelectors: []
+    # -- List of namespace selectors.
+    fromNamespaceSelectors: []
+  # -- Egress. The Borg server has no legitimate outbound network use
+  # beyond DNS (and only if upstream resolution is used).
+  egress:
+    # -- Allow DNS (kube-dns / CoreDNS) egress to the cluster DNS service.
+    allowDNS: true
+    # -- Additional egress CIDRs.
+    toCIDRs: []
+
+# -- Common labels applied to all resources.
+commonLabels: {}
+# -- Common annotations applied to all resources.
+commonAnnotations: {}

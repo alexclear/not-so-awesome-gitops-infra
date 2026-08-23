@@ -1,0 +1,13 @@
+# Negative: multiline public key (YAML literal block). Tests that the
+# schema's `^...$` anchors reject multi-line values. The block scalar
+# includes a newline in the actual string after YAML parsing, which
+# violates the schema's single-line regex.
+ssh:
+  hostKeysSecretName: borg-host-keys
+clients:
+  evil:
+    repository: ok
+    permissions: all
+    publicKey: |
+      ssh-ed25519 AAAAInjectedKey
+      command="/bin/sh",restrict ssh-rsa AAAAotherKey

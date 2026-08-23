@@ -1,0 +1,22 @@
+# C5.1 positive case: NetworkPolicy enabled with a single CIDR peer.
+# The chart MUST render exactly one ingress rule containing one
+# ipBlock peer on port 2222.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+networkPolicy:
+  enabled: true
+  ingress:
+    fromCIDRs:
+      - 192.0.2.0/24
+    fromPodSelectors: []
+    fromNamespaceSelectors: []
+  egress:
+    allowDNS: true
+    toCIDRs: []
+
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

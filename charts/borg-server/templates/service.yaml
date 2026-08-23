@@ -1,0 +1,35 @@
+{{- /*
+  Borg server Service. Headless-style is NOT used because we only need a
+  stable virtual IP, not per-pod DNS. The Service port maps to the
+  named container port "ssh" (declared in templates/statefulset.yaml)
+  whose value is `ssh.containerPort` (defaults to 2222, exposed
+  externally as 22). Using the named port gives a single source of
+  truth: the chart declares the listener port once on the container,
+  and the Service routes to it by name.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "borg-server.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "borg-server.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if and (eq .Values.service.type "LoadBalancer") .Values.service.loadBalancerIP }}
+  loadBalancerIP: {{ .Values.service.loadBalancerIP }}
+  {{- end }}
+  ports:
+    - name: ssh
+      port: {{ .Values.service.port }}
+      protocol: TCP
+      targetPort: ssh
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.nodePort }}
+      nodePort: {{ .Values.service.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "borg-server.selectorLabels" . | nindent 4 }}

@@ -1,0 +1,28 @@
+{{- /*
+  Test-helper template: renders the borg-server.notes body
+  (defined in _helpers.tpl) into a ConfigMap data field. Used by
+  tests/run-tests.sh to assert the post-install NOTES contract
+  (URL form, Ed25519 host-key docs, etc.) without a real
+  Kubernetes cluster.
+
+  This file is part of the TEST HELPER CHART at
+  tests/notes-helper/. That chart is NOT a release artifact, NOT
+  shipped with the production chart, and NOT installed by
+  `helm install` of the production chart. It is referenced only
+  by the chart test harness. Helm does not pull in test
+  subdirectories of a chart; tests/notes-helper/ is a separate
+  chart directory that only tests/run-tests.sh knows about.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: borg-server-notes-dump
+  labels:
+    "borg.spbnix.com/test-helper": "true"
+  annotations:
+    "borg.spbnix.com/test-helper-purpose": |
+      Render the production borg-server chart's NOTES.txt body for
+      CI assertions. Never installed. See tests/run-tests.sh.
+data:
+  notes: |
+{{ include "borg-server.notes" . | indent 4 }}

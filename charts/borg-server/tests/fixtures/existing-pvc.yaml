@@ -1,0 +1,16 @@
+# Positive case: 1 client, ClusterIP, pre-existing PVC.
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+persistence:
+  enabled: true
+  existingClaim: borg-repo-pre-existing
+  size: 100Gi
+  accessModes:
+    - ReadWriteOnce
+
+clients:
+  macbook:
+    repository: macbook
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleMacbookKeyDoNotUse ch@macbook"

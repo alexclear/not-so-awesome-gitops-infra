@@ -1,0 +1,10 @@
+# Negative: ExternalName Service type is not supported by this chart.
+ssh:
+  hostKeysSecretName: borg-host-keys
+service:
+  type: ExternalName
+clients:
+  ok:
+    repository: ok
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleFakeKeyDoNotUse ch"

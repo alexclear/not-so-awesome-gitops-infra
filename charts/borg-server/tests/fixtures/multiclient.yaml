@@ -1,0 +1,34 @@
+# Positive case: multiple clients, mix of permissions, NetworkPolicy with
+# multiple peers (CIDR + pod selector + namespace selector).
+ssh:
+  hostKeysSecretName: borg-host-keys
+
+networkPolicy:
+  enabled: true
+  ingress:
+    fromCIDRs:
+      - 10.0.0.0/8
+      - 192.168.0.0/16
+    fromPodSelectors:
+      - app: backup-runner
+      - app: borgmatic-sidecar
+    fromNamespaceSelectors:
+      - environment: trusted
+      - team: backup
+  egress:
+    allowDNS: true
+    toCIDRs: []
+
+clients:
+  macbook:
+    repository: macbook
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleMacbookKeyDoNotUse ch@macbook"
+  nas:
+    repository: nas
+    permissions: append-only
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleNasKeyDoNotUse backup@nas"
+  homelab:
+    repository: homelab
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleHomelabKeyDoNotUse pi@homelab"

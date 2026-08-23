@@ -1,0 +1,8 @@
+# Negative: absolute repository path supplied by untrusted values.
+ssh:
+  hostKeysSecretName: borg-host-keys
+clients:
+  evil:
+    repository: "/tmp/foo"
+    permissions: all
+    publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleEvilKeyDoNotUse evil"

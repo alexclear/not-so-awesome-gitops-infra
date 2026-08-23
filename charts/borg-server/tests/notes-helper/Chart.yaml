@@ -1,0 +1,13 @@
+apiVersion: v2
+name: borg-server-notes-helper
+description: |
+  TEST HELPER ONLY. This chart exists solely to render the
+  borg-server.notes template body into a ConfigMap so the chart
+  test harness can assert the post-install NOTES contract without
+  touching a real Kubernetes cluster. It is NOT shipped with the
+  production chart and is NOT installed by `helm install` of the
+  production chart. It lives under tests/notes-helper/ and is
+  referenced only by tests/run-tests.sh.
+type: application
+version: 0.0.0
+appVersion: "0.0.0"

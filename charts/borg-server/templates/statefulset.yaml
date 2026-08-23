@@ -1,0 +1,207 @@
+{{- /*
+  Borg repository server StatefulSet.
+  - replicas=1, RWO PVC.
+  - Non-root runtime.
+  - sshd listens on the configured container port; Service port maps to it.
+  - readOnlyRootFilesystem=true with explicit emptyDir for /run, /tmp, /var/run/sshd, ssh dir.
+  - mounts:
+      /etc/ssh/sshd_config  <- ConfigMap (read-only)
+      /etc/ssh/keys         <- operator-managed Secret (read-only)
+      /home/borg/.ssh       <- Secret (read-only) projecting only authorized_keys
+      <borg.repositoryMountPath>      <- PVC (RWO)
+*/ -}}
+
+{{- /* Fail fast if no usable image is configured. */ -}}
+{{- if not (include "borg-server.imageReference" .) -}}
+{{- fail (printf "borg-server: image.repository and (image.tag or image.digest) must be set. Got repository=%q tag=%q digest=%q" .Values.image.repository .Values.image.tag .Values.image.digest) -}}
+{{- end -}}
+
+{{- if not .Values.ssh.hostKeysSecretName -}}
+{{- fail "borg-server: ssh.hostKeysSecretName must be set to a Secret containing ssh_host_ed25519_key (and optionally ssh_host_rsa_key). Refusing to render." -}}
+{{- end -}}
+
+{{- if not .Values.persistence.enabled -}}
+{{- fail "borg-server: persistence.enabled must be true. A Borg repository server has no defined behavior without a writable repository filesystem. Use persistence.existingClaim if you want to attach a pre-provisioned PVC; do not disable persistence entirely." -}}
+{{- end -}}
+
+{{- /* Guard the repository mount path. The schema enforces a single
+   canonical segment; this guard is a defense-in-depth check for the
+   StatefulSet's volumeMount.mountPath. */ -}}
+{{- if or (not (regexMatch "^/[A-Za-z0-9._-]+$" .Values.borg.repositoryMountPath)) (contains "//" .Values.borg.repositoryMountPath) (hasSuffix .Values.borg.repositoryMountPath "/") -}}
+{{- fail (printf "borg-server: borg.repositoryMountPath %q must be a single canonical absolute path (e.g. /repository); no nesting, no '.', no '..', no double slashes, no trailing slash." .Values.borg.repositoryMountPath) -}}
+{{- end -}}
+
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "borg-server.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "borg-server.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  serviceName: {{ include "borg-server.fullname" . }}
+  selector:
+    matchLabels:
+      {{- include "borg-server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "borg-server.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Roll pods when the sshd_config ConfigMap changes.
+        # The authorized-keys Secret is a separate hint below.
+        borg.spbnix.local/sshd-config-checksum: {{ include (print $.Template.BasePath "/sshd-config.yaml") . | sha256sum }}
+        borg.spbnix.local/authorized-keys-checksum: {{ include (print $.Template.BasePath "/authorized-keys.yaml") . | sha256sum }}
+        borg.spbnix.local/host-keys-checksum: {{ .Values.ssh.hostKeysSecretName }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "borg-server.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: borg-server
+          image: {{ include "borg-server.imageReference" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: ssh
+              containerPort: {{ .Values.ssh.containerPort }}
+              protocol: TCP
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              # Runtime directory preflight. /home/borg/.ssh is already
+              # provided by the authorized-keys Secret volume mount
+              # (which projects authorized_keys into a read-only
+              # directory at /home/borg/.ssh). We do NOT mkdir it here:
+              # kubelet mounts volumes before the process starts, and
+              # any mkdir would race against (or be masked by) the
+              # volume mount. The image Dockerfile also creates
+              # /home/borg/.ssh at build time, so the directory is
+              # present even on filesystems that allow it underneath
+              # the (read-only) Secret mount.
+              #
+              # /var/run/sshd and /run are the remaining runtime
+              # directories sshd needs that are not backed by a
+              # volume.
+              mkdir -p /var/run/sshd
+              chmod 0755 /var/run/sshd
+              mkdir -p /run
+              # Validate the rendered sshd_config before exec.
+              /usr/sbin/sshd -t -f {{ .Values.ssh.configPath }}
+              # Validate that the operator-provided host-key Secret
+              # actually contains a non-empty Ed25519 key. We refuse to
+              # auto-generate identity because that would silently
+              # rotate host keys per pod and break client trust.
+              if [ ! -s /etc/ssh/keys/ssh_host_ed25519_key ]; then
+                echo "FATAL: /etc/ssh/keys/ssh_host_ed25519_key is missing or empty in the configured Secret. Refusing to start." >&2
+                exit 1
+              fi
+              # ssh_host_rsa_key is optional. Log a warning if absent
+              # so operators know; do not fail.
+              if [ ! -s /etc/ssh/keys/ssh_host_rsa_key ]; then
+                echo "INFO: /etc/ssh/keys/ssh_host_rsa_key not present; serving Ed25519 host key only." >&2
+              fi
+              if [ ! -s /home/borg/.ssh/authorized_keys ]; then
+                echo "WARNING: authorized_keys is empty. No client will be able to authenticate." >&2
+              fi
+              # exec so signals reach sshd
+              exec /usr/sbin/sshd -D -e -f {{ .Values.ssh.configPath }}
+          startupProbe:
+            tcpSocket:
+              port: ssh
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+          readinessProbe:
+            tcpSocket:
+              port: ssh
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+          # No liveness probe: house convention is to avoid them; startup
+          # probe guards against slow start.
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: sshd-config
+              mountPath: {{ .Values.ssh.configPath }}
+              subPath: sshd_config
+              readOnly: true
+            - name: ssh-host-keys
+              mountPath: /etc/ssh/keys
+              readOnly: true
+            # Mount the authorized-keys Secret as a DIRECTORY at
+            # /home/borg/.ssh. The Secret projects only the
+            # `authorized_keys` key, so the directory contains
+            # exactly that one file. This avoids the
+            # emptyDir-over-/home/borg + subPath file mount
+            # arrangement, which had a startup-time ordering
+            # problem: kubelet mounts the emptyDir before the
+            # process starts, hiding the image's /home/borg tree,
+            # and the subPath then requires /home/borg/.ssh to
+            # exist inside that emptyDir. With a directory mount
+            # the kubelet provides /home/borg/.ssh itself, and
+            # the image's /home/borg tree is preserved elsewhere.
+            # see https://kubernetes.io/docs/concepts/storage/volumes/
+            - name: authorized-keys
+              mountPath: /home/borg/.ssh
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: var-run-sshd
+              mountPath: /var/run/sshd
+            - name: run
+              mountPath: /run
+            {{- if .Values.persistence.enabled }}
+            - name: repo
+              mountPath: {{ .Values.borg.repositoryMountPath }}
+            {{- end }}
+      volumes:
+        - name: sshd-config
+          configMap:
+            name: {{ include "borg-server.resourceName" (dict "ctx" . "suffix" "-sshd") }}
+            items:
+              - key: sshd_config
+                path: sshd_config
+        - name: ssh-host-keys
+          secret:
+            secretName: {{ .Values.ssh.hostKeysSecretName }}
+            defaultMode: 0600
+        - name: authorized-keys
+          secret:
+            secretName: {{ include "borg-server.resourceName" (dict "ctx" . "suffix" "-authorized-keys") }}
+            items:
+              - key: authorized_keys
+                path: authorized_keys
+            defaultMode: 0600
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: var-run-sshd
+          emptyDir:
+            sizeLimit: 8Mi
+        - name: run
+          emptyDir:
+            sizeLimit: 8Mi
+        {{- if .Values.persistence.enabled }}
+        - name: repo
+          persistentVolumeClaim:
+            {{- if .Values.persistence.existingClaim }}
+            claimName: {{ .Values.persistence.existingClaim }}
+            {{- else }}
+            claimName: {{ include "borg-server.resourceName" (dict "ctx" . "suffix" "-repo") }}
+            {{- end }}
+        {{- end }}
