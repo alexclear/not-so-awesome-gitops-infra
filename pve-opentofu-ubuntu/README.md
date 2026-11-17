@@ -1,6 +1,6 @@
 # PVE OpenTofu VM: ubuntu-inference-01
 
-Minimal OpenTofu + bpg/proxmox v0.121.0 (OpenTofu >= 1.10) provisioning of an Ubuntu 24.04 LTS VM from an official Canonical cloud image. This is a VM-only project: it does not manage or reconfigure the ZFS pools, Proxmox storage objects, network bridges, or GPU.
+Minimal OpenTofu + bpg/proxmox v0.121.0 (OpenTofu >= 1.10) provisioning of an Ubuntu 24.04 LTS VM from an official Canonical cloud image, with an NVIDIA Tesla P40 (GP102GL) passed through from the Proxmox host. This is a VM-only project: it does not manage or reconfigure the ZFS pools, Proxmox storage objects, or network bridges. The GPU is attached declaratively via a Proxmox PCI hardware mapping; the host-side driver binding is handled by Proxmox itself.
 
 ## Host preflight (root shell on pve)
 
@@ -41,8 +41,8 @@ long-lived, install the PVE root CA on the execution machine instead and leave
 
 ### Roles used on `pve`
 
-The `opentofu@pve` identity is scoped by four purpose-specific roles, listed in
-`/etc/pve/user.cfg`. No `Administrator` role is granted.
+The `opentofu@pve` identity is scoped by purpose-specific roles, listed in
+`/etc/pve/user.cfg` and `/etc/pve/acl.cfg`. No `Administrator` role is granted.
 
 | Role | Privileges | Purpose |
 | --- | --- | --- |
@@ -50,12 +50,19 @@ The `opentofu@pve` identity is scoped by four purpose-specific roles, listed in
 | `TOFUDownload` | `Sys.AccessNetwork`, `Sys.Audit`, `Sys.Modify` | download the cloud image (provider-documented minimum) |
 | `TOFUStorage` | `Datastore.AllocateSpace`, `Datastore.AllocateTemplate`, `Datastore.Audit` | allocate space on `tank` / `local` |
 | `TOFUNetwork` | `SDN.Use` | use the `localnetwork` zone / `vmbr0` |
+| `TOFUMappingPci` | `Mapping.Audit`, `Mapping.Modify` | create/inspect PCI mappings under `/mapping/pci` |
+| `TOFUMappingPciUse` | `Mapping.Use`, `Mapping.Modify` | assign the `tesla-p40` mapping to VM 200 |
 
 `VM.GuestAgent.Audit` is **read-only** access to the guest agent (guest IP,
 interfaces, OS info). Without it the provider cannot read the guest's network
 interfaces and the plan/apply emits a `VM.GuestAgent.Audit` permission warning.
 The write-capable guest-agent privileges (`VM.GuestAgent.FileWrite`,
 `VM.GuestAgent.Unrestricted`, …) are deliberately **not** granted.
+
+The two `TOFUMappingPci*` roles are scoped to the PCI mapping tree only; see
+[Tesla P40 PCI passthrough](#tesla-p40-pci-passthrough) for the exact ACL
+paths.
+
 
 ## Apply
 
@@ -142,7 +149,7 @@ State ownership and recovery:
 | Backend | **Local** state (`terraform.tfstate` in this directory) — no `backend` block is declared |
 | State file | `pve-opentofu-ubuntu/terraform.tfstate` (mode `0600`, Git-ignored) |
 | Lineage | `d6ec8370-7483-cd33-b0d4-724e073d353a` (stable across applies) |
-| Contents | exactly `proxmox_download_file.ubuntu_noble` and `proxmox_virtual_environment_vm.inference` |
+| Contents | exactly `proxmox_download_file.ubuntu_noble`, `proxmox_hardware_mapping_pci.tesla_p40` and `proxmox_virtual_environment_vm.inference` |
 | Provider | `bpg/proxmox` pinned to `0.121.0` via `.terraform.lock.hcl` (committed) |
 
 The local state file is the single source of truth for VM 200. It is excluded
@@ -177,6 +184,7 @@ permissions, and confirm the SHA-256 matches the live state file.
    tofu state list
    # expect exactly:
    #   proxmox_download_file.ubuntu_noble
+   #   proxmox_hardware_mapping_pci.tesla_p40
    #   proxmox_virtual_environment_vm.inference
    ```
 
@@ -210,13 +218,21 @@ Never run these without an explicit, separately approved change:
 also try to stop the guest. Treat any `destroy`/`-replace` as a
 data-loss event for VM 200.
 
-## GPU later
+## Tesla P40 PCI passthrough
 
-Before P40 passthrough: check `readlink -f /sys/bus/pci/devices/0000:03:00.0/iommu_group`, `lspci -nnk -s 03:00.0`, IOMMU group peers, and the host's actual BIOS/boot configuration. GPU passthrough requires the appropriate host VFIO binding and PCI mapping; do not enable it merely because `lspci` sees the P40. The provider's `hostpci.id` does **not** support API tokens; with a token, prefer `proxmox_hardware_mapping_pci` and `hostpci.mapping`.
+The Tesla P40 (`0000:03:00.0`, `10de:1b38`) is passed through to VM 200
+declaratively. Two resources are involved:
 
-### P40 readiness snapshot (read-only, 2026-11-17)
+* `proxmox_hardware_mapping_pci.tesla_p40` — the named PCI mapping
+  (`tesla-p40`) that pins the device's identity, path, IOMMU group and
+  subsystem ID.
+* `hostpci { device = "hostpci0" mapping = ... }` on the VM resource, which
+  attaches the mapping to the guest as a non-primary PCIe device.
 
-Collected on `pve` (PVE 9.2.2, kernel `7.0.2-6-pve`):
+The P40 is a **compute** device: `xvga = false`, so the VM keeps its existing
+virtual VGA device and the P40 is not the primary display adapter.
+
+### Hardware preflight (read-only, 2026-11-17, node `pve`)
 
 ```
 lspci -nnk -s 03:00.0
@@ -224,6 +240,11 @@ lspci -nnk -s 03:00.0
         Subsystem: NVIDIA Corporation Device [10de:11d9]
         Kernel driver in use: nouveau
         Kernel modules: nvidiafb, nouveau, nova_core
+
+lspci -nnk -s 07:00.0
+07:00.0 VGA compatible controller [0300]: ASPEED Technology, Inc. ASPEED Graphics Family [1a03:2000] (rev 30)
+        Subsystem: Gigabyte Technology Co., Ltd Device [1458:1000]
+        Kernel driver in use: ast
 
 readlink -f /sys/bus/pci/devices/0000:03:00.0/iommu_group
 /sys/kernel/iommu_groups/92
@@ -233,23 +254,136 @@ ls -l /sys/bus/pci/devices/0000:03:00.0/iommu_group/devices/
 ```
 
 * **Device**: Tesla P40 (GP102GL), single PCI function `03:00.0`, rev a1.
-* **Current driver**: `nouveau` — the GPU is *not* bound to `vfio-pci`.
-  `vfio-pci` is available as a module on the host
-  (`/lib/modules/7.0.2-6-pve/kernel/drivers/vfio/pci/vfio-pci.ko`).
+* **Subsystem**: `10de:11d9` (read from the host, not guessed).
 * **IOMMU group**: `92`, containing **only** `0000:03:00.0` — no peer
-  devices. This is the ideal isolation case for passthrough.
-* **VT-d**: enabled via the ACPI DMAR table (the `intel_iommu=on` kernel
-  argument is *not* present in `/proc/cmdline`). `/sys/class/iommu/` exposes
-  `dmar0` and `dmar1`; `DMAR-IR` IRQ remapping is enabled and the default
-  domain type is `Translated`.
-* **Other GPUs**: the ASPEED BMC display adapter `07:00.0` (`ast` driver) is
-  the host console. It is not in IOMMU group 92 and does not block passthrough.
+  devices, so the GPU can be handed to exactly one guest cleanly.
+* **VT-d**: enabled via the ACPI DMAR table. `intel_iommu=on` is *not* in
+  `/proc/cmdline`; `/sys/class/iommu/` exposes `dmar0` and `dmar1`, and
+  `DMAR-IR` IRQ remapping is enabled.
+* **ASPEED**: the host console adapter lives in IOMMU group `93` with the
+  `ast` driver and is entirely independent of the passthrough.
+* **Ownership**: VM 200 was the only VM on the node and no `hostpci` entry
+  existed anywhere under `/etc/pve/qemu-server/`.
 
-**Conclusion**: passthrough appears *feasible* — the P40 is isolated in its own
-IOMMU group and VT-d is operational. It is **not** enabled by this project.
-Binding the device to `vfio-pci`, creating a PCI hardware mapping and adding
-the device to the VM are separate, explicitly approved steps. Changing the
-kernel command line, bootloader, VFIO binding or VM hardware is out of scope.
+### Host driver policy
+
+Proxmox performed the driver handoff **automatically**. No host kernel
+configuration, bootloader, initramfs or kernel command line change was made.
+
+| | Before | After |
+| --- | --- | --- |
+| `03:00.0` driver | `nouveau` | `vfio-pci` |
+| `/proc/cmdline` | `initrd=... root=ZFS=rpool/ROOT/pve-1 boot=zfs` | unchanged |
+| `lsmod \| grep vfio` | empty | `vfio` + `vfio_pci` loaded on demand |
+| host uptime | 1d 6h | unchanged (no reboot) |
+
+`dmesg` shows a clean detach/attach sequence with no errors:
+
+```
+[Tue Nov 17 07:47:02 2026] VFIO - User Level meta-driver version: 0.3
+[Tue Nov 17 07:47:02 2026] vfio-pci 0000:03:00.0: resetting
+[Tue Nov 17 07:47:02 2026] vfio-pci 0000:03:00.0: reset done
+[Tue Nov 17 07:47:11 2026] vfio-pci 0000:03:00.0: resetting
+[Tue Nov 17 07:47:11 2026] vfio-pci 0000:03:00.0: reset done
+```
+
+Because the automatic handoff succeeded, **no persistent host-side VFIO
+configuration was introduced**. There is no `vfio-pci` kernel-module
+blacklist and no `softdep`/`pci-stub` override on this host, and none is
+needed: the driver binding is driven entirely by the live VM's
+`hostpci` device.
+
+### API permissions
+
+`opentofu@pve` did not originally hold any `Mapping.*` privilege. Two
+purpose-specific roles were added, scoped to the PCI mapping tree only:
+
+| Role | Privileges | Scope |
+| --- | --- | --- |
+| `TOFUMappingPci` | `Mapping.Audit`, `Mapping.Modify` | `/mapping/pci` |
+| `TOFUMappingPciUse` | `Mapping.Use`, `Mapping.Modify` | `/mapping/pci/tesla-p40` |
+
+Both are granted to `opentofu@pve` via `pveum acl modify`. No
+`Administrator` role was granted, SSH root-ticket impersonation was not
+enabled, and root password authentication was not changed. The effective
+permissions were verified through `GET /access/permissions` with the API
+token before the apply:
+
+```
+/mapping/pci             => {Mapping.Audit: 1, Mapping.Modify: 1}
+/mapping/pci/tesla-p40   => {Mapping.Use: 1, Mapping.Modify: 1}
+```
+
+`Mapping.Use` on `/mapping/pci/{id}` is required by `PVE/API2/Qemu.pm` to
+attach a mapping to a VM; `Mapping.Modify` on the collection path
+`/mapping/pci` is required to create one.
+
+### Activation
+
+Adding `hostpci0` required a full VM stop/start. Proxmox performed a
+**graceful ACPI shutdown** (`qmshutdown`, task `...OK`) followed by
+`qmstart` — no forced termination of QEMU, no host process kills, no disk
+operations. The QEMU command line now contains:
+
+```
+-device vfio-pci,host=0000:03:00.0,id=hostpci0,bus=ich9-pcie-port-1,addr=0x0
+-device VGA,id=vga,bus=pcie.0,addr=0x1
+```
+
+The virtual VGA device is retained alongside the passthroughed GPU.
+
+### Verification
+
+On the host (`pve`):
+
+```
+qm status 200                                    -> status: running
+qm config 200 | grep hostpci                     -> hostpci0: mapping=tesla-p40,pcie=1,rombar=1,x-vga=0
+lspci -nnk -s 03:00.0                            -> Kernel driver in use: vfio-pci
+qm agent 200 ping                                -> (ok)
+pvesh get /cluster/mapping/pci                   -> id=tesla-p40, map="id=10de:1b38,node=pve,path=0000:03:00.0,iommugroup=92,subsystem-id=10de:11d9"
+```
+
+Inside the guest (Ubuntu 24.04.5 LTS, kernel `6.8.0-149-generic`):
+
+```
+lspci -nn | grep -i nvidia
+01:00.0 3D controller [0302]: NVIDIA Corporation GP102GL [Tesla P40] [10de:1b38] (rev a1)
+
+lspci -nnk -d 10de:1b38
+01:00.0 3D controller [0302]: NVIDIA Corporation GP102GL [Tesla P40] [10de:1b38] (rev a1)
+        Subsystem: NVIDIA Corporation GP102GL [Tesla P40] [10de:11d9]
+        Kernel modules: nvidiafb
+```
+
+`nvidia-smi` is **not** present and is **not** expected: the proprietary
+NVIDIA guest driver is not installed yet. Passthrough validation and
+driver/CUDA validation are separate concerns — only the former is covered
+here.
+
+### Rollback
+
+To detach the GPU without touching the VM, its disks or the state lineage:
+
+1. Remove the `hostpci { ... }` block from `main.tf`.
+2. `tofu plan` must show an **in-place update** of
+   `proxmox_virtual_environment_vm.inference` only — no replacement, no
+   deletion. Then `tofu apply`.
+3. The VM is shut down gracefully and restarted by the apply.
+
+The `tesla-p40` PCI mapping is intentionally **kept** during rollback, so
+that ownership and dependencies of the mapping stay reconciled and the
+change can be re-applied without recreating it. Delete it explicitly only
+once the passthrough is known to be abandoned for good.
+
+### Follow-up (separate work)
+
+Installing the NVIDIA guest driver and validating CUDA inside the guest is
+out of scope for the passthrough change. The P40 (GP102GL) requires a
+driver branch that still supports Pascal — the modern `nvidia-driver-*`
+packages for Turing+ do not cover it, so the supported branch and the
+CUDA runtime version need to be selected deliberately.
+
 
 ## Follow-up hardening items
 
