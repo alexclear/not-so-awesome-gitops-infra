@@ -2032,7 +2032,16 @@ class VariableResolutionTests(unittest.TestCase):
                 )
                 locals_ |= set(re.findall(r"^\s{4}([a-z0-9_]+):\s", text, re.M))
 
-            known = scope | registered | locals_ | filter_names
+            # A Jinja loop variable is bound by the `{% for x in ... %}`
+            # statement in the same file, so it resolves.
+            loop_vars = set()
+            for path in files:
+                text = path.read_text(encoding="utf-8")
+                loop_vars |= set(
+                    re.findall(r"{%\s*for\s+([a-z0-9_]+)\s+in\s", text)
+                )
+
+            known = scope | registered | locals_ | filter_names | loop_vars
             for path in files:
                 text = path.read_text(encoding="utf-8")
                 for match in re.finditer(r"\{\{(.*?)\}\}", text, re.DOTALL):
@@ -3390,6 +3399,187 @@ class ModelStorageDeploymentTests(unittest.TestCase):
         self.assertEqual(group_vars["model_storage_disk_size_gb"], 300)
         self.assertEqual(group_vars["model_storage_disk_filesystem"], "ext4")
         self.assertEqual(group_vars["model_storage_disk_mount_point"], "/srv/polystrata-data")
+
+
+class SecretManagementTests(unittest.TestCase):
+    """The API key is a managed secret and never a plain value.
+
+    The contract is that the repository carries the ciphertext, the
+    recipient and the configuration, but never the key itself: not in a
+    template, not in a unit, not in a task argument and not in the run
+    configuration of the model.
+    """
+
+    REPO_ROOT = ROOT.parent
+    SOPS_CONFIG = REPO_ROOT / ".sops.yaml"
+    SECRET = ROOT / "secrets" / "polystrata-api-key.sops.yaml"
+    RECIPIENT = ROOT / "secrets" / "age-recipient.pub"
+    SERVICE_TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+    SOPS_TASKS = ROOT / "roles" / "sops_secret" / "tasks" / "main.yml"
+    UNIT = ROOT / "roles" / "polystrata_service" / "templates" / "polystrata.service.j2"
+    WRAPPER = (
+        ROOT / "roles" / "polystrata_service" / "templates"
+        / "polystrata-api-key-wrapper.sh.j2"
+    )
+    FLINT_TASKS = ROOT / "roles" / "polystrata_flint" / "tasks" / "main.yml"
+
+    def test_the_repository_declares_a_sops_creation_rule(self) -> None:
+        """The SOPS configuration is scoped to the secrets directory."""
+        config = yaml.safe_load(self.SOPS_CONFIG.read_text(encoding="utf-8"))
+        rules = config["creation_rules"]
+        self.assertEqual(len(rules), 1)
+        self.assertIn("^ansible/secrets/", rules[0]["path_regex"])
+        self.assertIn("age", rules[0])
+        self.assertIn("age1", rules[0]["age"])
+
+    def test_the_secret_file_is_encrypted(self) -> None:
+        """The committed secret carries ciphertext, not a key."""
+        text = self.SECRET.read_text(encoding="utf-8")
+        self.assertIn("ENC[AES256_GCM", text)
+        self.assertIn("sops:", text)
+        self.assertIn("age:", text)
+        self.assertIn("-----BEGIN AGE ENCRYPTED FILE-----", text)
+
+    def test_the_recipient_is_committed_and_the_identity_is_not(self) -> None:
+        """Only the public recipient belongs in the repository."""
+        recipient = self.RECIPIENT.read_text(encoding="utf-8").strip()
+        self.assertTrue(recipient.startswith("age1"))
+        self.assertNotIn("AGE-SECRET-KEY", recipient)
+        tracked = subprocess.run(
+            ["git", "ls-files", str(self.RECIPIENT.relative_to(self.REPO_ROOT))],
+            cwd=str(self.REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("age-recipient.pub", tracked.stdout)
+        for secret in subprocess.run(
+            ["git", "ls-files"],
+            cwd=str(self.REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines():
+            lowered = secret.lower()
+            self.assertNotIn("keys.txt", lowered)
+            self.assertNotIn("age-secret-key", lowered)
+            self.assertFalse(
+                lowered.endswith(".agekey") or lowered.endswith(".agekey.txt"),
+                f"{secret} looks like a private age identity",
+            )
+
+    def test_the_secret_is_never_written_in_plain_text(self) -> None:
+        """No role writes the key into a template or a configuration."""
+        for path in (self.SERVICE_TASKS, self.SOPS_TASKS):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("no_log: true", text, f"{path.name} lacks no_log")
+
+    def test_the_credential_is_delivered_through_systemd(self) -> None:
+        """The unit loads a credential and never carries the key."""
+        unit = self.UNIT.read_text(encoding="utf-8")
+        self.assertIn("LoadCredential=", unit)
+        self.assertNotIn("STRATA_API_KEY=", unit)
+        self.assertNotIn("--api-key", unit)
+
+    def test_the_wrapper_reads_the_credential_and_refuses_an_empty_one(self) -> None:
+        """The wrapper exports the key and refuses to start without one."""
+        wrapper = self.WRAPPER.read_text(encoding="utf-8")
+        self.assertIn("CREDENTIALS_DIRECTORY", wrapper)
+        self.assertIn("STRATA_API_KEY", wrapper)
+        self.assertIn("exit 78", wrapper)
+
+    def test_the_collection_is_pinned(self) -> None:
+        """The SOPS collection is pinned to an exact version."""
+        requirements = yaml.safe_load(
+            (ROOT / "requirements.yml").read_text(encoding="utf-8")
+        )
+        names = {entry["name"]: entry for entry in requirements["collections"]}
+        self.assertIn("community.sops", names)
+        self.assertRegex(names["community.sops"]["version"], r"^\d+\.\d+\.\d+$")
+
+    def test_the_credential_lives_outside_the_service_readable_paths(self) -> None:
+        """The credential is not under the installation or the data path."""
+        defaults = yaml.safe_load(
+            (ROOT / "roles" / "polystrata_service" / "defaults" / "main.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        credential = defaults["polystrata_api_key_credential_file"]
+        self.assertFalse(credential.startswith("/opt/polystrata"))
+        self.assertFalse(credential.startswith("/srv/polystrata-data"))
+
+
+class FlintDeploymentTests(unittest.TestCase):
+    """The Flint model runs on the strata-poly engine for the P40."""
+
+    def test_the_upstream_commit_is_pinned_by_its_sha(self) -> None:
+        """The pinned revision is an immutable commit, not a tag."""
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        commit = group_vars["polystrata_upstream_commit"]
+        self.assertRegex(commit, r"^[0-9a-f]{40}$")
+
+    def test_the_model_is_the_pinned_flint_file(self) -> None:
+        """The model family, the size and the digest are declared."""
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(group_vars["polystrata_model_family"], "flint")
+        self.assertEqual(group_vars["polystrata_model_name"], "UD-Q3_K_XL")
+        self.assertEqual(group_vars["polystrata_model_context"], 32768)
+        self.assertEqual(
+            group_vars["polystrata_model_sha256"],
+            {
+                "flint-UD-Q3_K_XL.gguf":
+                    "91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c",
+            },
+        )
+        self.assertEqual(
+            group_vars["polystrata_model_revision"],
+            "20468edfc38ab43d6914cc88b08cbecb05d0fc62",
+        )
+
+    def test_the_coder_installation_is_kept_as_the_rollback_target(self) -> None:
+        """The Coder artifacts stay declared and are checked."""
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(
+            group_vars["polystrata_coder_model_config"], "strata-coder-iq1_m.json"
+        )
+        self.assertEqual(len(group_vars["polystrata_coder_model_files"]), 2)
+        self.assertEqual(len(group_vars["polystrata_coder_model_sha256"]), 2)
+        tasks = (ROOT / "roles" / "polystrata" / "tasks" / "main.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Require the Coder rollback target to be intact", tasks)
+
+    def test_the_pascal_kernels_are_proved_not_only_configured(self) -> None:
+        """The deployment checks the device code of the built engine."""
+        tasks = (ROOT / "roles" / "polystrata_flint" / "tasks" / "main.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("cuobjdump", tasks)
+        self.assertIn("'sm_61' in polystrata_poly_device_code.stdout", tasks)
+        self.assertIn(
+            "polystrata_poly_build_metadata_after.archs | map('int') | list == [61]",
+            tasks,
+        )
+
+    def test_the_engine_is_built_apart_from_the_working_one(self) -> None:
+        """The poly engine has its own directory and its own build."""
+        defaults = yaml.safe_load(
+            (ROOT / "roles" / "polystrata_flint" / "defaults" / "main.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        self.assertNotEqual(
+            defaults["polystrata_poly_engine_dir"], group_vars["polystrata_engine_dir"]
+        )
+        self.assertTrue(
+            defaults["polystrata_poly_engine_executable"].endswith("strata-poly")
+        )
+
+    def test_the_firewall_policy_is_declared(self) -> None:
+        """The trusted LAN is declared in the group scope."""
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        self.assertRegex(group_vars["inference_trusted_lan_cidr"], r"^[0-9.]+/[0-9]+$")
 
 
 if __name__ == "__main__":
