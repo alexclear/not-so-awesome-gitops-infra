@@ -106,10 +106,7 @@
   ansible.builtin.stat:
     path: "{{ item }}"
   register: model_path_ancestors
-  loop: >-
-    {{ [polystrata_model_dir]
-       + polystrata_model_dir.split('/')[1:] | map('regex_replace', '^', '/')
-       | list }}
+  loop: "{{ polystrata_model_dir | absolute_ancestors }}"
   failed_when: false
   changed_when: false
   tags: [preflight]
@@ -170,16 +167,12 @@
       {{ capacity_model_states
          | shard_validity_map(capacity_model_checksums, polystrata_model_sha256) }}
     capacity_artifact_states: >-
-      {{ (preflight_model_stats.results
-          | map(attribute='item')
-          | zip(capacity_model_validity.values() | list))
-         | zip_to_dict
+      {{ capacity_model_validity
          | combine({polystrata_mtp_artifact: preflight_mtp_stat.stat.exists}) }}
     capacity_partial_downloads: >-
       {{ preflight_partial_model_stats.results
          | partial_download_sizes(
-             polystrata_model_shard_sizes,
-             polystrata_model_files | map('regex_replace', '$', '.part')) }}
+             expected_sizes=polystrata_model_shard_sizes) }}
     disk_assessment_result: >-
       {{ (model_capacity.stdout_lines[1].split()[0] | int)
          | installation_capacity_assessment(

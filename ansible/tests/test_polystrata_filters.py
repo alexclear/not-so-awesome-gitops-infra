@@ -114,6 +114,8 @@ JINJA_KEYWORDS = {
     "available_kib",
     "workload_gib",
     "dirname",
+    "expected_sizes",
+    "partial_suffix",
 }
 FILTER_PATH = ROOT / "tests" / "filter_plugins" / "polystrata_filters.py"
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -673,8 +675,32 @@ class NvidiaDependencyClosureTests(unittest.TestCase):
         for entry in self.closure["open_module_packages"]:
             self.assertIn(entry["name"], result["conflicts"])
 
-    def test_greater_dependency_version_is_accepted(self) -> None:
-        """A newer compatible version satisfies a >= dependency."""
+    def test_greater_dependency_version_is_accepted_for_a_minimum_constraint(self) -> None:
+        """A newer compatible version satisfies a standalone >= dependency."""
+        installed = self._installed(self.closure["packages"])
+        installed["libnvidia-compute-580-server"] = [
+            {
+                "name": "libnvidia-compute-580-server",
+                "version": "580.178.05-0ubuntu0.24.04.1",
+                "source": "apt",
+            }
+        ]
+        dependencies = {
+            name: []
+            for name in self.dependencies
+            if name != "nvidia-utils-580-server"
+        }
+        dependencies["nvidia-utils-580-server"] = [
+            "libnvidia-compute-580-server (>= 580.178.04)"
+        ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], dependencies
+        )
+        self.assertTrue(result["ok"], f"conflicts: {result['conflicts']}")
+        self.assertFalse(result["inconsistent_versions"])
+
+    def test_newer_version_does_not_satisfy_an_exact_revision_constraint(self) -> None:
+        """The closure's exact revision still rejects a different revision."""
         installed = self._installed(self.closure["packages"])
         installed["libnvidia-compute-580-server"] = [
             {
@@ -686,8 +712,47 @@ class NvidiaDependencyClosureTests(unittest.TestCase):
         result = filters.nvidia_package_state(
             installed, self.MANAGED, self.closure["branch"], self.dependencies
         )
-        self.assertTrue(result["ok"], f"conflicts: {result['conflicts']}")
-        self.assertFalse(result["inconsistent_versions"])
+        self.assertFalse(result["ok"])
+        self.assertIn("libnvidia-compute-580-server", result["conflicts"])
+
+    def test_dependency_revision_mismatch_is_rejected(self) -> None:
+        """The dependency's installed revision must satisfy the constraint."""
+        installed = self._installed(self.closure["packages"])
+        installed["libnvidia-compute-580-server"] = [
+            {
+                "name": "libnvidia-compute-580-server",
+                "version": "580.178.04-0ubuntu0.24.04.2",
+                "source": "apt",
+            }
+        ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("libnvidia-compute-580-server", result["conflicts"])
+
+    def test_dependency_target_version_is_checked_not_the_parent_version(self) -> None:
+        """A matching parent must not hide an incompatible dependency."""
+        installed = self._installed(self.closure["packages"])
+        installed["nvidia-headless-no-dkms-580-server"] = [
+            {
+                "name": "nvidia-headless-no-dkms-580-server",
+                "version": "580.178.04-0ubuntu0.24.04.1",
+                "source": "apt",
+            }
+        ]
+        installed["libnvidia-compute-580-server"] = [
+            {
+                "name": "libnvidia-compute-580-server",
+                "version": "580.178.03-0ubuntu0.24.04.1",
+                "source": "apt",
+            }
+        ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("libnvidia-compute-580-server", result["conflicts"])
 
     def test_older_dependency_version_is_rejected(self) -> None:
         """An older version does not satisfy a >= dependency."""
@@ -928,17 +993,52 @@ class IncrementalCapacityTests(unittest.TestCase):
         self.assertEqual(result["satisfied_artifacts"], [self.SHARD_1])
         self.assertEqual(result["missing_artifacts"], [self.SHARD_2, self.MTP])
 
-    def test_partial_bytes_are_measured_from_the_stat_result(self) -> None:
+    def test_partial_bytes_use_stat_path_and_reduce_the_budget(self) -> None:
+        """An existing 10 GB partial file contributes exactly 10 GB."""
+        shard = self.SHARD_2
         stats = [
             {
-                "item": f"{self.SHARD_2}.part",
-                "stat": {"exists": True, "size": 20_000_000_000},
+                "item": shard,
+                "stat": {
+                    "exists": True,
+                    "path": f"/srv/polystrata-data/models/coder-IQ1_M/{shard}.part",
+                    "size": 10_000_000_000,
+                },
             }
         ]
         partial = filters.partial_download_sizes(
-            stats,
-            self.SIZES,
-            partial_names=[f"{self.SHARD_2}.part"],
+            stat_results=stats,
+            expected_sizes=self.SIZES,
+        )
+        self.assertEqual(partial, {shard: 10_000_000_000})
+
+        states = self._installed_states()
+        states[shard] = False
+        without_partial = self._assess(71_285_087_232, states)
+        with_partial = self._assess(71_285_087_232, states, partial)
+        self.assertEqual(
+            without_partial["artifact_bytes"] - with_partial["artifact_bytes"],
+            10_000_000_000,
+        )
+        self.assertEqual(with_partial["partial_download_bytes"], 10_000_000_000)
+
+    def test_partial_bytes_are_measured_from_the_stat_result(self) -> None:
+        stats = [
+            {
+                "item": self.SHARD_2,
+                "stat": {
+                    "exists": True,
+                    "path": (
+                        "/srv/polystrata-data/models/coder-IQ1_M/"
+                        f"{self.SHARD_2}.part"
+                    ),
+                    "size": 20_000_000_000,
+                },
+            }
+        ]
+        partial = filters.partial_download_sizes(
+            stat_results=stats,
+            expected_sizes=self.SIZES,
         )
         self.assertEqual(partial, {self.SHARD_2: 20_000_000_000})
 
@@ -951,6 +1051,22 @@ class IncrementalCapacityTests(unittest.TestCase):
         ]
         partial = filters.partial_download_sizes(stats, self.SIZES)
         self.assertEqual(partial, {})
+
+
+class AbsoluteAncestorTests(unittest.TestCase):
+    def test_cumulative_absolute_ancestors_are_generated(self) -> None:
+        self.assertEqual(
+            filters.absolute_ancestors(
+                "/srv/polystrata-data/models/coder-IQ1_M"
+            ),
+            [
+                "/",
+                "/srv",
+                "/srv/polystrata-data",
+                "/srv/polystrata-data/models",
+                "/srv/polystrata-data/models/coder-IQ1_M",
+            ],
+        )
 
 
 class ModelCapacityTargetTests(unittest.TestCase):
@@ -1142,10 +1258,7 @@ NVIDIA_CLOSURE_EXPRESSION = """{{ nvidia_driver_dependency_closure
    | nvidia_dependency_closure
    | to_json }}"""
 
-CAPACITY_ARTIFACT_STATES_EXPRESSION = """{{ (preflight_model_stats.results
-   | map(attribute='item')
-   | zip(capacity_model_validity.values() | list))
-   | zip_to_dict
+CAPACITY_ARTIFACT_STATES_EXPRESSION = """{{ capacity_model_validity
    | combine({polystrata_mtp_artifact: preflight_mtp_stat.stat.exists})
    | to_json }}"""
 
@@ -1387,6 +1500,52 @@ class AnsibleExpressionTests(unittest.TestCase):
         )
         self.assertEqual(target, "/")
 
+    def test_deployed_ancestor_expression_finds_the_existing_separate_mount(self) -> None:
+        ancestors = self.render(
+            "{{ polystrata_model_dir | absolute_ancestors | to_json }}",
+            {
+                "polystrata_model_dir": (
+                    "/srv/polystrata-data/models/coder-IQ1_M"
+                )
+            },
+        )
+        self.assertEqual(
+            ancestors,
+            [
+                "/",
+                "/srv",
+                "/srv/polystrata-data",
+                "/srv/polystrata-data/models",
+                "/srv/polystrata-data/models/coder-IQ1_M",
+            ],
+        )
+        target = self.render(
+            MODEL_CAPACITY_TARGET_EXPRESSION,
+            {
+                "polystrata_model_dir": "/srv/polystrata-data/models/coder-IQ1_M",
+                "ansible_mounts": {
+                    "/": {"mountpoint": "/"},
+                    "/srv/polystrata-data": {"mountpoint": "/srv/polystrata-data"},
+                },
+                "model_path_ancestors": {
+                    "results": [
+                        {"item": "/", "stat": {"exists": True}},
+                        {"item": "/srv", "stat": {"exists": True}},
+                        {"item": "/srv/polystrata-data", "stat": {"exists": True}},
+                        {
+                            "item": "/srv/polystrata-data/models",
+                            "stat": {"exists": False},
+                        },
+                        {
+                            "item": "/srv/polystrata-data/models/coder-IQ1_M",
+                            "stat": {"exists": False},
+                        },
+                    ]
+                },
+            },
+        )
+        self.assertEqual(target, "/srv/polystrata-data")
+
     def test_model_capacity_target_expression_selects_a_separate_filesystem(self) -> None:
         target = self.render(
             MODEL_CAPACITY_TARGET_EXPRESSION,
@@ -1454,6 +1613,31 @@ class AnsibleExpressionTests(unittest.TestCase):
         )
         self.assertTrue(payload["ok"], f"deficit {payload['deficit_bytes']}")
 
+    def test_deployed_partial_expression_reduces_the_budget_by_ten_gigabytes(self) -> None:
+        shard = "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf"
+        partial = self.render(
+            "{{ preflight_partial_model_stats.results\n"
+            "   | partial_download_sizes(\n"
+            "       expected_sizes=polystrata_model_shard_sizes)\n"
+            "   | to_json }}",
+            {
+                "preflight_partial_model_stats": {
+                    "results": [
+                        {
+                            "item": shard,
+                            "stat": {
+                                "exists": True,
+                                "path": f"/srv/polystrata-data/models/coder-IQ1_M/{shard}.part",
+                                "size": 10_000_000_000,
+                            },
+                        }
+                    ]
+                },
+                "polystrata_model_shard_sizes": {shard: 29_200_000_000},
+            },
+        )
+        self.assertEqual(partial, {shard: 10_000_000_000})
+
     def test_capacity_expression_accepts_an_installed_model(self) -> None:
         """The deployed expression accepts the disk the first run filled."""
         payload = self.render(
@@ -1498,11 +1682,11 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "guest_agent_accepted",
         "installation_capacity_assessment",
         "installation_decision",
+        "absolute_ancestors",
         "deepest_existing_path",
         "model_capacity_target",
         "partial_download_sizes",
         "shard_validity_map",
-        "zip_to_dict",
         "json_object",
         "memory_assessment",
         "model_artifacts_valid",

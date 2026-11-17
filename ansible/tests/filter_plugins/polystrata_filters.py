@@ -116,15 +116,12 @@ def deepest_existing_path(paths: Any) -> str:
     return str(max(candidates, key=lambda path: len(path.parts)))
 
 
-def zip_to_dict(pairs: Any) -> dict[str, Any]:
-    """Convert a sequence of key-value pairs to a dictionary."""
-    if not isinstance(pairs, list):
-        return {}
-    result: dict[str, Any] = {}
-    for pair in pairs:
-        if isinstance(pair, (list, tuple)) and len(pair) == 2:
-            result[str(pair[0])] = pair[1]
-    return result
+def absolute_ancestors(path: str) -> list[str]:
+    """Return cumulative absolute ancestors from root through path."""
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = Path("/") / candidate
+    return [str(parent) for parent in reversed(candidate.parents)] + [str(candidate)]
 
 
 def model_capacity_target(
@@ -198,60 +195,32 @@ def model_capacity_target(
 def partial_download_sizes(
     stat_results: Any,
     expected_sizes: dict[str, int] | None = None,
-    partial_suffixes: Any = (".part",),
-    partial_names: Any = None,
+    partial_suffix: str = ".part",
 ) -> dict[str, int]:
     """Return bytes occupied by resumable partial shard downloads.
 
-    Only a recognized partial-download filename is credited. A file at the
-    final artifact name may be invalid or truncated and cannot safely be
-    resumed, so the conservative replacement budget remains the full size.
+    The registered loop item identifies the final shard. The actual stat path
+    identifies the partial file, which is distinct from the final artifact.
     """
     sizes = {str(name): int(size) for name, size in (expected_sizes or {}).items()}
-    suffixes = tuple(str(suffix) for suffix in partial_suffixes)
-    names = None
-    if isinstance(partial_names, list):
-        names = {}
-        for name in partial_names:
-            partial_name = str(name)
-            base_name = next(
-                (
-                    candidate
-                    for candidate in sizes
-                    if partial_name == candidate
-                    or partial_name.startswith(candidate + ".")
-                ),
-                partial_name,
-            )
-            names[partial_name] = base_name
     occupied: dict[str, int] = {}
     if not isinstance(stat_results, list):
         return occupied
     for entry in stat_results:
         if not isinstance(entry, dict):
             continue
-        name = str(entry.get("item", ""))
+        item = str(entry.get("item", ""))
         stat = entry.get("stat") if isinstance(entry.get("stat"), dict) else {}
-        if not name or not stat.get("exists"):
+        if not item or not stat.get("exists"):
             continue
-        if names is not None:
-            if name not in names:
-                continue
-        elif not suffixes or not name.endswith(suffixes):
+        path = str(stat.get("path") or "")
+        if not path.endswith(partial_suffix):
             continue
+        base_name = Path(path).name[: -len(partial_suffix)] if partial_suffix else Path(path).name
+        if base_name not in sizes:
+            base_name = item
         size = int(stat.get("size") or 0)
-        expected = sizes.get(name, size)
-        base_name = next(
-            (
-                candidate
-                for candidate in sizes
-                if name.startswith(candidate)
-            ),
-            name,
-        )
-        if names is not None:
-            base_name = names.get(name, base_name)
-        expected = sizes.get(base_name, expected)
+        expected = sizes.get(base_name, size)
         if size < expected:
             occupied[base_name] = size
     return occupied
@@ -610,22 +579,42 @@ def _dependency_constraint(dependency: str) -> tuple[str, str] | None:
     return match.group(1), match.group(2).strip()
 
 
-def _version_number(version: str) -> tuple[int, ...]:
-    """Return a comparable numeric version tuple."""
-    base = version.split("-", 1)[0]
-    return tuple(int(part) for part in re.findall(r"\d+", base))
+def _debian_version_key(version: str) -> tuple[Any, ...]:
+    """Return a total-order Debian version key."""
+    epoch = 0
+    remainder = version
+    if ":" in remainder:
+        epoch_text, remainder = remainder.split(":", 1)
+        epoch = int(epoch_text)
+    upstream, separator, revision = remainder.partition("-")
+    return (
+        epoch,
+        _debian_part_key(upstream),
+        _debian_part_key(revision) if separator else (),
+    )
+
+
+def _debian_part_key(part: str) -> tuple[Any, ...]:
+    """Return an orderable key for one Debian version component."""
+    result: list[Any] = []
+    for component in part.split("."):
+        match = re.match(r"^(\d+)", component)
+        if match:
+            result.extend((1, int(match.group(1))))
+        elif component.startswith("~"):
+            result.append(-1)
+        else:
+            result.extend((0, component))
+    return tuple(result)
 
 
 def _dependency_version_satisfied(actual: str, operator: str, required: str) -> bool:
     """Return true when an installed version satisfies an APT constraint."""
+    actual_key = _debian_version_key(actual)
+    required_key = _debian_version_key(required)
     if operator == "=":
-        return actual.split("-", 1)[0] == required.split("-", 1)[0]
-    actual_number = _version_number(actual)
-    required_number = _version_number(required)
-    length = max(len(actual_number), len(required_number))
-    return actual_number + (0,) * (length - len(actual_number)) >= (
-        required_number + (0,) * (length - len(required_number))
-    )
+        return actual_key == required_key
+    return actual_key >= required_key
 
 
 def nvidia_dependency_closure(closure: dict[str, Any] | None) -> dict[str, list[str]]:
@@ -750,33 +739,13 @@ def nvidia_package_state(
             if not constraint:
                 continue
             operator, required = constraint
-            actual = closure_versions.get(_dependency_name(dependency))
+            dependency_name = _dependency_name(dependency)
+            actual = closure_versions.get(dependency_name)
             if actual is None:
                 continue
-            if operator == ">=":
-                if not _dependency_version_satisfied(actual, operator, required):
-                    inconsistent_versions = True
-                    conflicts.append(package_name)
-
-    # Exact constraints apply to the package that owns the dependency entry.
-    # A minimum constraint on the same target still governs whether that
-    # target is compatible with the managed branch.
-    for package_name, dependencies in closure.items():
-        if package_name not in installed:
-            continue
-        for dependency in dependencies:
-            constraint = _dependency_constraint(dependency)
-            if not constraint:
-                continue
-            operator, required = constraint
-            if operator != "=":
-                continue
-            actual = closure_versions.get(package_name)
-            if actual is None:
-                continue
-            if actual.split("-", 1)[0] != required.split("-", 1)[0]:
+            if not _dependency_version_satisfied(actual, operator, required):
                 inconsistent_versions = True
-                conflicts.append(package_name)
+                conflicts.append(dependency_name)
 
     # The managed packages and the closure members must remain in the managed
     # driver branch. Package names already reject a different branch; do not
@@ -910,9 +879,9 @@ class FilterModule:
             "memory_assessment": memory_assessment,
             "disk_assessment": disk_assessment,
             "installation_capacity_assessment": installation_capacity_assessment,
+            "absolute_ancestors": absolute_ancestors,
             "deepest_existing_path": deepest_existing_path,
             "model_capacity_target": model_capacity_target,
-            "zip_to_dict": zip_to_dict,
             "partial_download_sizes": partial_download_sizes,
             "nvidia_gpu_rows": nvidia_gpu_rows,
             "pci_kernel_driver": pci_kernel_driver,
