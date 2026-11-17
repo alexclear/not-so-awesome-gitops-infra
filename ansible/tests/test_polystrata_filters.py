@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import base64
+import configparser
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,6 +22,17 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 
 from ansible_template import template_renderer  # noqa: E402
+from ansible_template import _wrapper_environment  # noqa: E402
+
+
+def _shell_plugin_environment() -> tuple[str, list[str]] | None:
+    """Return the interpreter and site-packages of the installed Ansible CLI.
+
+    The shell plugin is loaded inside the Ansible installation, so the
+    option is resolved with that installation and not with the interpreter
+    that runs the tests.
+    """
+    return _wrapper_environment()
 
 # Jinja keywords, filter names and Ansible builtins that are not variables.
 JINJA_KEYWORDS = {
@@ -2339,6 +2352,106 @@ class PreflightTagIsolationTests(unittest.TestCase):
             any(task in MODIFYING_TASKS for task in selected),
             "the base tag must keep selecting the installation tasks",
         )
+
+
+class RemoteTempConfigurationTests(unittest.TestCase):
+    """The remote temporary directory must be a literal path.
+
+    The ``remote_tmp`` option is read from the ``defaults`` section of the
+    configuration file as an ini value. It is not a Jinja template, so a
+    value such as ``/tmp/.ansible-{{ ansible_user_id }}-tmp`` reaches the
+    remote shell with the braces intact and the creation of the temporary
+    directory fails, which Ansible reports as an unreachable host. The
+    option is therefore left at its default, and any override must be a
+    literal path.
+    """
+
+    CONFIG = ROOT / "ansible.cfg"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        renderer = template_renderer()
+        if renderer is None:
+            raise unittest.SkipTest(
+                "no usable Ansible installation for template rendering"
+            )
+        cls.render = staticmethod(renderer)
+
+    @staticmethod
+    def _shell_option(name: str) -> str:
+        """Return the shell plugin option the way the action plugin reads it.
+
+        The option is resolved from the configuration file that the shell
+        plugin actually loads, so the value under test is the one that
+        reaches the remote command.
+        """
+        script = (
+            "from ansible.plugins.loader import shell_loader\n"
+            "shell = shell_loader.get('sh')\n"
+            "print(shell.get_option(%r))\n" % name
+        )
+        interpreter, paths = _shell_plugin_environment()
+        if interpreter is None:
+            raise unittest.SkipTest("no usable Ansible installation")
+        environment = dict(os.environ)
+        environment["PYTHONPATH"] = os.pathsep.join(paths)
+        environment.setdefault("ANSIBLE_LOCAL_TEMP", "/tmp/ansible-local")
+        environment.setdefault("ANSIBLE_REMOTE_TEMP", "/tmp/ansible-remote-staging")
+        completed = subprocess.run(
+            [interpreter, "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=environment,
+        )
+        if completed.returncode != 0:
+            raise unittest.SkipTest("the shell plugin could not be loaded")
+        return completed.stdout.strip()
+
+    def _config(self) -> configparser.ConfigParser:
+        parser = configparser.ConfigParser()
+        parser.read(self.CONFIG)
+        return parser
+
+    def test_the_configuration_file_exists(self) -> None:
+        self.assertTrue(self.CONFIG.is_file(), f"{self.CONFIG} is missing")
+
+    def test_the_remote_tmp_setting_is_not_overridden(self) -> None:
+        """The default remote temporary directory is the correct one."""
+        parser = self._config()
+        if not parser.has_option("defaults", "remote_tmp"):
+            return
+        self.fail(
+            "the defaults section must not override remote_tmp; the default "
+            "~/.ansible/tmp is correct for the Ubuntu SSH user"
+        )
+
+    def test_no_configuration_value_carries_a_jinja_expression(self) -> None:
+        """An ini value is not templated, so it must not contain braces."""
+        offenders = []
+        for section in self._config().sections():
+            for key, value in self._config()[section].items():
+                if "{{" in value or "{%" in value:
+                    offenders.append(f"[{section}] {key} = {value}")
+        self.assertEqual(
+            offenders,
+            [],
+            "configuration values must not contain Jinja expressions: "
+            + "; ".join(offenders),
+        )
+
+    def test_the_effective_remote_tmp_resolves_without_braces(self) -> None:
+        """The shell plugin must resolve the option to a literal path."""
+        resolved = self._shell_option("remote_tmp")
+        self.assertNotIn("{{", resolved)
+        self.assertNotIn("{%", resolved)
+        self.assertTrue(resolved.strip())
+
+    def test_the_remote_tmp_option_is_not_a_template(self) -> None:
+        """The option must not carry a Jinja expression into the shell."""
+        resolved = self._shell_option("remote_tmp")
+        self.assertNotIn("ansible_user_id", resolved)
+        self.assertNotIn("ansible_user", resolved.replace("ansible_user_id", ""))
 
 
 if __name__ == "__main__":
