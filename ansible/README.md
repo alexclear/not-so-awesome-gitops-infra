@@ -18,11 +18,81 @@ Run from this directory:
 ```sh
 export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
 ansible-inventory -i inventory/homelab.ini --list
+ansible-playbook -i inventory/homelab.ini playbooks/storage.yml --syntax-check
 ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --syntax-check
 ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --list-tasks --tags preflight
 ansible-lint
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
+
+## Storage layers
+
+The guest has two storage layers, and each one is managed by exactly one
+tool.
+
+| Layer | Managed by | Resource |
+| --- | --- | --- |
+| VM definition and disks | OpenTofu (`pve-opentofu-ubuntu/`) | `scsi0` root disk, `scsi1` model disk |
+| Filesystem and mount | Ansible (`roles/model_storage`) | ext4 at `/srv/polystrata-data` |
+
+The 100 GB Ubuntu root disk keeps the operating system and the CUDA
+toolchain. The 300 GB model disk carries the PolyStrata model shards. The
+disk is created and attached by OpenTofu; Ansible never changes the VM
+definition, the Proxmox host or the OpenTofu state.
+
+### The dedicated model disk
+
+The model disk is discovered by the serial `polystrata-models` that OpenTofu
+sets on it. The device name inside the guest (`/dev/sdb` on the current
+build) is a function of the enumeration order of the virtio disks and is
+never assumed, never written down and never persisted in `/etc/fstab`.
+
+The `model_storage` role is fail-closed:
+
+* it selects only whole disks whose serial matches, and corroborates the
+  serial with the measured size;
+* it refuses zero candidates and more than one candidate, so an ambiguous
+  device identity is an error rather than a guess;
+* it refuses the root disk and a disk that is already mounted;
+* it refuses a disk that carries a partition table, a filesystem signature
+  or a UUID, so existing data is never overwritten — the independent blank
+  check exists because `community.general.filesystem` cannot detect every
+  existing data format;
+* it creates the ext4 filesystem with `force: false`, only on the verified
+  blank disk;
+* it mounts the filesystem persistently by its **filesystem UUID** with
+  `ansible.posix.mount` and `state: mounted`;
+* it preserves the mount and the existing data on every subsequent run: a
+  disk that already holds the managed ext4 filesystem is reused, not
+  reformatted;
+* it requires the model filesystem to be mounted before the PolyStrata
+  installation continues.
+
+The storage provisioning runs separately, before the read-only preflight:
+
+```sh
+cd ansible
+export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
+ansible-playbook -i inventory/homelab.ini playbooks/storage.yml
+```
+
+Verify it on the guest:
+
+```sh
+findmnt /srv/polystrata-data
+df -h /srv/polystrata-data
+```
+
+The `polystrata.yml` playbook runs the same role first, so a full
+deployment cannot proceed without the model filesystem. The role is also
+selected by the `storage` tag.
+
+The upstream `setup.sh` downloads the two model shards (about 58 GB) and
+then builds the MTP draft layer (about 8 GB) on the same filesystem. On the
+observed link that is well over three hours, so
+`polystrata_install_timeout` is six hours: the timeout has to cover the
+download and the build together, not either of them alone. An interrupted
+run leaves the download in place and the next run resumes it.
 
 ## Live deployment
 
@@ -66,13 +136,26 @@ no service change. The local test suite asserts this.
   `7a6c098362d014cd7a0b498897ae387635169c41`, under `/opt/polystrata`.
 * Coder IQ1_M model under `/srv/polystrata-data`, pinned to Hugging Face
   revision `5348543e0147355ac9cbcb031184a3546350988e`.
+* The dedicated 300 GB model disk on `scsi1`, formatted as ext4 and mounted
+  at `/srv/polystrata-data` by filesystem UUID.
 * `polystrata.service`, bound only to `127.0.0.1:8080`.
 
 The driver and toolkit are pinned independently: the driver to the Ubuntu
 `580-server` branch and CUDA to versioned `12.9` packages. The unversioned
 `cuda` metapackage, open NVIDIA driver packages and CUDA 13 are prohibited.
 
+The upstream setup procedure also builds the model from the checked-out
+source. The checkout must therefore be repeatable: the `git` module creates
+its remote temporary directory *inside* the directory it works in, so a clone
+straight into the installation directory leaves a staging directory behind
+and the clone refuses the non-empty destination. The checkout therefore
+clones into a sibling directory and moves it into place, and the ownership
+of the installation directory is restored afterwards. The git commands that
+read the repository run as the account that owns it, because git refuses a
+repository that belongs to another user.
+
 ## Capacity and failure policy
+
 
 Preflight keeps three memory quantities apart. The *configured* capacity is
 the declarative VM memory of OpenTofu VM 200 (`memory_mb = 32768`, that is
@@ -105,6 +188,11 @@ backs the model directory and compares it with:
   to be downloaded;
 * the toolchain, source and build caches; and
 * a documented safety margin.
+
+The measurement is taken on the deepest existing ancestor of the model
+directory, so it follows the dedicated model filesystem once it is mounted:
+the 300 GB model disk is measured when it is in place, and the 100 GB root
+disk is measured only while the model directory still lives there.
 
 An installation that is already complete therefore needs only the toolchain
 overhead and the margin, and a repeat run over the disk that the first run
@@ -169,10 +257,14 @@ explicitly.
 3. Remove the service account and managed guest directories only after backing
    up the model if it must be retained:
    `sudo userdel polystrata` and `sudo rm -rf /opt/polystrata /srv/polystrata-data`.
+   The dedicated model disk itself is not removed by this rollback: unmount
+   it with `sudo umount /srv/polystrata-data` and remove its `/etc/fstab`
+   entry, but keep the filesystem and its data unless the disk is
+   deliberately decommissioned.
 4. Remove the CUDA repository keyring and versioned CUDA 12.9 packages, then
    the NVIDIA 580 server driver packages, using an explicit reviewed package
    removal. Do not purge unrelated packages or branch automatically.
 5. Reboot the guest and verify SSH, cloud-init and QEMU Guest Agent.
 
-The OpenTofu PCI mapping and VM definition are not rollback targets of this
-Ansible deployment.
+The OpenTofu PCI mapping, the VM definition and the model disk are not
+rollback targets of this Ansible deployment.

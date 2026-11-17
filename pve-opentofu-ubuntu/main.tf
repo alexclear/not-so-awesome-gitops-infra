@@ -96,6 +96,24 @@ resource "proxmox_virtual_environment_vm" "inference" {
     size         = var.disk_gb
   }
 
+  # Dedicated model/data disk. It is separate from the 100 GB Ubuntu root disk
+  # on scsi0, which stays untouched: the root disk keeps the operating system
+  # and the CUDA toolchain, this disk carries the PolyStrata model shards.
+  #
+  # The stable serial is the guest-visible identity that the Ansible storage
+  # role uses to discover the disk. The device name inside the guest is not
+  # guaranteed (/dev/sdb is only the usual order), so the disk is never
+  # addressed by name.
+  disk {
+    datastore_id = var.model_disk_datastore
+    interface    = "scsi1"
+    size         = var.model_disk_gb
+    backup       = true
+    discard      = "on"
+    ssd          = true
+    serial       = var.model_disk_serial
+  }
+
   network_device {
     bridge = var.network_bridge
     model  = "virtio"

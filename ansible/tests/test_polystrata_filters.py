@@ -129,6 +129,19 @@ JINJA_KEYWORDS = {
     "dirname",
     "expected_sizes",
     "partial_suffix",
+    # Keyword arguments of the storage filters. They are argument names,
+    # not variable references.
+    "columns",
+    "partition_table",
+    "signatures",
+    "fstype",
+    "uuid",
+    "device",
+    "root_device",
+    "mounted_paths",
+    "expected_fstype",
+    "minimum_bytes",
+    "maximum_bytes",
 }
 FILTER_PATH = ROOT / "tests" / "filter_plugins" / "polystrata_filters.py"
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -1909,6 +1922,13 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "polystrata_environment_path",
         "service_restart_required",
         "split_evidence",
+        "parse_lsblk_disk",
+        "disk_size_bytes",
+        "model_disk_candidates",
+        "model_disk_identity",
+        "model_disk_blank_state",
+        "model_disk_mount_source",
+        "model_storage_state",
     )
 
     def _yaml_sources(self) -> list[tuple[Path, str]]:
@@ -2452,6 +2472,436 @@ class RemoteTempConfigurationTests(unittest.TestCase):
         resolved = self._shell_option("remote_tmp")
         self.assertNotIn("ansible_user_id", resolved)
         self.assertNotIn("ansible_user", resolved.replace("ansible_user_id", ""))
+
+
+class ModelStorageDiscoveryTests(unittest.TestCase):
+    """The model disk is discovered by its serial, never by its name.
+
+    The guest enumerates the virtio disks in an order that is not stable
+    across reboots, so /dev/sdb is only the usual name and never an
+    identity. The serial that OpenTofu sets on the disk is the identity.
+    """
+
+    SERIAL = "polystrata-models"
+    COLUMNS = [
+        "NAME",
+        "PATH",
+        "SIZE",
+        "TYPE",
+        "FSTYPE",
+        "UUID",
+        "SERIAL",
+        "MOUNTPOINTS",
+    ]
+
+    @staticmethod
+    def _lsblk() -> list[str]:
+        return [
+            'NAME="sda" PATH="/dev/sda" SIZE="107374182400" TYPE="disk" '
+            'FSTYPE="" UUID="" SERIAL="drive-scsi0" MOUNTPOINTS=""',
+            'NAME="sda1" PATH="/dev/sda1" SIZE="106300440576" TYPE="part" '
+            'FSTYPE="ext4" UUID="59134bd0-a76f-4ea0-8e4a-770b2e1eafc2" '
+            'SERIAL="" MOUNTPOINTS="/"',
+            'NAME="sdb" PATH="/dev/sdb" SIZE="322122547200" TYPE="disk" '
+            'FSTYPE="" UUID="" SERIAL="polystrata-models" MOUNTPOINTS=""',
+        ]
+
+    def test_the_parser_reads_the_whole_disk_and_its_partitions(self) -> None:
+        devices = filters.parse_lsblk_disk(self._lsblk(), columns=self.COLUMNS)
+        self.assertEqual(len(devices), 3)
+        self.assertEqual(devices[0]["name"], "sda")
+        self.assertEqual(devices[0]["type"], "disk")
+        self.assertEqual(devices[1]["type"], "part")
+        self.assertEqual(devices[2]["serial"], self.SERIAL)
+
+    def test_the_model_disk_is_selected_by_its_serial(self) -> None:
+        devices = filters.parse_lsblk_disk(self._lsblk(), columns=self.COLUMNS)
+        candidates = filters.model_disk_candidates(
+            devices,
+            self.SERIAL,
+            minimum_bytes=300 * 1024**3,
+            maximum_bytes=310 * 1024**3,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["path"], "/dev/sdb")
+        self.assertEqual(candidates[0]["size_bytes"], 322122547200)
+
+    def test_the_root_disk_is_never_a_candidate(self) -> None:
+        """The root disk carries a different serial and is not selected."""
+        devices = filters.parse_lsblk_disk(self._lsblk(), columns=self.COLUMNS)
+        candidates = filters.model_disk_candidates(
+            devices,
+            "drive-scsi0",
+            minimum_bytes=100 * 1024**3,
+            maximum_bytes=110 * 1024**3,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["path"], "/dev/sda")
+
+    def test_a_partition_is_never_a_candidate(self) -> None:
+        """Only whole disks carry a serial, and only whole disks count."""
+        devices = filters.parse_lsblk_disk(
+            [
+                'NAME="sdb1" PATH="/dev/sdb1" SIZE="322122547200" TYPE="part" '
+                'FSTYPE="ext4" UUID="x" SERIAL="polystrata-models" '
+                'MOUNTPOINTS=""'
+            ],
+            columns=self.COLUMNS,
+        )
+        self.assertEqual(filters.model_disk_candidates(devices, self.SERIAL), [])
+
+    def test_a_disk_of_the_wrong_size_is_not_a_candidate(self) -> None:
+        """The serial alone is not enough; the size corroborates it."""
+        devices = filters.parse_lsblk_disk(self._lsblk(), columns=self.COLUMNS)
+        candidates = filters.model_disk_candidates(
+            devices,
+            self.SERIAL,
+            minimum_bytes=100 * 1024**3,
+            maximum_bytes=110 * 1024**3,
+        )
+        self.assertEqual(candidates, [])
+
+    def test_no_matching_disk_fails_closed(self) -> None:
+        identity = filters.model_disk_identity([])
+        self.assertFalse(identity["ok"])
+        self.assertIn("no disk carries the configured serial", identity["reasons"])
+
+    def test_two_matching_disks_fail_closed(self) -> None:
+        """An ambiguous device identity is an error, not a coin flip."""
+        candidates = [
+            {"path": "/dev/sdb", "serial": self.SERIAL, "mountpoint": ""},
+            {"path": "/dev/sdc", "serial": self.SERIAL, "mountpoint": ""},
+        ]
+        identity = filters.model_disk_identity(candidates)
+        self.assertFalse(identity["ok"])
+        self.assertEqual(identity["count"], 2)
+        self.assertTrue(
+            any("more than one disk" in reason for reason in identity["reasons"])
+        )
+
+    def test_the_root_disk_fails_closed(self) -> None:
+        candidates = [{"path": "/dev/sda", "serial": self.SERIAL, "mountpoint": "/"}]
+        identity = filters.model_disk_identity(candidates, root_device="/dev/sda")
+        self.assertFalse(identity["ok"])
+        self.assertTrue(any("root disk" in reason for reason in identity["reasons"]))
+
+    def test_a_mounted_disk_fails_closed(self) -> None:
+        candidates = [{"path": "/dev/sdb", "serial": self.SERIAL, "mountpoint": "/data"}]
+        identity = filters.model_disk_identity(candidates)
+        self.assertFalse(identity["ok"])
+        self.assertTrue(any("mounted" in reason for reason in identity["reasons"]))
+
+
+class ModelStorageBlankTests(unittest.TestCase):
+    """Only a verified blank disk may receive a filesystem."""
+
+    def test_a_blank_disk_is_accepted(self) -> None:
+        state = filters.model_storage_state(
+            partition_table=False,
+            signatures=[],
+            fstype="",
+            uuid="",
+            expected_fstype="ext4",
+        )
+        self.assertTrue(state["ok"])
+        self.assertEqual(state["state"], "blank")
+        self.assertTrue(state["format_required"])
+
+    def test_a_partition_table_is_rejected(self) -> None:
+        state = filters.model_storage_state(
+            partition_table=True,
+            signatures=[],
+            fstype="",
+            uuid="",
+            expected_fstype="ext4",
+        )
+        self.assertFalse(state["ok"])
+        self.assertEqual(state["state"], "foreign")
+
+    def test_an_existing_signature_is_rejected(self) -> None:
+        """The module cannot detect every data format, so the check is own."""
+        state = filters.model_storage_state(
+            partition_table=False,
+            signatures=["crypto_LUKS"],
+            fstype="",
+            uuid="",
+            expected_fstype="ext4",
+        )
+        self.assertFalse(state["ok"])
+        self.assertTrue(any("crypto_LUKS" in reason for reason in state["reasons"]))
+
+    def test_an_already_managed_filesystem_is_preserved(self) -> None:
+        """A second run must not reformat the disk it already provisioned."""
+        state = filters.model_storage_state(
+            partition_table=False,
+            signatures=["ext4"],
+            fstype="ext4",
+            uuid="11111111-2222-3333-4444-555555555555",
+            expected_fstype="ext4",
+        )
+        self.assertTrue(state["ok"])
+        self.assertEqual(state["state"], "managed")
+        self.assertFalse(state["format_required"])
+        self.assertTrue(state["reuse"])
+
+    def test_a_foreign_filesystem_is_rejected(self) -> None:
+        """An existing filesystem of another type is never overwritten."""
+        state = filters.model_storage_state(
+            partition_table=False,
+            signatures=["xfs"],
+            fstype="xfs",
+            uuid="11111111-2222-3333-4444-555555555555",
+            expected_fstype="ext4",
+        )
+        self.assertFalse(state["ok"])
+        self.assertEqual(state["state"], "foreign")
+        self.assertFalse(state["format_required"])
+
+
+class ModelStorageMountSourceTests(unittest.TestCase):
+    """The mount is persisted by filesystem UUID, not by device name."""
+
+    def test_the_mount_source_is_the_filesystem_uuid(self) -> None:
+        source = filters.model_disk_mount_source(
+            fstype="ext4", uuid="11111111-2222-3333-4444-555555555555"
+        )
+        self.assertEqual(source, "UUID=11111111-2222-3333-4444-555555555555")
+
+    def test_the_device_name_is_never_the_mount_source(self) -> None:
+        source = filters.model_disk_mount_source(
+            fstype="ext4", uuid="11111111-2222-3333-4444-555555555555"
+        )
+        self.assertNotIn("/dev/", source)
+
+    def test_a_missing_uuid_yields_no_mount_source(self) -> None:
+        self.assertEqual(filters.model_disk_mount_source(fstype="ext4", uuid=""), "")
+        self.assertEqual(filters.model_disk_mount_source(fstype="", uuid="some-uuid"), "")
+
+
+class ModelStorageSizeTests(unittest.TestCase):
+    """The declared capacity is corroborated against the measured size."""
+
+    def test_the_lsblk_size_is_parsed_in_bytes(self) -> None:
+        self.assertEqual(filters.disk_size_bytes("300G"), 300 * 1024**3)
+        self.assertEqual(filters.disk_size_bytes("322122547200"), 322122547200)
+        self.assertEqual(filters.disk_size_bytes("1.5T"), int(1.5 * 1024**4))
+
+    def test_an_unparsable_size_is_zero(self) -> None:
+        self.assertEqual(filters.disk_size_bytes(""), 0)
+        self.assertEqual(filters.disk_size_bytes(None), 0)
+
+
+class ModelStorageRoleTests(unittest.TestCase):
+    """The deployed storage role must implement the declared contract."""
+
+    ROLE = ROOT / "roles" / "model_storage" / "tasks" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tasks = yaml.safe_load(cls.ROLE.read_text(encoding="utf-8"))
+        cls.text = cls.ROLE.read_text(encoding="utf-8")
+
+    def _task(self, name: str) -> dict:
+        for task in self.tasks:
+            if task.get("name") == name:
+                return task
+        raise AssertionError(f"the task {name!r} is missing from the role")
+
+    def test_the_role_creates_the_filesystem_with_force_disabled(self) -> None:
+        """force: false keeps the module from overwriting a filesystem."""
+        task = self._task("Create the ext4 filesystem on the verified blank model disk")
+        module = task["community.general.filesystem"]
+        self.assertFalse(module["force"])
+        self.assertEqual(module["state"], "present")
+        self.assertEqual(module["fstype"], "{{ model_storage_disk_filesystem }}")
+        self.assertIn("model_storage_identity.device.path", module["dev"])
+
+    def test_the_role_mounts_with_the_state_mounted(self) -> None:
+        task = self._task(
+            "Mount the model filesystem persistently by its filesystem UUID"
+        )
+        module = task["ansible.posix.mount"]
+        self.assertEqual(module["state"], "mounted")
+        self.assertEqual(module["path"], "{{ model_storage_disk_mount_point }}")
+        self.assertEqual(module["src"], "{{ model_storage_mount_source }}")
+        self.assertEqual(module["fstype"], "{{ model_storage_disk_filesystem }}")
+
+    def test_the_role_never_formats_a_non_blank_disk(self) -> None:
+        """The format task is gated on the verified blank state."""
+        task = self._task("Create the ext4 filesystem on the verified blank model disk")
+        self.assertIn("model_storage_disk_state.format_required", task["when"])
+
+    def test_the_role_refuses_a_foreign_disk(self) -> None:
+        task = self._task("Require a blank or already managed model disk")
+        self.assertIn(
+            "model_storage_disk_state.ok", task["ansible.builtin.assert"]["that"]
+        )
+
+    def test_the_role_requires_an_unambiguous_identity(self) -> None:
+        task = self._task("Require exactly one unambiguous model disk")
+        self.assertIn(
+            "model_storage_identity.ok", task["ansible.builtin.assert"]["that"]
+        )
+
+    def test_the_role_requires_the_mounted_filesystem(self) -> None:
+        task = self._task("Require the model filesystem to be mounted")
+        conditions = task["ansible.builtin.assert"]["that"]
+        self.assertTrue(
+            any("model_storage_disk_mount_point" in str(condition) for condition in conditions)
+        )
+
+    def test_the_role_never_addresses_a_hardcoded_device_name(self) -> None:
+        """The device name is not stable, so it is never written down."""
+        self.assertNotIn("/dev/sdb", self.text)
+        self.assertNotIn("/dev/sda", self.text)
+
+    def test_the_role_never_touches_the_root_disk(self) -> None:
+        """The root disk is scsi0 and is not a target of this role."""
+        self.assertNotIn("scsi0", self.text)
+        self.assertNotIn("scsi1", self.text)
+
+    def test_the_role_never_touches_the_proxmox_host(self) -> None:
+        for marker in ("qm ", "pvesh", "zfs ", "proxmox"):
+            self.assertNotIn(marker, self.text)
+
+    def test_the_role_does_not_depend_on_the_polystrata_service_account(self) -> None:
+        """The storage layer is independent of the PolyStrata deployment."""
+        self.assertNotIn("polystrata_service_user", self.text)
+        self.assertNotIn("polystrata_service_group", self.text)
+
+
+class PolyStrataCheckoutTests(unittest.TestCase):
+    """The checkout must survive an interrupted previous run.
+
+    The git module clones into the destination and refuses a directory that
+    is neither empty nor a repository. An interrupted run leaves a staging
+    directory behind, so the install directory has to be cleared before the
+    clone, but only when it does not hold a repository.
+    """
+
+    ROLE = ROOT / "roles" / "polystrata" / "tasks" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tasks = yaml.safe_load(cls.ROLE.read_text(encoding="utf-8"))
+
+    def _task(self, name: str) -> dict:
+        for task in self.tasks:
+            if task.get("name") == name:
+                return task
+        raise AssertionError(f"the task {name!r} is missing from the role")
+
+    def test_the_checkout_state_is_read_before_the_clone(self) -> None:
+        names = [task.get("name") for task in self.tasks]
+        self.assertLess(
+            names.index("Read the PolyStrata installation directory state"),
+            names.index("Clone the pinned PolyStrata source"),
+        )
+
+    def test_the_clone_does_not_run_into_the_installation_directory(self) -> None:
+        """The clone target must differ from the installation directory.
+
+        The git module creates the remote temporary directory inside the
+        directory it works in, so cloning straight into the installation
+        directory leaves a staging directory behind and the clone refuses
+        the non-empty destination.
+        """
+        task = self._task("Clone the pinned PolyStrata source")
+        destination = task["ansible.builtin.git"]["dest"]
+        self.assertNotEqual(destination, "{{ polystrata_install_dir }}")
+        self.assertEqual(destination, "{{ polystrata_clone_dir }}")
+
+    def test_the_clone_directory_is_a_sibling_of_the_installation(self) -> None:
+        """The move into place has to stay within one filesystem."""
+        defaults = yaml.safe_load(
+            (ROOT / "roles" / "polystrata" / "defaults" / "main.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        install = group_vars["polystrata_install_dir"]
+        clone = defaults["polystrata_clone_dir"]
+        self.assertNotEqual(clone, install)
+        self.assertEqual(os.path.dirname(clone), os.path.dirname(install))
+
+    def test_the_cloned_source_is_moved_into_place(self) -> None:
+        task = self._task("Move the cloned source into the installation directory")
+        self.assertIn("polystrata_clone_dir", task["ansible.builtin.command"]["cmd"])
+        self.assertIn("polystrata_install_dir", task["ansible.builtin.command"]["cmd"])
+
+    def test_the_move_runs_as_root_not_as_the_service_user(self) -> None:
+        """The installation directory lives under a root-owned parent.
+
+        The clone directory is a sibling of the installation directory, so
+        renaming it into place writes into that parent directory. The
+        service account does not own it and cannot rename there, so the
+        move runs as root and the ownership is restored afterwards.
+        """
+        task = self._task("Move the cloned source into the installation directory")
+        self.assertNotIn("become_user", task)
+        restore = self._task("Restore the ownership of the installation directory")
+        self.assertEqual(
+            restore["ansible.builtin.file"]["owner"], "{{ polystrata_service_user }}"
+        )
+
+    def test_the_git_reads_run_as_the_repository_owner(self) -> None:
+        """Git refuses a repository that is owned by another user."""
+        for name in (
+            "Read the checked-out PolyStrata commit",
+            "Read upstream experimental Pascal support markers",
+        ):
+            task = self._task(name)
+            self.assertEqual(
+                task["become_user"], "{{ polystrata_service_user }}", name
+            )
+
+    def test_the_stale_directory_is_only_removed_without_a_repository(self) -> None:
+        """A directory that holds a repository is never removed."""
+        for name in (
+            "Remove a leftover staging directory from an interrupted checkout",
+            "Remove a non-repository installation directory",
+            "Remove a leftover clone directory from an interrupted checkout",
+        ):
+            task = self._task(name)
+            self.assertIn("not polystrata_git_state.stat.exists", task["when"])
+
+    def test_the_stale_directory_removal_does_not_touch_the_model_disk(self) -> None:
+        """Only the install directory is cleared, never the model data."""
+        task = self._task("Remove a non-repository installation directory")
+        self.assertEqual(
+            task["ansible.builtin.file"]["path"], "{{ polystrata_install_dir }}"
+        )
+        self.assertNotIn("polystrata_data_dir", task["ansible.builtin.file"]["path"])
+
+
+class ModelStorageDeploymentTests(unittest.TestCase):
+    """The storage playbook is separate from the read-only preflight."""
+
+    PLAYBOOK = ROOT / "playbooks" / "storage.yml"
+
+    def test_the_storage_playbook_exists(self) -> None:
+        self.assertTrue(self.PLAYBOOK.is_file())
+
+    def test_the_storage_playbook_runs_the_storage_role(self) -> None:
+        document = yaml.safe_load(self.PLAYBOOK.read_text(encoding="utf-8"))
+        roles = document[0]["roles"]
+        self.assertIn({"role": "model_storage"}, roles)
+
+    def test_the_polystrata_playbook_requires_the_storage_first(self) -> None:
+        """The model filesystem must exist before PolyStrata is installed."""
+        document = yaml.safe_load(
+            (ROOT / "playbooks" / "polystrata.yml").read_text(encoding="utf-8")
+        )
+        roles = [entry["role"] for entry in document[0]["roles"]]
+        self.assertIn("model_storage", roles)
+        self.assertLess(roles.index("model_storage"), roles.index("polystrata"))
+
+    def test_the_group_scope_declares_the_managed_disk(self) -> None:
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(group_vars["model_storage_disk_serial"], "polystrata-models")
+        self.assertEqual(group_vars["model_storage_disk_size_gb"], 300)
+        self.assertEqual(group_vars["model_storage_disk_filesystem"], "ext4")
+        self.assertEqual(group_vars["model_storage_disk_mount_point"], "/srv/polystrata-data")
 
 
 if __name__ == "__main__":

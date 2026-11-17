@@ -1,0 +1,252 @@
+---
+# The dedicated model/data disk is discovered by its serial identifier, which
+# OpenTofu sets on the disk in pve-opentofu-ubuntu/main.tf. The device name
+# inside the guest is never assumed: the enumeration order of the virtio
+# disks is not a stable identity.
+
+- name: Read the block devices of the guest
+  ansible.builtin.command:
+    cmd: >-
+      lsblk --pairs --bytes --output NAME,PATH,SIZE,TYPE,FSTYPE,UUID,SERIAL,MOUNTPOINTS
+  changed_when: false
+  register: model_storage_lsblk
+  tags: [storage]
+
+- name: Read the root device of the guest
+  ansible.builtin.command:
+    cmd: findmnt --noheadings --output SOURCE --target /
+  changed_when: false
+  register: model_storage_root_source
+  tags: [storage]
+
+- name: Read the mounted filesystems of the guest
+  ansible.builtin.command:
+    cmd: findmnt --noheadings --output TARGET --list
+  changed_when: false
+  register: model_storage_mounts
+  tags: [storage]
+
+- name: Parse the block devices of the guest
+  ansible.builtin.set_fact:
+    model_storage_devices: >-
+      {{ model_storage_lsblk.stdout_lines
+         | parse_lsblk_disk(
+             columns=['NAME', 'PATH', 'SIZE', 'TYPE', 'FSTYPE', 'UUID',
+                      'SERIAL', 'MOUNTPOINTS']) }}
+  tags: [storage]
+
+- name: Select the model disk by its configured serial
+  ansible.builtin.set_fact:
+    model_storage_candidates: >-
+      {{ model_storage_devices
+         | model_disk_candidates(
+             model_storage_disk_serial,
+             minimum_bytes=model_storage_minimum_bytes,
+             maximum_bytes=model_storage_maximum_bytes) }}
+  vars:
+    model_storage_nominal_bytes: >-
+      {{ model_storage_disk_size_gb | int * 1024 * 1024 * 1024 }}
+    model_storage_tolerance_bytes: >-
+      {{ ((model_storage_disk_size_gb | int * 1024 * 1024 * 1024)
+          * (model_storage_disk_size_tolerance_percent | int) / 100) | int }}
+    model_storage_minimum_bytes: >-
+      {{ (model_storage_nominal_bytes | int
+          - model_storage_tolerance_bytes | int) }}
+    model_storage_maximum_bytes: >-
+      {{ (model_storage_nominal_bytes | int
+          + model_storage_tolerance_bytes | int) }}
+  tags: [storage]
+
+- name: Assess the identity of the model disk
+  ansible.builtin.set_fact:
+    model_storage_identity: >-
+      {{ model_storage_candidates
+         | model_disk_identity(
+             root_device=model_storage_root_source.stdout | trim,
+             mounted_paths=model_storage_mounts.stdout_lines) }}
+  tags: [storage]
+
+- name: Require exactly one unambiguous model disk
+  ansible.builtin.assert:
+    that:
+      - model_storage_identity.ok
+    fail_msg: >-
+      The model disk could not be identified unambiguously. The disk that
+      carries the serial {{ model_storage_disk_serial }} is the only accepted
+      identity; the device name is never assumed. Reasons:
+      {{ model_storage_identity.reasons | join('; ') }}. Candidates:
+      {{ model_storage_candidates | to_json }}. Every block device:
+      {{ model_storage_devices | to_json }}.
+  tags: [storage]
+
+- name: Read the partition table of the model disk
+  ansible.builtin.command:
+    cmd: "lsblk --noheadings --output PARTTYPE {{ model_storage_device_path }}"
+  changed_when: false
+  register: model_storage_parttype
+  failed_when: false
+  vars:
+    model_storage_device_path: "{{ model_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Read the filesystem signatures of the model disk
+  ansible.builtin.command:
+    cmd: "wipefs --noheadings --output TYPE {{ model_storage_device_path }}"
+  changed_when: false
+  register: model_storage_signatures
+  failed_when: false
+  vars:
+    model_storage_device_path: "{{ model_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Assess the state of the model disk
+  ansible.builtin.set_fact:
+    model_storage_disk_state: >-
+      {{ model_storage_state_result }}
+  vars:
+    model_storage_state_result: >-
+      {{ model_storage_blank_result
+         | model_storage_state(
+             expected_fstype=model_storage_disk_filesystem) }}
+    model_storage_blank_result: >-
+      {{ model_storage_has_partitions
+         | model_disk_blank_state(
+             signatures=model_storage_signatures.stdout_lines,
+             fstype=model_storage_identity.device.fstype,
+             uuid=model_storage_identity.device.uuid) }}
+    model_storage_has_partitions: >-
+      {{ model_storage_parttype.stdout | trim | length > 0 }}
+  tags: [storage]
+
+- name: Require a blank or already managed model disk
+  ansible.builtin.assert:
+    that:
+      - model_storage_disk_state.ok
+      - model_storage_disk_state.state in ['blank', 'managed']
+    fail_msg: >-
+      The model disk {{ model_storage_identity.device.path }} is neither blank
+      nor already managed by this role, so it must not be formatted and must
+      not be reused. Formatting it would destroy existing data. State:
+      {{ model_storage_disk_state.state }}. Reasons:
+      {{ model_storage_disk_state.reasons | join('; ') }}. Partition table:
+      {{ model_storage_parttype.stdout | trim | default('') }}. Signatures:
+      {{ model_storage_signatures.stdout_lines | join(', ') }}. Filesystem:
+      {{ model_storage_identity.device.fstype | default('') }}.
+  tags: [storage]
+
+- name: Create the ext4 filesystem on the verified blank model disk
+  community.general.filesystem:
+    fstype: "{{ model_storage_disk_filesystem }}"
+    dev: "{{ model_storage_identity.device.path }}"
+    force: false
+    state: present
+  register: model_storage_filesystem
+  when: model_storage_disk_state.format_required
+  tags: [storage]
+
+- name: Read the filesystem type of the formatted model disk
+  ansible.builtin.command:
+    cmd: "blkid -o value -s TYPE {{ model_storage_device_path }}"
+  changed_when: false
+  register: model_storage_fstype_after
+  vars:
+    model_storage_device_path: "{{ model_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Read the filesystem UUID of the formatted model disk
+  ansible.builtin.command:
+    cmd: "blkid -o value -s UUID {{ model_storage_device_path }}"
+  changed_when: false
+  register: model_storage_uuid_after
+  vars:
+    model_storage_device_path: "{{ model_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Determine the persistent mount source of the model filesystem
+  ansible.builtin.set_fact:
+    model_storage_mount_source: >-
+      {{ model_storage_mount_source_result }}
+  vars:
+    model_storage_mount_source_result: >-
+      {{ model_storage_fstype_after.stdout | trim
+         | model_disk_mount_source(
+             uuid=model_storage_uuid_after.stdout | trim,
+             device=model_storage_identity.device.path) }}
+  tags: [storage]
+
+- name: Require a usable filesystem identity on the model disk
+  ansible.builtin.assert:
+    that:
+      - model_storage_fstype_after.stdout | trim == model_storage_disk_filesystem
+      - model_storage_uuid_after.stdout | trim | length > 0
+      - model_storage_mount_source | length > 0
+    fail_msg: >-
+      The model disk {{ model_storage_identity.device.path }} does not expose a
+      usable {{ model_storage_disk_filesystem }} filesystem identity. Type:
+      {{ model_storage_fstype_after.stdout | trim | default('') }}, UUID:
+      {{ model_storage_uuid_after.stdout | trim | default('') }}. The mount
+      source is persisted by filesystem UUID, so a UUID is required.
+  tags: [storage]
+
+- name: Create the model mount point
+  ansible.builtin.file:
+    path: "{{ model_storage_disk_mount_point }}"
+    state: directory
+    mode: "0755"
+  tags: [storage]
+
+- name: Mount the model filesystem persistently by its filesystem UUID
+  ansible.posix.mount:
+    path: "{{ model_storage_disk_mount_point }}"
+    src: "{{ model_storage_mount_source }}"
+    fstype: "{{ model_storage_disk_filesystem }}"
+    state: mounted
+    dump: "0"
+    opts: "defaults,nofail"
+  register: model_storage_mount
+  tags: [storage]
+
+- name: Read the mounted model filesystem
+  ansible.builtin.command:
+    cmd: "findmnt --noheadings --output SOURCE,FSTYPE,TARGET {{ model_storage_disk_mount_point }}"
+  changed_when: false
+  register: model_storage_mount_state
+  tags: [storage]
+
+- name: Read the free space of the mounted model filesystem
+  ansible.builtin.command:
+    cmd: "df -B1 --output=avail {{ model_storage_disk_mount_point }}"
+  changed_when: false
+  register: model_storage_capacity
+  tags: [storage]
+
+- name: Require the model filesystem to be mounted
+  ansible.builtin.assert:
+    that:
+      - model_storage_mount_state.rc == 0
+      - model_storage_mount_state.stdout | trim | length > 0
+      - model_storage_disk_mount_point in model_storage_mount_state.stdout
+      - model_storage_capacity.stdout_lines | length > 1
+      - model_storage_capacity.stdout_lines[1].split()[0] | int > 0
+    fail_msg: >-
+      The model filesystem is not mounted at {{ model_storage_disk_mount_point }}. The
+      PolyStrata installation requires the dedicated model filesystem to be
+      present. Mount state: {{ model_storage_mount_state.stdout | trim |
+      default('') }}. Capacity:
+      {{ model_storage_capacity.stdout | default('') }}.
+  tags: [storage]
+
+- name: Record the verified model filesystem
+  ansible.builtin.set_fact:
+    model_storage_verified: >-
+      {{ {
+           'path': model_storage_identity.device.path,
+           'serial': model_storage_identity.device.serial,
+           'size_bytes': model_storage_identity.device.size_bytes,
+           'fstype': model_storage_fstype_after.stdout | trim,
+           'uuid': model_storage_uuid_after.stdout | trim,
+           'mount_source': model_storage_mount_source,
+           'mount_point': model_storage_disk_mount_point,
+           'available_bytes': model_storage_capacity.stdout_lines[1].split()[0] | int
+         } }}
+  tags: [storage]

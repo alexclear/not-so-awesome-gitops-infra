@@ -29,6 +29,26 @@ variable "disk_gb" {
   default = 100
 }
 
+# The dedicated model/data disk. It is attached as scsi1 and is deliberately
+# independent of the 100 GB root disk on scsi0.
+variable "model_disk_gb" {
+  description = "Size of the dedicated model/data disk in GB"
+  type        = number
+  default     = 300
+}
+
+variable "model_disk_datastore" {
+  description = "Proxmox storage that holds the dedicated model/data disk"
+  type        = string
+  default     = "tank"
+}
+
+variable "model_disk_serial" {
+  description = "Stable serial identifier of the model/data disk, used by the guest to discover it"
+  type        = string
+  default     = "polystrata-models"
+}
+
 variable "vm_datastore" {
   type    = string
   default = "tank"

@@ -1,0 +1,20 @@
+---
+# The dedicated model/data disk is provisioned separately from the
+# PolyStrata installation, so that the storage layer is verified on its own
+# before any model is downloaded into it.
+#
+# The role discovers the disk by the serial that OpenTofu sets on it, refuses
+# an ambiguous or non-blank device, creates the ext4 filesystem only on the
+# verified blank disk and mounts it persistently by its filesystem UUID at
+# /srv/polystrata-data.
+#
+# It never touches the root disk on scsi0, the Proxmox host or the OpenTofu
+# state: the disk itself is created declaratively by OpenTofu.
+- name: Provision the dedicated model storage on Ubuntu VM 200
+  hosts: inference
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: model_storage

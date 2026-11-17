@@ -32,22 +32,86 @@
     - "{{ polystrata_data_dir }}/mtp"
   tags: [polystrata]
 
-- name: Check out the pinned PolyStrata source
+- name: Read the PolyStrata installation directory state
+  ansible.builtin.stat:
+    path: "{{ polystrata_install_dir }}/.git"
+  register: polystrata_git_state
+  tags: [polystrata]
+
+- name: Remove a leftover staging directory from an interrupted checkout
+  ansible.builtin.file:
+    path: "{{ polystrata_install_dir }}/.ansible"
+    state: absent
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  when: not polystrata_git_state.stat.exists
+  tags: [polystrata]
+
+- name: Remove a non-repository installation directory
+  ansible.builtin.file:
+    path: "{{ polystrata_install_dir }}"
+    state: absent
+  when: not polystrata_git_state.stat.exists
+  tags: [polystrata]
+
+- name: Remove a leftover clone directory from an interrupted checkout
+  ansible.builtin.file:
+    path: "{{ polystrata_clone_dir }}"
+    state: absent
+  when: not polystrata_git_state.stat.exists
+  tags: [polystrata]
+
+- name: Create the clone directory
+  ansible.builtin.file:
+    path: "{{ polystrata_clone_dir }}"
+    state: directory
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0750"
+  when: not polystrata_git_state.stat.exists
+  tags: [polystrata]
+
+# The clone runs into a separate directory. The git module creates the
+# remote temporary directory inside the directory it works in, so a clone
+# straight into the installation directory would leave a staging directory
+# behind and the clone itself would refuse the non-empty destination.
+- name: Clone the pinned PolyStrata source
   ansible.builtin.git:
     repo: "{{ polystrata_upstream_url }}"
-    dest: "{{ polystrata_install_dir }}"
+    dest: "{{ polystrata_clone_dir }}"
     version: "{{ polystrata_upstream_commit }}"
     depth: 1
     force: true
   become: true
   become_user: "{{ polystrata_service_user }}"
   register: polystrata_checkout
+  when: not polystrata_git_state.stat.exists
+  tags: [polystrata]
+
+- name: Move the cloned source into the installation directory
+  ansible.builtin.command:
+    cmd: "mv {{ polystrata_clone_dir }} {{ polystrata_install_dir }}"
+  register: polystrata_clone_move
+  changed_when: true
+  when: not polystrata_git_state.stat.exists
+  tags: [polystrata]
+
+- name: Restore the ownership of the installation directory
+  ansible.builtin.file:
+    path: "{{ polystrata_install_dir }}"
+    state: directory
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    recurse: true
+  when: not polystrata_git_state.stat.exists
   tags: [polystrata]
 
 - name: Read the checked-out PolyStrata commit
   ansible.builtin.command:
     cmd: git rev-parse HEAD
     chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
   changed_when: false
   register: polystrata_git_sha
   tags: [polystrata]
@@ -66,6 +130,8 @@
   ansible.builtin.command:
     cmd: git grep -n -e STRATA_EXPERIMENTAL_SM60 -e "CUDA 12 engine" -e sm_61
     chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
   changed_when: false
   register: pascal_support
   tags: [polystrata]

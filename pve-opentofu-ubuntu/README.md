@@ -206,7 +206,7 @@ Never run these without an explicit, separately approved change:
 
 | Operation | Effect |
 | --- | --- |
-| `tofu destroy` | Deletes VM 200 and its disks (`tank/vm-200-disk-1`) |
+| `tofu destroy` | Deletes VM 200 and its disks (`tank/vm-200-disk-1`, `tank/vm-200-disk-2`) |
 | `tofu apply -replace=...` | Recreates the VM, discarding the guest |
 | `tofu state rm <addr>` | Removes the resource from state, orphaning the live VM |
 | `tofu state push` | Overwrites local state with an arbitrary snapshot |
@@ -217,6 +217,73 @@ Never run these without an explicit, separately approved change:
 `stop_on_destroy = true` is set on the VM resource, so a `tofu destroy` will
 also try to stop the guest. Treat any `destroy`/`-replace` as a
 data-loss event for VM 200.
+
+## Dedicated model disk (scsi1)
+
+VM 200 carries a second, dedicated disk for the PolyStrata model shards. It
+is independent of the 100 GB Ubuntu root disk, which stays unchanged.
+
+| Resource | Configuration |
+| --- | --- |
+| Root disk | `scsi0`, 100 GB, imported cloud image, unchanged |
+| Model disk | `scsi1`, 300 GB, `serial = "polystrata-models"` |
+| Storage | `tank` (ZFS), volume `tank/vm-200-disk-2` |
+| Filesystem | ext4, created and mounted by Ansible |
+| Guest mount | `/srv/polystrata-data` |
+
+The disk is declared as a second `disk` block on the VM resource:
+
+```hcl
+disk {
+  datastore_id = var.model_disk_datastore
+  interface    = "scsi1"
+  size         = var.model_disk_gb
+  backup       = true
+  discard      = "on"
+  ssd          = true
+  serial       = var.model_disk_serial
+}
+```
+
+The `serial` is the stable, guest-visible identity that the Ansible storage
+role uses to discover the disk. The device name inside the guest is a
+function of the enumeration order of the virtio disks and is **not** a
+stable identity: `/dev/sdb` is only the usual name, and the guest is never
+addressed by it.
+
+### Applying the disk
+
+```sh
+tofu fmt -check
+tofu validate
+tofu plan -out=model-disk.tfplan
+tofu show -no-color model-disk.tfplan
+tofu apply model-disk.tfplan
+```
+
+The plan must update VM 200 **in place** and add only the `scsi1` block. The
+`scsi0` block, the EFI disk, the cloud-init drive, the PCI mapping and the
+networking must be unchanged in the plan output. A plan that replaces the
+VM or that touches `scsi0` must not be applied.
+
+### Verification
+
+On the Proxmox host:
+
+```sh
+qm config 200 | grep -E '^scsi[01]:'
+zfs list -t volume -o name,volsize,used -r tank
+```
+
+Inside the guest:
+
+```sh
+lsblk -o NAME,PATH,SIZE,TYPE,FSTYPE,UUID,SERIAL,MOUNTPOINTS
+```
+
+The disk is created and attached by OpenTofu; the filesystem and the mount
+are managed by Ansible (`ansible/playbooks/storage.yml`). See
+[`ansible/README.md`](../ansible/README.md).
 
 ## Tesla P40 PCI passthrough
 

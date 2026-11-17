@@ -870,6 +870,279 @@ def environment_path(base: str | None = None) -> str:
     return f"/usr/local/cuda-12.9/bin:{current}" if current else "/usr/local/cuda-12.9/bin"
 
 
+def parse_lsblk_disk(lines: Any, columns: list[str] | None = None) -> list[dict[str, str]]:
+    """Parse ``lsblk -P`` output into a list of per-device dictionaries.
+
+    The column names are normalised to lower case, so that the keys are the
+    same in the parser, in the selection and in the Jinja expressions. The
+    values stay strings: the callers compare sizes and serial identifiers,
+    and the parsing of the size belongs to the caller that knows the unit.
+    """
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    names = [str(name).strip().lower() for name in (columns or [])]
+    devices: list[dict[str, str]] = []
+    for line in lines or []:
+        if not isinstance(line, str) or not line.strip():
+            continue
+        fields: dict[str, str] = {}
+        for token in re.findall(r'([A-Z_]+)="([^"]*)"', line):
+            fields[token[0].lower()] = token[1]
+        if not fields:
+            continue
+        if not names:
+            names = sorted(fields)
+        devices.append({name: fields.get(name, "") for name in names})
+    return devices
+
+
+def disk_size_bytes(value: str | None) -> int:
+    """Return the size in bytes of an ``lsblk`` size value.
+
+    ``lsblk`` prints a size with a unit suffix. The unit is interpreted
+    with binary multiples, because that is what the block device reports
+    through ``BLOCK_SIZE`` and what the Proxmox API reports for the disk
+    size.
+    """
+    text = (value or "").strip()
+    if not text:
+        return 0
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*([KMGTPE]i?B?|B)?", text)
+    if not match:
+        return 0
+    number = float(match.group(1))
+    unit = (match.group(2) or "B").strip().upper().replace("IB", "I").replace("B", "")
+    exponents = {"": 0, "K": 1, "M": 2, "G": 3, "T": 4, "P": 5, "E": 6}
+    if unit not in exponents:
+        return 0
+    return int(number * (1024 ** exponents[unit]))
+
+
+def model_disk_candidates(
+    devices: Any,
+    serial: str,
+    minimum_bytes: int = 0,
+    maximum_bytes: int = 0,
+) -> list[dict[str, Any]]:
+    """Select the whole disks whose serial matches the managed identifier.
+
+    The selection is deliberately narrow. Only whole disks are considered,
+    a partition is never a candidate, and the size must match the declared
+    capacity within the tolerated range. A device that is mounted, holds a
+    filesystem or carries a partition table is still returned, but it is
+    reported with its state so that the caller can refuse to use it.
+    """
+    wanted = (serial or "").strip()
+    if not wanted:
+        return []
+    minimum = int(minimum_bytes or 0)
+    maximum = int(maximum_bytes or 0)
+    candidates: list[dict[str, Any]] = []
+    for device in devices or []:
+        if device.get("type") != "disk":
+            continue
+        if (device.get("serial") or "").strip() != wanted:
+            continue
+        size = disk_size_bytes(device.get("size"))
+        if minimum and size < minimum:
+            continue
+        if maximum and size > maximum:
+            continue
+        candidates.append(
+            {
+                "name": device.get("name", ""),
+                "path": device.get("path", ""),
+                "serial": (device.get("serial") or "").strip(),
+                "size": device.get("size", ""),
+                "size_bytes": size,
+                "fstype": (device.get("fstype") or "").strip(),
+                "uuid": (device.get("uuid") or "").strip(),
+                "mountpoint": (device.get("mountpoint") or "").strip(),
+            }
+        )
+    return candidates
+
+
+def model_disk_identity(
+    candidates: Any,
+    root_device: str | None = None,
+    mounted_paths: Any = None,
+) -> dict[str, Any]:
+    """Assess whether exactly one unambiguous model disk was discovered.
+
+    The contract is fail-closed: zero candidates and more than one
+    candidate are both errors, and a candidate that is the root disk or
+    that is already mounted somewhere is never accepted.
+    """
+    found = list(candidates or [])
+    mounted = {str(path).strip() for path in (mounted_paths or []) if str(path).strip()}
+    root = str(root_device or "").strip()
+    reasons: list[str] = []
+    if not found:
+        reasons.append("no disk carries the configured serial")
+    if len(found) > 1:
+        reasons.append(
+            "more than one disk carries the configured serial: "
+            + ", ".join(str(item.get("path")) for item in found)
+        )
+    device = found[0] if len(found) == 1 else {}
+    path = str(device.get("path", "")).strip()
+    if device:
+        if root and path == root:
+            reasons.append("the discovered disk is the root disk")
+        if device.get("mountpoint"):
+            reasons.append(
+                f"the discovered disk is mounted at {device.get('mountpoint')}"
+            )
+        if path in mounted:
+            reasons.append(f"the discovered disk is mounted at {path}")
+    return {
+        "ok": not reasons,
+        "reasons": reasons,
+        "count": len(found),
+        "device": device,
+        "path": path,
+    }
+
+
+def model_disk_blank_state(
+    partition_table: Any = False,
+    signatures: Any = None,
+    fstype: str | None = None,
+    uuid: str | None = None,
+) -> dict[str, Any]:
+    """Assess whether a disk is blank enough to receive a filesystem.
+
+    A disk is blank when it carries no partition table, no filesystem or
+    other signature and no identifying UUID. The check is independent of
+    the filesystem module, because the module cannot detect every existing
+    data format.
+
+    The partition table observation is the first positional argument, so
+    that the role can pipe it into the filter.
+    """
+    found = [str(item).strip() for item in (signatures or []) if str(item).strip()]
+    reasons: list[str] = []
+    if partition_table:
+        reasons.append("the disk carries a partition table")
+    if found:
+        reasons.append("the disk carries filesystem signatures: " + ", ".join(found))
+    if (fstype or "").strip():
+        reasons.append(f"the disk already holds a {fstype.strip()} filesystem")
+    if (uuid or "").strip():
+        reasons.append(f"the disk already carries the UUID {uuid.strip()}")
+    return {
+        "ok": not reasons,
+        "reasons": reasons,
+        "blank": not reasons,
+        "partition_table": bool(partition_table),
+        "signatures": found,
+        "fstype": (fstype or "").strip(),
+        "uuid": (uuid or "").strip(),
+    }
+
+
+def model_disk_mount_source(
+    fstype: str | None = None,
+    uuid: str | None = None,
+    device: str | None = None,
+) -> str:
+    """Return the persistent mount source for the model filesystem.
+
+    The filesystem UUID is the stable identifier: the device name of a
+    virtio disk is a function of the enumeration order and must not be
+    persisted. The UUID is only usable together with the filesystem type,
+    because ``UUID=`` alone is ambiguous across filesystems.
+    """
+    if not (fstype or "").strip() or not (uuid or "").strip():
+        return ""
+    return f"UUID={uuid.strip()}"
+
+
+def model_storage_state(
+    blank: Any = None,
+    partition_table: bool = False,
+    signatures: Any = None,
+    fstype: str | None = None,
+    uuid: str | None = None,
+    expected_fstype: str | None = None,
+) -> dict[str, Any]:
+    """Classify the model disk as blank, managed or foreign.
+
+    The disk is *blank* when it carries no partition table, no signature and
+    no filesystem, *managed* when it already holds exactly the filesystem
+    that this role creates, and *foreign* in every other case. Only a blank
+    disk may be formatted, and only a managed disk may be reused, so
+    existing data is never destroyed and an already provisioned disk is
+    preserved.
+
+    The blank assessment is either passed in as the result of
+    :func:`model_disk_blank_state` or computed from the raw observations.
+    """
+    if isinstance(blank, dict) and "blank" in blank:
+        blank_state = blank
+    else:
+        blank_state = model_disk_blank_state(
+            partition_table=partition_table,
+            signatures=signatures,
+            fstype=fstype,
+            uuid=uuid,
+        )
+    expected = (expected_fstype or "").strip().lower()
+    # The raw observations travel with the blank assessment, so that the
+    # managed branch can evaluate them even when the assessment was piped
+    # in from a previous filter.
+    actual = str(blank_state.get("fstype", fstype or "")).strip().lower()
+    observed_signatures = blank_state.get("signatures", signatures or [])
+    observed_partition_table = bool(
+        blank_state.get("partition_table", partition_table)
+    )
+    reasons: list[str] = []
+    if blank_state["blank"]:
+        return {
+            "state": "blank",
+            "ok": True,
+            "format_required": True,
+            "reuse": False,
+            "reasons": [],
+        }
+    managed = bool(
+        expected
+        and actual == expected
+        and not observed_partition_table
+        and all(
+            str(item).strip().lower() in {expected, f"{expected} partition"}
+            for item in (observed_signatures or [])
+            if str(item).strip()
+        )
+    )
+    if managed:
+        return {
+            "state": "managed",
+            "ok": True,
+            "format_required": False,
+            "reuse": True,
+            "reasons": [],
+        }
+    for reason in blank_state["reasons"]:
+        if reason.startswith("the disk already holds a "):
+            continue
+        reasons.append(reason)
+    if not reasons:
+        reasons.append(
+            f"the disk holds a {actual or 'unknown'} filesystem that this role "
+            f"does not manage (expected {expected or 'none'})"
+        )
+    return {
+        "state": "foreign",
+        "ok": False,
+        "format_required": False,
+        "reuse": False,
+        "reasons": reasons,
+    }
+
+
+
 class FilterModule:
     """Ansible filter plugin entry point."""
 
@@ -901,4 +1174,11 @@ class FilterModule:
             "split_evidence": split_evidence,
             "json_object": json_object,
             "polystrata_environment_path": environment_path,
+            "parse_lsblk_disk": parse_lsblk_disk,
+            "disk_size_bytes": disk_size_bytes,
+            "model_disk_candidates": model_disk_candidates,
+            "model_disk_identity": model_disk_identity,
+            "model_disk_blank_state": model_disk_blank_state,
+            "model_disk_mount_source": model_disk_mount_source,
+            "model_storage_state": model_storage_state,
         }

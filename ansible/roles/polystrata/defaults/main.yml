@@ -1,5 +1,16 @@
 ---
-polystrata_install_timeout: 7200
+# The upstream setup procedure downloads the model shards (about 58 GB) and
+# then builds the MTP draft layer (about 8 GB) on the same filesystem. On the
+# observed link that is well over three hours, so the timeout has to cover
+# the download and the build together, not either of them alone.
+polystrata_install_timeout: 21600
+# The clone runs into a separate directory and is then moved into place. The
+# git module creates the remote temporary directory inside the directory it
+# works in, so a clone straight into the installation directory would leave
+# a staging directory behind and the clone would refuse the non-empty
+# destination. The clone directory is a sibling of the installation
+# directory, so the move is a rename within one filesystem.
+polystrata_clone_dir: /opt/.polystrata-clone
 # polystrata_model_files is defined in the group scope
 # (group_vars/inference.yml) because the read-only preflight in the
 # inference_base role measures the capacity that the shards still need.

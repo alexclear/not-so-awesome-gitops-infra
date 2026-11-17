@@ -11,6 +11,7 @@
   serial: 1
   any_errors_fatal: true
   roles:
+    - role: model_storage
     - role: inference_base
     - role: nvidia_pascal
     - role: cuda_toolkit
