@@ -21,15 +21,14 @@ WorkingDirectory={{ polystrata_install_dir }}
 Environment=CUDA_HOME={{ polystrata_cuda_home }}
 Environment=LD_LIBRARY_PATH={{ polystrata_cuda_home }}/lib64
 # The API key is a systemd credential. systemd reads the root-owned file
-# below /etc/credstore.encrypted, or the plain file at the path given here,
-# and hands it to the service as a read-only file in a private per-service
-# directory that only root can read. The key is therefore never an argument
-# of ExecStart=, never in this unit file and never in the process table.
+# at the path given here and hands it to the service as a read-only file in
+# a private per-service directory that the unit's own user can read. The
+# key is therefore never an argument of ExecStart=, never in this unit file
+# and never in the process table.
 LoadCredential={{ polystrata_api_key_credential_name }}:{{ polystrata_api_key_credential_file }}
 # The wrapper reads the credential and exports it as STRATA_API_KEY
-# immediately before it execs the server. It runs as root, because the
-# credential directory is not readable by the service account, and it drops
-# to the service account for the server itself.
+# immediately before it execs the server. It runs as the service account,
+# like the server itself, and needs no privilege of its own.
 ExecStart={{ polystrata_api_key_wrapper_path }}
 Restart=on-failure
 RestartSec=10

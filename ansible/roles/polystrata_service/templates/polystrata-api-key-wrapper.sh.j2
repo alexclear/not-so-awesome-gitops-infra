@@ -7,15 +7,13 @@
 # itself and never in the process table.
 #
 # systemd exposes the credential as a read-only file below
-# $CREDENTIALS_DIRECTORY, which is a private per-service directory that only
-# root can read. The wrapper reads the key from there and exports it
-# immediately before it replaces itself with the server, so the key is in the
-# environment of the server process and nowhere else.
+# $CREDENTIALS_DIRECTORY, a private per-service directory. systemd makes the
+# credential readable by the unit's own user, so the wrapper runs as the
+# service account and never needs any privilege of its own.
 #
-# The wrapper runs as root, because systemd's credential directory is not
-# readable by the service account. It drops to the service account with
-# exec, so the server itself still runs unprivileged and keeps the unit's
-# existing hardening.
+# The wrapper reads the key from the credential directory and exports it
+# immediately before it replaces itself with the server, so the key is in
+# the environment of the server process and nowhere else.
 #
 # An absent or empty credential is a startup failure: the server refuses to
 # start with an empty STRATA_API_KEY, and this wrapper refuses to start the
@@ -50,10 +48,7 @@ esac
 
 export STRATA_API_KEY="$API_KEY"
 
-# Drop the privileges of the service account for the server itself. The
-# wrapper needs root only to read the credential directory.
-exec setpriv --reuid={{ polystrata_service_user }} --regid={{ polystrata_service_group }} --clear-groups -- \
-    "{{ polystrata_install_dir }}/.venv/bin/python" \
+exec "{{ polystrata_install_dir }}/.venv/bin/python" \
     "{{ polystrata_install_dir }}/serve/server.py" \
     --engine {{ polystrata_engine_name }} \
     --config "{{ polystrata_install_dir }}/{{ polystrata_model_config }}" \

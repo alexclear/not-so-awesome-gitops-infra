@@ -22,5 +22,7 @@ polystrata_api_key_credential_dir: /etc/polystrata-credentials
 polystrata_api_key_credential_file: "{{ polystrata_api_key_credential_dir }}/api-key"
 polystrata_api_key_credential_name: polystrata-api-key
 # The root-owned wrapper that reads the credential and exports it as
-# STRATA_API_KEY immediately before it execs the server.
+# STRATA_API_KEY immediately before it execs the server. It is owned by
+# root, like every other file that the deployment installs, and is world
+# readable because the service account has to execute it.
 polystrata_api_key_wrapper_path: /usr/local/sbin/polystrata-start

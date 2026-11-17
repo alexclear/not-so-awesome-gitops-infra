@@ -128,9 +128,11 @@ credential.
    never in the process table.
 4. `ExecStart=` runs `/usr/local/sbin/polystrata-start`, a root-owned
    wrapper that reads the credential from `$CREDENTIALS_DIRECTORY` and
-   exports it as `STRATA_API_KEY` immediately before it execs the server. The
-   wrapper drops to the service account for the server itself, so the server
-   keeps running unprivileged and the unit keeps its hardening.
+   exports it as `STRATA_API_KEY` immediately before it execs the server.
+   systemd makes the credential readable by the unit's own user, so the
+   wrapper runs as the service account and needs no privilege of its own.
+   The server therefore keeps running unprivileged and the unit keeps its
+   hardening.
 
 The upstream server refuses to start with an empty `STRATA_API_KEY`, and the
 wrapper refuses to start the server at all when the credential is absent,
