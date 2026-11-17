@@ -63,16 +63,20 @@ The Qwen3.8 Coder installation stays in place:
 * the run configuration `/opt/polystrata/strata-coder-iq1_m.json`;
 * the two model shards in `/srv/polystrata-data/models/coder-IQ1_M/`.
 
-To fall back to it:
+To fall back to it, point the startup wrapper at the Coder run configuration
+and restart the service. The wrapper is the file that names the
+configuration, not the unit:
 
 ```sh
 sudo -n sed -i 's|strata-flint-ud_q3_k_xl.json|strata-coder-iq1_m.json|' \
-    /etc/systemd/system/polystrata.service
-sudo -n systemctl daemon-reload
+    /usr/local/sbin/polystrata-start
 sudo -n systemctl restart polystrata.service
 ```
 
-The Coder model answers the same request and the same API key applies.
+The Coder model answers the same request, the same API key applies and the
+authentication still refuses the requests that carry no key. To return to
+Flint, reverse the substitution and restart the service again, or run the
+deployment, which writes the wrapper from the template.
 
 ## The rollback of the deployment itself
 

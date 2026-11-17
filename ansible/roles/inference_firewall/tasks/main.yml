@@ -89,11 +89,24 @@
 # `ufw enable` takes no argument and asks for a confirmation, so the
 # answer is fed to its standard input. The rules above are in place before
 # it is enabled, so the firewall never comes up without them.
+#
+# `ufw enable` prints the same line whether the firewall was already
+# enabled or not, so the state is read before the command and the task
+# reports a change only when the firewall actually came up.
+- name: Read the firewall state before enabling it
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - status
+  changed_when: false
+  register: ufw_status_before
+  tags: [firewall]
+
 - name: Enable the UFW firewall
   ansible.builtin.shell:
     cmd: "echo y | /usr/sbin/ufw enable"
   register: ufw_enable
-  changed_when: "'Firewall is active and enabled on system startup' in ufw_enable.stdout"
+  changed_when: "'Status: active' not in ufw_status_before.stdout"
   tags: [firewall]
 
 # The policy is read back from the firewall itself, so that the verification

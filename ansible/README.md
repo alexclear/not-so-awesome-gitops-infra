@@ -258,12 +258,12 @@ match their pinned digests, so that a rollback is always possible. A
 re-checkout of the source copies the engine and the run configuration
 aside before the directory is replaced and restores them afterwards.
 
-To roll back, point the unit at the Coder configuration:
+To roll back, point the startup wrapper at the Coder run configuration. The
+wrapper is the file that names the configuration, not the unit:
 
 ```sh
 sudo -n sed -i 's|strata-flint-ud_q3_k_xl.json|strata-coder-iq1_m.json|' \
-    /etc/systemd/system/polystrata.service
-sudo -n systemctl daemon-reload
+    /usr/local/sbin/polystrata-start
 sudo -n systemctl restart polystrata.service
 ```
 
