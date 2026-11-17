@@ -118,8 +118,8 @@
       - "'8080/tcp' in ufw_status.stdout"
       - "'ALLOW IN' in ufw_status.stdout"
       - >-
-        (ufw_status.stdout | regex_findall('(?m)^(\\d+)/tcp\\s+ALLOW IN\\s+(\\S+)'))
-        | select('equalto', inference_trusted_lan_cidr)
+        (ufw_status.stdout | regex_findall('(?m)^(\d+)/tcp\s+ALLOW IN\s+(\S+)'))
+        | map('last') | select('equalto', inference_trusted_lan_cidr)
         | list | length == 2
     fail_msg: >-
       The firewall policy is not the trusted-LAN policy that this deployment
