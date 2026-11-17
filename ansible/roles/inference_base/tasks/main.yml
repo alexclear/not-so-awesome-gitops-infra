@@ -102,9 +102,33 @@
   changed_when: false
   tags: [preflight]
 
+- name: Find the deepest existing model-path ancestor
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: model_path_ancestors
+  loop: >-
+    {{ [polystrata_model_dir]
+       + polystrata_model_dir.split('/')[1:] | map('regex_replace', '^', '/')
+       | list }}
+  failed_when: false
+  changed_when: false
+  tags: [preflight]
+
+- name: Select the existing filesystem backing the model directory
+  ansible.builtin.set_fact:
+    model_capacity_target: >-
+      {{ polystrata_model_dir
+         | model_capacity_target(
+             ansible_mounts | default({}),
+             model_path_ancestors.results
+             | selectattr('stat.exists')
+             | map(attribute='item')
+             | list) }}
+  tags: [preflight]
+
 - name: Read the free space of the filesystem backing the model directory
   ansible.builtin.command:
-    cmd: "df -B1 --output=avail {{ polystrata_model_dir | dirname }}"
+    cmd: "df -B1 --output=avail {{ model_capacity_target }}"
   changed_when: false
   register: model_capacity
   tags: [preflight]
@@ -112,7 +136,16 @@
 - name: Read the model shard state for the capacity assessment
   ansible.builtin.stat:
     path: "{{ polystrata_model_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+    get_checksum: true
   register: preflight_model_stats
+  loop: "{{ polystrata_model_files }}"
+  tags: [preflight]
+
+- name: Read partial model downloads for the capacity assessment
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ item }}.part"
+  register: preflight_partial_model_stats
   loop: "{{ polystrata_model_files }}"
   tags: [preflight]
 
@@ -129,18 +162,30 @@
     capacity_artifact_sizes: >-
       {{ polystrata_model_shard_sizes
          | combine({polystrata_mtp_artifact: polystrata_mtp_size_bytes}) }}
+    capacity_model_states: >-
+      {{ (preflight_model_stats.results | model_shard_maps)['states'] }}
+    capacity_model_checksums: >-
+      {{ (preflight_model_stats.results | model_shard_maps)['checksums'] }}
+    capacity_model_validity: >-
+      {{ capacity_model_states
+         | shard_validity_map(capacity_model_checksums, polystrata_model_sha256) }}
     capacity_artifact_states: >-
       {{ (preflight_model_stats.results
           | map(attribute='item')
-          | zip(preflight_model_stats.results
-          | map(attribute='stat.exists')))
+          | zip(capacity_model_validity.values() | list))
+         | zip_to_dict
          | combine({polystrata_mtp_artifact: preflight_mtp_stat.stat.exists}) }}
+    capacity_partial_downloads: >-
+      {{ preflight_partial_model_stats.results
+         | partial_download_sizes(
+             polystrata_model_shard_sizes,
+             polystrata_model_files | map('regex_replace', '$', '.part')) }}
     disk_assessment_result: >-
       {{ (model_capacity.stdout_lines[1].split()[0] | int)
          | installation_capacity_assessment(
              capacity_artifact_states,
              capacity_artifact_sizes,
-             {},
+             capacity_partial_downloads,
              polystrata_temporary_download_bytes,
              polystrata_build_overhead_bytes,
              polystrata_capacity_safety_margin_bytes

@@ -673,6 +673,38 @@ class NvidiaDependencyClosureTests(unittest.TestCase):
         for entry in self.closure["open_module_packages"]:
             self.assertIn(entry["name"], result["conflicts"])
 
+    def test_greater_dependency_version_is_accepted(self) -> None:
+        """A newer compatible version satisfies a >= dependency."""
+        installed = self._installed(self.closure["packages"])
+        installed["libnvidia-compute-580-server"] = [
+            {
+                "name": "libnvidia-compute-580-server",
+                "version": "580.178.05-0ubuntu0.24.04.1",
+                "source": "apt",
+            }
+        ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertTrue(result["ok"], f"conflicts: {result['conflicts']}")
+        self.assertFalse(result["inconsistent_versions"])
+
+    def test_older_dependency_version_is_rejected(self) -> None:
+        """An older version does not satisfy a >= dependency."""
+        installed = self._installed(self.closure["packages"])
+        installed["libnvidia-compute-580-server"] = [
+            {
+                "name": "libnvidia-compute-580-server",
+                "version": "580.178.03-0ubuntu0.24.04.1",
+                "source": "apt",
+            }
+        ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["inconsistent_versions"])
+
     def test_incompatible_dependency_version_is_rejected(self) -> None:
         """A closure member with an incompatible version is a conflict."""
         installed = self._installed(self.closure["packages"])
@@ -885,6 +917,78 @@ class IncrementalCapacityTests(unittest.TestCase):
         self.assertLess(installed["required_bytes"], fresh["required_bytes"])
         self.assertLess(installed["required_bytes"], 81_400_000_000)
 
+    def test_invalid_shard_is_replaced_while_valid_shards_are_preserved(self) -> None:
+        validity = filters.shard_validity_map(
+            {self.SHARD_1: True, self.SHARD_2: True},
+            {self.SHARD_1: "aaa", self.SHARD_2: "wrong"},
+            {self.SHARD_1: "aaa", self.SHARD_2: "bbb"},
+        )
+        self.assertEqual(validity, {self.SHARD_1: True, self.SHARD_2: False})
+        result = self._assess(71_285_087_232, validity)
+        self.assertEqual(result["satisfied_artifacts"], [self.SHARD_1])
+        self.assertEqual(result["missing_artifacts"], [self.SHARD_2, self.MTP])
+
+    def test_partial_bytes_are_measured_from_the_stat_result(self) -> None:
+        stats = [
+            {
+                "item": f"{self.SHARD_2}.part",
+                "stat": {"exists": True, "size": 20_000_000_000},
+            }
+        ]
+        partial = filters.partial_download_sizes(
+            stats,
+            self.SIZES,
+            partial_names=[f"{self.SHARD_2}.part"],
+        )
+        self.assertEqual(partial, {self.SHARD_2: 20_000_000_000})
+
+    def test_an_invalid_full_size_shard_gets_conservative_replacement_space(self) -> None:
+        stats = [
+            {
+                "item": self.SHARD_2,
+                "stat": {"exists": True, "size": self.SHARD_2_SIZE},
+            }
+        ]
+        partial = filters.partial_download_sizes(stats, self.SIZES)
+        self.assertEqual(partial, {})
+
+
+class ModelCapacityTargetTests(unittest.TestCase):
+    """Capacity is measured on the deepest existing model filesystem."""
+
+    def test_fresh_vm_without_model_directories_uses_root(self) -> None:
+        result = filters.model_capacity_target(
+            "/srv/polystrata-data/models/coder-IQ1_M",
+            {"/": {"mountpoint": "/"}},
+            ["/"],
+        )
+        self.assertEqual(result, "/")
+
+    def test_completed_installation_uses_the_existing_model_directory(self) -> None:
+        result = filters.model_capacity_target(
+            "/srv/polystrata-data/models/coder-IQ1_M",
+            {"/": {"mountpoint": "/"}},
+            [
+                "/",
+                "/srv",
+                "/srv/polystrata-data",
+                "/srv/polystrata-data/models",
+                "/srv/polystrata-data/models/coder-IQ1_M",
+            ],
+        )
+        self.assertEqual(result, "/srv/polystrata-data/models/coder-IQ1_M")
+
+    def test_separate_model_filesystem_uses_its_mountpoint(self) -> None:
+        result = filters.model_capacity_target(
+            "/srv/polystrata-data/models/coder-IQ1_M",
+            {
+                "/": {"mountpoint": "/"},
+                "/srv/polystrata-data": {"mountpoint": "/srv/polystrata-data"},
+            },
+            ["/", "/srv", "/srv/polystrata-data"],
+        )
+        self.assertEqual(result, "/srv/polystrata-data")
+
 
 class EvidenceIdempotencyTests(unittest.TestCase):
     """Evidence generation must not report changes on every run."""
@@ -1038,15 +1142,31 @@ NVIDIA_CLOSURE_EXPRESSION = """{{ nvidia_driver_dependency_closure
    | nvidia_dependency_closure
    | to_json }}"""
 
+CAPACITY_ARTIFACT_STATES_EXPRESSION = """{{ (preflight_model_stats.results
+   | map(attribute='item')
+   | zip(capacity_model_validity.values() | list))
+   | zip_to_dict
+   | combine({polystrata_mtp_artifact: preflight_mtp_stat.stat.exists})
+   | to_json }}"""
+
 CAPACITY_EXPRESSION = """{{ (model_capacity.stdout_lines[1].split()[0] | int)
    | installation_capacity_assessment(
        capacity_artifact_states,
        capacity_artifact_sizes,
-       {},
+       capacity_partial_downloads,
        polystrata_temporary_download_bytes,
        polystrata_build_overhead_bytes,
        polystrata_capacity_safety_margin_bytes
      ) | to_json }}"""
+
+MODEL_CAPACITY_TARGET_EXPRESSION = """{{ polystrata_model_dir
+   | model_capacity_target(
+       ansible_mounts | default({}),
+       model_path_ancestors.results
+       | selectattr('stat.exists')
+       | map(attribute='item')
+       | list)
+   | to_json }}"""
 
 
 class AnsibleExpressionTests(unittest.TestCase):
@@ -1254,6 +1374,63 @@ class AnsibleExpressionTests(unittest.TestCase):
             rendered["nvidia-dkms-580-server"],
         )
 
+    def test_model_capacity_target_expression_selects_the_root_on_a_fresh_vm(self) -> None:
+        target = self.render(
+            MODEL_CAPACITY_TARGET_EXPRESSION,
+            {
+                "polystrata_model_dir": "/srv/polystrata-data/models/coder-IQ1_M",
+                "ansible_mounts": {"/": {"mountpoint": "/"}},
+                "model_path_ancestors": {
+                    "results": [{"item": "/", "stat": {"exists": True}}]
+                },
+            },
+        )
+        self.assertEqual(target, "/")
+
+    def test_model_capacity_target_expression_selects_a_separate_filesystem(self) -> None:
+        target = self.render(
+            MODEL_CAPACITY_TARGET_EXPRESSION,
+            {
+                "polystrata_model_dir": "/srv/polystrata-data/models/coder-IQ1_M",
+                "ansible_mounts": {
+                    "/": {"mountpoint": "/"},
+                    "/srv/polystrata-data": {"mountpoint": "/srv/polystrata-data"},
+                },
+                "model_path_ancestors": {
+                    "results": [
+                        {"item": "/", "stat": {"exists": True}},
+                        {"item": "/srv", "stat": {"exists": True}},
+                        {"item": "/srv/polystrata-data", "stat": {"exists": True}},
+                    ]
+                },
+            },
+        )
+        self.assertEqual(target, "/srv/polystrata-data")
+
+    def test_capacity_artifact_states_expression_builds_a_dictionary(self) -> None:
+        """The deployed zip result is converted to a dict before combine."""
+        payload = self.render(
+            CAPACITY_ARTIFACT_STATES_EXPRESSION,
+            {
+                "preflight_model_stats": {
+                    "results": [
+                        {"item": "shard-1.gguf", "stat": {"exists": True}},
+                        {"item": "shard-2.gguf", "stat": {"exists": True}},
+                    ]
+                },
+                "capacity_model_validity": {
+                    "shard-1.gguf": True,
+                    "shard-2.gguf": False,
+                },
+                "preflight_mtp_stat": {"stat": {"exists": True}},
+                "polystrata_mtp_artifact": "mtp-draft-layer",
+            },
+        )
+        self.assertEqual(
+            payload,
+            {"shard-1.gguf": True, "shard-2.gguf": False, "mtp-draft-layer": True},
+        )
+
     def test_capacity_expression_accepts_a_fresh_disk(self) -> None:
         payload = self.render(
             CAPACITY_EXPRESSION,
@@ -1269,6 +1446,7 @@ class AnsibleExpressionTests(unittest.TestCase):
                     "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf": 29200000000,
                     "mtp-draft-layer": 8000000000,
                 },
+                "capacity_partial_downloads": {},
                 "polystrata_temporary_download_bytes": 2000000000,
                 "polystrata_build_overhead_bytes": 15000000000,
                 "polystrata_capacity_safety_margin_bytes": 4000000000,
@@ -1292,6 +1470,7 @@ class AnsibleExpressionTests(unittest.TestCase):
                     "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf": 29200000000,
                     "mtp-draft-layer": 8000000000,
                 },
+                "capacity_partial_downloads": {},
                 "polystrata_temporary_download_bytes": 2000000000,
                 "polystrata_build_overhead_bytes": 15000000000,
                 "polystrata_capacity_safety_margin_bytes": 4000000000,
@@ -1319,6 +1498,11 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "guest_agent_accepted",
         "installation_capacity_assessment",
         "installation_decision",
+        "deepest_existing_path",
+        "model_capacity_target",
+        "partial_download_sizes",
+        "shard_validity_map",
+        "zip_to_dict",
         "json_object",
         "memory_assessment",
         "model_artifacts_valid",

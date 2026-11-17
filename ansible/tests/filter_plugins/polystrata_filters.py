@@ -105,6 +105,158 @@ def disk_assessment(available_bytes: int, required_bytes: int) -> dict[str, Any]
     }
 
 
+def deepest_existing_path(paths: Any) -> str:
+    """Return the deepest existing path from a path list."""
+    candidates = []
+    for path in paths or []:
+        if isinstance(path, str) and path:
+            candidates.append(Path(path))
+    if not candidates:
+        return "/"
+    return str(max(candidates, key=lambda path: len(path.parts)))
+
+
+def zip_to_dict(pairs: Any) -> dict[str, Any]:
+    """Convert a sequence of key-value pairs to a dictionary."""
+    if not isinstance(pairs, list):
+        return {}
+    result: dict[str, Any] = {}
+    for pair in pairs:
+        if isinstance(pair, (list, tuple)) and len(pair) == 2:
+            result[str(pair[0])] = pair[1]
+    return result
+
+
+def model_capacity_target(
+    model_dir: str,
+    mounts: Any = None,
+    existing_paths: Any = None,
+) -> str:
+    """Return the existing model-path ancestor whose mount owns the model."""
+    model_path = Path(model_dir)
+    ancestors = [model_path, *model_path.parents]
+    if isinstance(existing_paths, list):
+        existing = [str(path) for path in existing_paths if isinstance(path, str) and path]
+    else:
+        existing = [str(path) for path in ancestors if path.exists()]
+    if not existing:
+        existing = ["/"]
+
+    mount_entries = []
+    if isinstance(mounts, dict):
+        for mountpoint, filesystem in mounts.items():
+            if isinstance(filesystem, dict):
+                mount_entries.append((str(mountpoint), filesystem))
+    elif isinstance(mounts, list):
+        for entry in mounts:
+            if isinstance(entry, dict):
+                mount_entries.append((str(entry.get("mountpoint", "")), entry))
+
+    # Prefer a separate mount below the root. A mount entry at "/" describes
+    # the root filesystem and must not hide a deeper existing directory.
+    candidates = []
+    for mountpoint, filesystem in mount_entries:
+        if not mountpoint:
+            continue
+        mount_path = Path(mountpoint)
+        if any(
+            existing_path == str(mount_path)
+            or existing_path.startswith(str(mount_path).rstrip("/") + "/")
+            for existing_path in existing
+        ):
+            candidates.append((mountpoint, filesystem))
+
+    if candidates:
+        deepest_existing = deepest_existing_path(existing)
+        matching = [
+            entry
+            for entry in candidates
+            if deepest_existing == entry[0]
+            or deepest_existing.startswith(entry[0].rstrip("/") + "/")
+        ]
+        if matching:
+            separate = [entry for entry in matching if entry[0] != "/"]
+            if separate:
+                mountpoint, filesystem = max(
+                    separate,
+                    key=lambda entry: len(Path(entry[0]).parts),
+                )
+                return str(filesystem.get("mountpoint") or mountpoint)
+
+    # A directory on the root filesystem is still the correct `df` target;
+    # the mount table only matters when it contains a deeper separate mount.
+    deepest = deepest_existing_path(existing)
+    if deepest != "/":
+        return deepest
+    mountpoint, filesystem = max(
+        candidates,
+        key=lambda entry: len(Path(entry[0]).parts),
+    )
+    return str(filesystem.get("mountpoint") or mountpoint)
+
+
+def partial_download_sizes(
+    stat_results: Any,
+    expected_sizes: dict[str, int] | None = None,
+    partial_suffixes: Any = (".part",),
+    partial_names: Any = None,
+) -> dict[str, int]:
+    """Return bytes occupied by resumable partial shard downloads.
+
+    Only a recognized partial-download filename is credited. A file at the
+    final artifact name may be invalid or truncated and cannot safely be
+    resumed, so the conservative replacement budget remains the full size.
+    """
+    sizes = {str(name): int(size) for name, size in (expected_sizes or {}).items()}
+    suffixes = tuple(str(suffix) for suffix in partial_suffixes)
+    names = None
+    if isinstance(partial_names, list):
+        names = {}
+        for name in partial_names:
+            partial_name = str(name)
+            base_name = next(
+                (
+                    candidate
+                    for candidate in sizes
+                    if partial_name == candidate
+                    or partial_name.startswith(candidate + ".")
+                ),
+                partial_name,
+            )
+            names[partial_name] = base_name
+    occupied: dict[str, int] = {}
+    if not isinstance(stat_results, list):
+        return occupied
+    for entry in stat_results:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("item", ""))
+        stat = entry.get("stat") if isinstance(entry.get("stat"), dict) else {}
+        if not name or not stat.get("exists"):
+            continue
+        if names is not None:
+            if name not in names:
+                continue
+        elif not suffixes or not name.endswith(suffixes):
+            continue
+        size = int(stat.get("size") or 0)
+        expected = sizes.get(name, size)
+        base_name = next(
+            (
+                candidate
+                for candidate in sizes
+                if name.startswith(candidate)
+            ),
+            name,
+        )
+        if names is not None:
+            base_name = names.get(name, base_name)
+        expected = sizes.get(base_name, expected)
+        if size < expected:
+            occupied[base_name] = size
+    return occupied
+
+
 def installation_capacity_assessment(
     available_bytes: int,
     artifact_states: Any = None,
@@ -251,6 +403,27 @@ def model_shard_maps(stat_results: Any) -> dict[str, dict[str, Any]]:
         checksum = stat.get("checksum")
         checksums[name] = checksum if isinstance(checksum, str) and checksum else None
     return {"states": states, "checksums": checksums}
+
+
+def shard_validity_map(
+    shard_states: Any,
+    shard_checksums: Any = None,
+    expected_checksums: dict[str, str] | None = None,
+) -> dict[str, bool]:
+    """Return per-shard validity without treating the set as all-or-nothing."""
+    states = _as_name_map(shard_states) or {}
+    checksums = _as_name_map(shard_checksums) or {}
+    expected = {
+        str(name): str(digest) for name, digest in (expected_checksums or {}).items()
+    }
+    return {
+        name: bool(
+            states.get(name)
+            and isinstance(checksums.get(name), str)
+            and checksums.get(name) == digest
+        )
+        for name, digest in expected.items()
+    }
 
 
 def model_artifacts_valid(
@@ -429,15 +602,30 @@ def _dependency_name(dependency: str) -> str:
     return dependency.split(" ")[0].split("(")[0].strip()
 
 
-def _dependency_version(dependency: str) -> str | None:
-    """Return the required version of an APT dependency expression."""
-    match = re.search(r"\(\s*>=\s*([0-9][^)]*)\)", dependency)
-    if match:
-        return match.group(1).strip()
-    match = re.search(r"\(\s*=\s*([0-9][^)]*)\)", dependency)
-    if match:
-        return match.group(1).strip()
-    return None
+def _dependency_constraint(dependency: str) -> tuple[str, str] | None:
+    """Return the operator and version of an APT dependency expression."""
+    match = re.search(r"\(\s*(>=|=)\s*([0-9][^)]*)\)", dependency)
+    if not match:
+        return None
+    return match.group(1), match.group(2).strip()
+
+
+def _version_number(version: str) -> tuple[int, ...]:
+    """Return a comparable numeric version tuple."""
+    base = version.split("-", 1)[0]
+    return tuple(int(part) for part in re.findall(r"\d+", base))
+
+
+def _dependency_version_satisfied(actual: str, operator: str, required: str) -> bool:
+    """Return true when an installed version satisfies an APT constraint."""
+    if operator == "=":
+        return actual.split("-", 1)[0] == required.split("-", 1)[0]
+    actual_number = _version_number(actual)
+    required_number = _version_number(required)
+    length = max(len(actual_number), len(required_number))
+    return actual_number + (0,) * (length - len(actual_number)) >= (
+        required_number + (0,) * (length - len(required_number))
+    )
 
 
 def nvidia_dependency_closure(closure: dict[str, Any] | None) -> dict[str, list[str]]:
@@ -558,29 +746,59 @@ def nvidia_package_state(
         if package_name not in installed:
             continue
         for dependency in dependencies:
-            required = _dependency_version(dependency)
-            if not required:
+            constraint = _dependency_constraint(dependency)
+            if not constraint:
                 continue
+            operator, required = constraint
             actual = closure_versions.get(_dependency_name(dependency))
             if actual is None:
                 continue
-            actual_number = actual.split("-")[0]
-            required_number = required.split("-")[0]
-            if actual_number != required_number:
+            if operator == ">=":
+                if not _dependency_version_satisfied(actual, operator, required):
+                    inconsistent_versions = True
+                    conflicts.append(package_name)
+
+    # Exact constraints apply to the package that owns the dependency entry.
+    # A minimum constraint on the same target still governs whether that
+    # target is compatible with the managed branch.
+    for package_name, dependencies in closure.items():
+        if package_name not in installed:
+            continue
+        for dependency in dependencies:
+            constraint = _dependency_constraint(dependency)
+            if not constraint:
+                continue
+            operator, required = constraint
+            if operator != "=":
+                continue
+            actual = closure_versions.get(package_name)
+            if actual is None:
+                continue
+            if actual.split("-", 1)[0] != required.split("-", 1)[0]:
                 inconsistent_versions = True
                 conflicts.append(package_name)
 
-    # The managed packages and the closure members must agree on the driver
-    # version: 580.178.04 and 550.54.15 are inconsistent, 580.178.04 and
-    # 580.126.05 are not.
-    distinct = {
-        ".".join(version.split("-")[0].split(".")[:2])
-        for version in list(managed_versions.values())
-        + list(closure_versions.values())
+    # The managed packages and the closure members must remain in the managed
+    # driver branch. Package names already reject a different branch; do not
+    # weaken that isolation by requiring every patch release to be identical.
+    managed_major_versions = {
+        version.split("-", 1)[0].split(".", 1)[0]
+        for version in managed_versions.values()
     }
-    if len(distinct) > 1:
-        inconsistent_versions = True
-        conflicts.extend(sorted(set(managed_versions) | set(closure_versions)))
+    closure_major_versions = {
+        version.split("-", 1)[0].split(".", 1)[0]
+        for version in closure_versions.values()
+        if version.split("-", 1)[0].split(".", 1)[0] == managed_branch
+    }
+    if managed_major_versions:
+        incompatible_managed = {
+            name
+            for name, version in managed_versions.items()
+            if version.split("-", 1)[0].split(".", 1)[0] != managed_branch
+        }
+        if incompatible_managed:
+            inconsistent_versions = True
+            conflicts.extend(sorted(incompatible_managed))
 
     return {
         "ok": not conflicts,
@@ -692,10 +910,15 @@ class FilterModule:
             "memory_assessment": memory_assessment,
             "disk_assessment": disk_assessment,
             "installation_capacity_assessment": installation_capacity_assessment,
+            "deepest_existing_path": deepest_existing_path,
+            "model_capacity_target": model_capacity_target,
+            "zip_to_dict": zip_to_dict,
+            "partial_download_sizes": partial_download_sizes,
             "nvidia_gpu_rows": nvidia_gpu_rows,
             "pci_kernel_driver": pci_kernel_driver,
             "artifact_state": artifact_state,
             "model_artifacts_valid": model_artifacts_valid,
+            "shard_validity_map": shard_validity_map,
             "model_shard_maps": model_shard_maps,
             "model_download_decision": model_download_decision,
             "installation_decision": installation_decision,
