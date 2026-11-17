@@ -13,9 +13,23 @@
 - name: Require NVIDIA proprietary 580 server packages
   ansible.builtin.assert:
     that:
-      - nvidia_driver_packages | difference(['nvidia-headless-580-server', 'nvidia-utils-580-server']) | length == 0
-      - nvidia_apt_policy.results | map(attribute='stdout') | select('search', 'Candidate: 580\.') | list | length == nvidia_driver_packages | length
-      - nvidia_apt_policy.results | map(attribute='stdout') | select('search', '-open') | list | length == 0
+      - >-
+        (nvidia_driver_packages
+        | difference(['nvidia-headless-580-server',
+                      'nvidia-utils-580-server'])
+        | length) == 0
+      - >-
+        (nvidia_apt_policy.results
+        | map(attribute='stdout')
+        | select('search', 'Candidate: 580\.')
+        | list
+        | length) == (nvidia_driver_packages | length)
+      - >-
+        (nvidia_apt_policy.results
+        | map(attribute='stdout')
+        | select('search', '-open')
+        | list
+        | length) == 0
     fail_msg: >-
       The proprietary NVIDIA 580 server packages are unavailable or resolve
       unexpectedly. Refusing to substitute an open driver or another branch.

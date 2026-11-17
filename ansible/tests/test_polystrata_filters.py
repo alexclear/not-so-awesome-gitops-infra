@@ -119,6 +119,9 @@ JINJA_KEYWORDS = {
 }
 FILTER_PATH = ROOT / "tests" / "filter_plugins" / "polystrata_filters.py"
 FIXTURES = ROOT / "tests" / "fixtures"
+# The group scope sits next to the inventory so that Ansible loads it for the
+# `inference` group of the inventory file.
+GROUP_VARS_PATH = ROOT / "inventory" / "group_vars" / "inference.yml"
 
 ROLES = (
     "inference_base",
@@ -815,9 +818,7 @@ class NvidiaDependencyClosureTests(unittest.TestCase):
 
     def test_the_group_scope_closure_matches_the_fixture(self) -> None:
         """The deployed closure and the recorded closure must not drift."""
-        group_vars = yaml.safe_load(
-            (ROOT / "group_vars" / "inference.yml").read_text(encoding="utf-8")
-        )
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
         deployed = group_vars["nvidia_driver_dependency_closure"]
         recorded = {
             entry["name"]: entry["depends"] for entry in self.closure["packages"]
@@ -825,9 +826,7 @@ class NvidiaDependencyClosureTests(unittest.TestCase):
         self.assertEqual(deployed, recorded)
 
     def test_the_group_scope_managed_packages_match(self) -> None:
-        group_vars = yaml.safe_load(
-            (ROOT / "group_vars" / "inference.yml").read_text(encoding="utf-8")
-        )
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
         self.assertEqual(
             group_vars["nvidia_driver_packages"],
             self.MANAGED,
@@ -1790,6 +1789,75 @@ class Avx2AssertionTests(unittest.TestCase):
         self.assertNotIn("regex('(?m)^Flags:", tasks)
 
 
+class AssertConditionTypeTests(unittest.TestCase):
+    """Every assertion condition must be a YAML string.
+
+    Ansible Core 2.19 and later require the elements of an ``assert.that``
+    list to be strings. An unquoted condition that contains ``Candidate: ``
+    is parsed by YAML as a mapping instead of a string, and the task then
+    fails with "Conditional expressions must be strings" before it evaluates
+    anything. The failure is a property of the deployed file, so it is
+    checked by parsing the deployed file.
+    """
+
+    def _assertions(self) -> list[tuple[Path, str, object]]:
+        found: list[tuple[Path, str, object]] = []
+        for role in ROLES:
+            tasks = ROOT / "roles" / role / "tasks" / "main.yml"
+            if not tasks.is_file():
+                continue
+            document = yaml.safe_load(tasks.read_text(encoding="utf-8"))
+            for task in document or []:
+                if not isinstance(task, dict):
+                    continue
+                module = task.get("ansible.builtin.assert")
+                if not isinstance(module, dict):
+                    continue
+                conditions = module.get("that")
+                if conditions is None:
+                    continue
+                if not isinstance(conditions, list):
+                    found.append((tasks, task.get("name", ""), conditions))
+                    continue
+                for condition in conditions:
+                    found.append((tasks, task.get("name", ""), condition))
+        return found
+
+    def test_every_assertion_condition_is_a_string(self) -> None:
+        """No condition may be parsed as a mapping or another non-string."""
+        offenders = [
+            f"{path.relative_to(ROOT)}: {name}: {type(condition).__name__}: "
+            f"{condition!r}"
+            for path, name, condition in self._assertions()
+            if not isinstance(condition, str)
+        ]
+        self.assertEqual(
+            offenders,
+            [],
+            "assert.that conditions must be strings: " + "; ".join(offenders),
+        )
+
+    def test_every_assertion_condition_is_non_empty(self) -> None:
+        """An empty condition carries no check at all."""
+        offenders = [
+            f"{path.relative_to(ROOT)}: {name}"
+            for path, name, condition in self._assertions()
+            if isinstance(condition, str) and not condition.strip()
+        ]
+        self.assertEqual(offenders, [], "assert.that conditions must not be empty")
+
+    def test_the_package_candidate_conditions_are_strings(self) -> None:
+        """The conditions that carry a colon must remain quoted strings."""
+        for path, name, condition in self._assertions():
+            if "Candidate: " not in str(condition):
+                continue
+            self.assertIsInstance(
+                condition,
+                str,
+                f"{path.relative_to(ROOT)}: {name} lost its string type",
+            )
+
+
 class FilterCallSyntaxTests(unittest.TestCase):
     """Ansible filters must be called with the pipe syntax.
 
@@ -1890,16 +1958,14 @@ class VariableResolutionTests(unittest.TestCase):
 
     def _defined_names(self) -> set[str]:
         names: set[str] = set()
-        for path in [ROOT / "group_vars" / "inference.yml"]:
-            names |= set(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+        names |= set(yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8")) or {})
         for path in (ROOT / "roles").glob("*/defaults/main.yml"):
             names |= set(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
         return names
 
     def test_no_undefined_variable_reference_in_a_role(self) -> None:
         group_vars = set(
-            yaml.safe_load((ROOT / "group_vars" / "inference.yml").read_text(encoding="utf-8"))
-            or {}
+            yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8")) or {}
         )
         filter_names = set(FilterCallSyntaxTests.CUSTOM_FILTERS)
         unresolved: dict[str, set[str]] = {}

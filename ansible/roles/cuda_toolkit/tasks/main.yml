@@ -41,8 +41,19 @@
 - name: Require the CUDA 12.9 compiler and library packages
   ansible.builtin.assert:
     that:
-      - cuda_packages | difference(['cuda-compiler-12-9', 'cuda-libraries-12-9', 'cuda-libraries-dev-12-9', 'cuda-tools-12-9']) | length == 0
-      - cuda_apt_policy.results | map(attribute='stdout') | select('search', 'Candidate: 12.9.') | list | length == cuda_packages | length
+      - >-
+        (cuda_packages
+        | difference(['cuda-compiler-12-9',
+                      'cuda-libraries-12-9',
+                      'cuda-libraries-dev-12-9',
+                      'cuda-tools-12-9'])
+        | length) == 0
+      - >-
+        (cuda_apt_policy.results
+        | map(attribute='stdout')
+        | select('search', 'Candidate: 12.9.')
+        | list
+        | length) == (cuda_packages | length)
       - "'cuda-toolkit-12-9' not in cuda_packages"
       - "'cuda-toolkit-13' not in cuda_packages"
     fail_msg: >-
