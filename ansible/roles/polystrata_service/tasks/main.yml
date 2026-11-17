@@ -104,13 +104,8 @@
   when: polystrata_evidence_stat.stat.exists
   tags: [verification]
 
-- name: Assess whether the verification evidence changed
+- name: Assemble the verification evidence payload
   ansible.builtin.set_fact:
-    polystrata_evidence_decision: >-
-      {{ (polystrata_evidence_raw.content | b64decode)
-         if polystrata_evidence_stat.stat.exists else None
-         | evidence_change_required(polystrata_evidence_content) }}
-  vars:
     polystrata_evidence_content: |
       {
         "verified_at": "{{ ansible_date_time.iso8601 }}",
@@ -120,6 +115,14 @@
         "gpu_before_inference": "{{ gpu_before_inference.stdout }}",
         "gpu_after_inference": "{{ gpu_after_inference.stdout }}"
       }
+  tags: [verification]
+
+- name: Assess whether the managed configuration changed
+  ansible.builtin.set_fact:
+    polystrata_evidence_decision: >-
+      {{ (polystrata_evidence_raw.content | b64decode
+          if polystrata_evidence_stat.stat.exists else None)
+         | evidence_change_required(polystrata_evidence_content) }}
   tags: [verification]
 
 - name: Record functional verification evidence

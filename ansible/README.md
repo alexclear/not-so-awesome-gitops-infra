@@ -90,10 +90,26 @@ configured capacity, fails the preflight with the measured deficit. Fix a
 deficit in a separately approved OpenTofu change (VM memory, disk expansion,
 or an additional disk); this playbook never repartitions a disk.
 
-Disk capacity is measured in bytes on the filesystem backing
-`/srv/polystrata-data` and compared with the selected model's requirement:
-about 58.4 GB for Coder IQ1_M, plus about 8 GB for the MTP draft layer and
-about 15 GB for the CUDA toolchain, source and build caches (81.4 GB total).
+### Incremental disk capacity
+
+The disk requirement is the space that the installation *still* needs, not a
+fixed total. The preflight measures the free space of the filesystem that
+backs the model directory and compares it with:
+
+* the size of every model shard that is missing or invalid, less the bytes
+  that a partially downloaded shard already occupies, so the occupied space
+  is never counted twice;
+* the MTP draft layer, if it is not in place;
+* the transient space that one running download needs for the incomplete
+  file that it renames into place, charged once and only when something has
+  to be downloaded;
+* the toolchain, source and build caches; and
+* a documented safety margin.
+
+An installation that is already complete therefore needs only the toolchain
+overhead and the margin, and a repeat run over the disk that the first run
+filled succeeds. A disk that cannot hold the missing shard still fails with
+the measured deficit.
 
 If the GPU or proprietary driver cannot initialize, the API cannot become
 healthy, or SSH does not recover after the required guest reboot, the playbook
@@ -105,10 +121,33 @@ A second run over an unchanged installation must not install, reboot,
 download or restart anything. The installation decision is derived from the
 checked-out commit, the engine metadata, the model configuration and the
 SHA-256 digest of every pinned model shard, so a valid installation skips
-`setup.sh` and the model download entirely. The verification evidence
-compares the recorded payload without its volatile timestamp, so unchanged
-evidence is not rewritten and does not trigger a service restart. The
-`daemon-reload` of the service unit follows the unit template change only.
+`setup.sh` and the model download entirely. The `daemon-reload` of the
+service unit follows the unit template change only.
+
+The verification evidence is split into the stable state of the installation
+and the per-run observations. The stable part - the health of the API and the
+published model list - decides whether the managed configuration changed.
+The per-run part - the verification timestamp, the inference response with
+its identifier, creation time and token counts, and the GPU telemetry - is
+retained as execution evidence but is not a change of the configuration. Two
+successful verification runs therefore rewrite nothing and restart no
+service.
+
+## NVIDIA driver dependency closure
+
+The preflight accepts the deployment's own managed proprietary 580 server
+packages and their real Ubuntu 24.04 dependency closure: the DKMS package,
+the kernel common, kernel source and compute utilities packages, the matching
+libraries and the versioned firmware package. The closure is declared in
+`group_vars/inference.yml` and mirrors
+`tests/fixtures/nvidia_580_server_closure.json`, which records the
+dependencies of the `nvidia-graphics-drivers-580-server` source package.
+
+This is not a blanket `nvidia-*` allow rule. A package that is neither
+managed nor a declared dependency is still a conflict, a different driver
+branch is rejected, an open kernel module package is rejected, and an
+installed closure member whose version does not satisfy the declared
+constraint is rejected.
 
 ## NVIDIA driver activation
 

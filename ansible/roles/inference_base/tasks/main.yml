@@ -102,33 +102,63 @@
   changed_when: false
   tags: [preflight]
 
-- name: Read root filesystem capacity
+- name: Read the free space of the filesystem backing the model directory
   ansible.builtin.command:
-    cmd: df -B1 --output=avail,target /
+    cmd: "df -B1 --output=avail {{ polystrata_model_dir | dirname }}"
   changed_when: false
-  register: root_capacity
+  register: model_capacity
   tags: [preflight]
 
-- name: Assess root filesystem capacity
+- name: Read the model shard state for the capacity assessment
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ item }}"
+  register: preflight_model_stats
+  loop: "{{ polystrata_model_files }}"
+  tags: [preflight]
+
+- name: Read the MTP draft layer state for the capacity assessment
+  ansible.builtin.stat:
+    path: "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}"
+  register: preflight_mtp_stat
+  tags: [preflight]
+
+- name: Assess the incremental installation capacity
   ansible.builtin.set_fact:
     disk_assessment: "{{ disk_assessment_result }}"
   vars:
+    capacity_artifact_sizes: >-
+      {{ polystrata_model_shard_sizes
+         | combine({polystrata_mtp_artifact: polystrata_mtp_size_bytes}) }}
+    capacity_artifact_states: >-
+      {{ (preflight_model_stats.results
+          | map(attribute='item')
+          | zip(preflight_model_stats.results
+          | map(attribute='stat.exists')))
+         | combine({polystrata_mtp_artifact: preflight_mtp_stat.stat.exists}) }}
     disk_assessment_result: >-
-      {{ (root_capacity.stdout_lines[1].split()[0] | int)
-         | disk_assessment(polystrata_required_free_bytes) }}
+      {{ (model_capacity.stdout_lines[1].split()[0] | int)
+         | installation_capacity_assessment(
+             capacity_artifact_states,
+             capacity_artifact_sizes,
+             {},
+             polystrata_temporary_download_bytes,
+             polystrata_build_overhead_bytes,
+             polystrata_capacity_safety_margin_bytes
+           ) }}
   tags: [preflight]
 
-- name: Require sufficient capacity on the filesystem backing the data directory
+- name: Require sufficient incremental capacity on the filesystem backing the data directory
   ansible.builtin.assert:
     that:
       - disk_assessment.ok
     fail_msg: >-
       Insufficient disk capacity: {{ disk_assessment.available_bytes }} bytes
-      free, {{ disk_assessment.required_bytes }} bytes required (model,
-      toolchain and build caches); measured deficit is
-      {{ disk_assessment.deficit_bytes }} bytes. Expand the VM disk or attach
-      another disk through OpenTofu in a separate approved change; do not
-      repartition automatically.
+      free, {{ disk_assessment.required_bytes }} bytes still required for the
+      missing artifacts {{ disk_assessment.missing_artifacts | join(', ') }},
+      the toolchain and build caches and the safety margin; the measured
+      deficit is {{ disk_assessment.deficit_bytes }} bytes. Expand the VM disk
+      or attach another disk through OpenTofu in a separate approved change;
+      do not repartition automatically.
   tags: [preflight]
 
 - name: Assert cloud-init completed successfully
@@ -180,7 +210,11 @@
   ansible.builtin.set_fact:
     nvidia_package_assessment: >-
       {{ ansible_facts.packages
-         | nvidia_package_state(nvidia_driver_packages, nvidia_driver_branch) }}
+         | nvidia_package_state(
+             nvidia_driver_packages,
+             nvidia_driver_branch,
+             nvidia_driver_dependency_closure
+           ) }}
   tags: [preflight]
 
 - name: Require no conflicting NVIDIA installation

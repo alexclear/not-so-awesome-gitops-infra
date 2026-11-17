@@ -16,6 +16,12 @@ polystrata_engine_dir: "{{ polystrata_install_dir }}/engine-cuda12"
 polystrata_engine_executable: "{{ polystrata_engine_dir }}/strata"
 polystrata_model_config: strata-coder-iq1_m.json
 polystrata_model_dir: "{{ polystrata_data_dir }}/models/coder-IQ1_M"
+# The pinned model shards. The list lives in the group scope because the
+# read-only preflight in the inference_base role measures the capacity that
+# the shards still need, and a role default is not visible across roles.
+polystrata_model_files:
+  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf
+  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf
 polystrata_cuda_version: "12.9"
 polystrata_cuda_home: /usr/local/cuda-12.9
 polystrata_compute_capability: "61"
@@ -33,9 +39,20 @@ polystrata_configured_ram_gib: 32
 # The workload's own runtime memory budget, distinct from the minimum
 # physical capacity the model documentation asks for.
 polystrata_workload_ram_gib: 8
-# 58.4 GB model + 8 GB MTP/build reserve + 15 GB toolchain/build reserve.
-# This is below the measured free space on the initial 100 GiB VM disk.
-polystrata_required_free_bytes: 81400000000
+# The disk requirement is incremental: it is the space that the installation
+# still needs, not a fixed total. The model shards are about 58.4 GB in total,
+# the MTP draft layer about 8 GB and the toolchain, source and build caches
+# about 15 GB. A running download needs about 2 GB of transient space for the
+# incomplete file that it renames into place, and a margin of 4 GB keeps room
+# for the filesystem metadata and the APT cache while the installation runs.
+polystrata_model_shard_sizes:
+  Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf: 29200000000
+  Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf: 29200000000
+polystrata_mtp_artifact: mtp-draft-layer
+polystrata_mtp_size_bytes: 8000000000
+polystrata_temporary_download_bytes: 2000000000
+polystrata_build_overhead_bytes: 15000000000
+polystrata_capacity_safety_margin_bytes: 4000000000
 polystrata_service_timeout: 1200
 # The proprietary NVIDIA 580 server driver branch managed by this deployment.
 # The values live in the group scope so that the read-only preflight in the
@@ -45,3 +62,46 @@ nvidia_driver_branch: "580-server"
 nvidia_driver_packages:
   - nvidia-headless-580-server
   - nvidia-utils-580-server
+# The real dependency closure of the managed branch on Ubuntu 24.04 noble, from
+# the nvidia-graphics-drivers-580-server source package. Each package maps to
+# the packages it depends on, so the preflight accepts exactly the legitimate
+# proprietary dependencies of the managed driver and rejects anything else.
+# The same closure is recorded in tests/fixtures/nvidia_580_server_closure.json.
+nvidia_driver_dependency_closure:
+  nvidia-headless-580-server:
+    - nvidia-dkms-580-server
+    - nvidia-headless-no-dkms-580-server
+  nvidia-utils-580-server:
+    - libc6 (>= 2.34)
+    - libnvidia-compute-580-server (>= 580.178.04)
+    - nvidia-kernel-common-580-server-580.178.04
+  nvidia-dkms-580-server:
+    - dkms
+    - nvidia-firmware-580-server-580.178.04
+    - nvidia-kernel-common-580-server (>= 580.178.04)
+    - nvidia-kernel-source-580-server (>= 580.178.04)
+  nvidia-headless-no-dkms-580-server:
+    - libnvidia-cfg1-580-server (= 580.178.04-0ubuntu0.24.04.1)
+    - libnvidia-compute-580-server (= 580.178.04-0ubuntu0.24.04.1)
+    - nvidia-compute-utils-580-server (= 580.178.04-0ubuntu0.24.04.1)
+    - nvidia-kernel-common-580-server (>= 580.178.04)
+    - nvidia-kernel-source-580-server (= 580.178.04-0ubuntu0.24.04.1)
+  nvidia-kernel-common-580-server:
+    - libc6 (>= 2.38)
+    - libpciaccess0 (>= 0.10.7)
+    - nvidia-firmware-580-server-580.178.04
+  nvidia-kernel-source-580-server: []
+  nvidia-compute-utils-580-server:
+    - adduser
+    - libc6 (>= 2.34)
+    - libnvidia-compute-580-server
+  nvidia-firmware-580-server-580.178.04: []
+  libnvidia-compute-580-server:
+    - libc6 (>= 2.34)
+    - libgcc-s1 (>= 4.3)
+    - libssl3t64 (>= 3.0.0)
+    - nvidia-kernel-common-580-server-580.178.04
+    - ocl-icd-libopencl1
+  libnvidia-cfg1-580-server:
+    - libc6 (>= 2.34)
+    - nvidia-kernel-common-580-server-580.178.04

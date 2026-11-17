@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import re
@@ -112,6 +113,7 @@ JINJA_KEYWORDS = {
     "configured_gib",
     "available_kib",
     "workload_gib",
+    "dirname",
 }
 FILTER_PATH = ROOT / "tests" / "filter_plugins" / "polystrata_filters.py"
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -567,6 +569,323 @@ class NvidiaPackageTests(unittest.TestCase):
         self.assertEqual(result["conflicts"], [])
 
 
+class NvidiaDependencyClosureTests(unittest.TestCase):
+    """The managed driver must accept Ubuntu 24.04's real dependency closure.
+
+    The closure is the one recorded in
+    ``tests/fixtures/nvidia_580_server_closure.json``, taken from the
+    ``nvidia-graphics-drivers-580-server`` source package of Ubuntu 24.04
+    noble. It is not a blanket ``nvidia-*`` allow rule: only the packages
+    that the managed branch actually depends on are accepted, and a
+    conflicting branch or an open kernel module is still rejected.
+    """
+
+    MANAGED = ["nvidia-headless-580-server", "nvidia-utils-580-server"]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.closure = json.loads(fixture("nvidia_580_server_closure.json"))
+        cls.dependencies = filters.nvidia_dependency_closure(cls.closure)
+
+    def _installed(self, packages: list[dict]) -> dict:
+        return {
+            entry["name"]: [
+                {
+                    "name": entry["name"],
+                    "version": entry["version"],
+                    "source": "apt",
+                }
+            ]
+            for entry in packages
+        }
+
+    def test_fixture_is_the_real_ubuntu_2404_closure(self) -> None:
+        self.assertEqual(self.closure["distribution"], "ubuntu-24.04-noble")
+        self.assertEqual(self.closure["branch"], "580-server")
+        names = {entry["name"] for entry in self.closure["packages"]}
+        for expected in (
+            "nvidia-dkms-580-server",
+            "nvidia-headless-no-dkms-580-server",
+            "nvidia-kernel-common-580-server",
+            "nvidia-kernel-source-580-server",
+            "nvidia-compute-utils-580-server",
+            "nvidia-firmware-580-server-580.178.04",
+            "libnvidia-compute-580-server",
+            "libnvidia-cfg1-580-server",
+        ):
+            self.assertIn(expected, names)
+
+    def test_fresh_guest_is_accepted(self) -> None:
+        result = filters.nvidia_package_state(
+            {"linux-image-generic": []},
+            self.MANAGED,
+            self.closure["branch"],
+            self.dependencies,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["conflicts"], [])
+
+    def test_full_installed_580_server_closure_is_accepted(self) -> None:
+        installed = self._installed(self.closure["packages"])
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertTrue(result["ok"], f"unexpected conflicts: {result['conflicts']}")
+        self.assertEqual(result["conflicts"], [])
+        self.assertFalse(result["inconsistent_versions"])
+
+    def test_second_deployment_accepts_its_own_packages(self) -> None:
+        """A repeat run sees exactly the closure the first run installed."""
+        installed = self._installed(self.closure["packages"])
+        first = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        second = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertTrue(first["ok"])
+        self.assertTrue(second["ok"])
+        self.assertEqual(first["conflicts"], second["conflicts"])
+
+    def test_mixed_driver_branches_are_rejected(self) -> None:
+        installed = self._installed(self.closure["packages"])
+        for entry in self.closure["conflicting_packages"]:
+            installed[entry["name"]] = [
+                {"name": entry["name"], "version": entry["version"], "source": "apt"}
+            ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertFalse(result["ok"])
+        for entry in self.closure["conflicting_packages"]:
+            self.assertIn(entry["name"], result["conflicts"])
+
+    def test_open_kernel_module_packages_are_rejected(self) -> None:
+        installed = self._installed(self.closure["packages"])
+        for entry in self.closure["open_module_packages"]:
+            installed[entry["name"]] = [
+                {"name": entry["name"], "version": entry["version"], "source": "apt"}
+            ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertFalse(result["ok"])
+        for entry in self.closure["open_module_packages"]:
+            self.assertIn(entry["name"], result["conflicts"])
+
+    def test_incompatible_dependency_version_is_rejected(self) -> None:
+        """A closure member with an incompatible version is a conflict."""
+        installed = self._installed(self.closure["packages"])
+        installed["libnvidia-compute-580-server"] = [
+            {
+                "name": "libnvidia-compute-580-server",
+                "version": "550.54.15-0ubuntu0.24.04.1",
+                "source": "apt",
+            }
+        ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["inconsistent_versions"])
+
+    def test_a_non_closure_nvidia_package_is_still_rejected(self) -> None:
+        """An NVIDIA package outside the closure must not be accepted."""
+        installed = self._installed(self.closure["packages"])
+        installed["nvidia-driver-580-server"] = [
+            {
+                "name": "nvidia-driver-580-server",
+                "version": "580.178.04-0ubuntu0.24.04.1",
+                "source": "apt",
+            }
+        ]
+        result = filters.nvidia_package_state(
+            installed, self.MANAGED, self.closure["branch"], self.dependencies
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("nvidia-driver-580-server", result["conflicts"])
+
+    def test_closure_dependency_relationships_are_declared(self) -> None:
+        """Every non-managed closure member is a declared dependency."""
+        declared: set[str] = set()
+        for entry in self.closure["packages"]:
+            for dependency in entry["depends"]:
+                declared.add(dependency.split(" ")[0].split("(")[0])
+        closure_names = {entry["name"] for entry in self.closure["packages"]}
+        non_managed = closure_names - set(self.MANAGED)
+        for name in non_managed:
+            self.assertIn(name, declared, f"{name} is not a declared dependency")
+
+    def test_the_group_scope_closure_matches_the_fixture(self) -> None:
+        """The deployed closure and the recorded closure must not drift."""
+        group_vars = yaml.safe_load(
+            (ROOT / "group_vars" / "inference.yml").read_text(encoding="utf-8")
+        )
+        deployed = group_vars["nvidia_driver_dependency_closure"]
+        recorded = {
+            entry["name"]: entry["depends"] for entry in self.closure["packages"]
+        }
+        self.assertEqual(deployed, recorded)
+
+    def test_the_group_scope_managed_packages_match(self) -> None:
+        group_vars = yaml.safe_load(
+            (ROOT / "group_vars" / "inference.yml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            group_vars["nvidia_driver_packages"],
+            self.MANAGED,
+        )
+        self.assertEqual(group_vars["nvidia_driver_branch"], "580-server")
+
+
+class IncrementalCapacityTests(unittest.TestCase):
+    """The disk requirement is incremental, not a fixed total.
+
+    The model is about 58.4 GB and the guest disk is a 100 GiB VM disk. A
+    fixed 81.4 GB floor would fail a repeat run on the very disk that the
+    first run filled, so the requirement is the space that the installation
+    still needs.
+    """
+
+    SHARD_1 = "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf"
+    SHARD_2 = "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf"
+    # The two model shards together are about 58.4 GB.
+    SHARD_1_SIZE = 29_200_000_000
+    SHARD_2_SIZE = 29_200_000_000
+    # The MTP draft layer is a separate artifact of about 8 GB.
+    MTP = "mtp-draft-layer"
+    MTP_SIZE = 8_000_000_000
+    # The transient space that the incomplete file of a running download
+    # occupies before it is renamed into place.
+    TEMPORARY_DOWNLOAD = 2_000_000_000
+    # The toolchain, source and build caches.
+    BUILD_OVERHEAD = 15_000_000_000
+    # A documented margin that keeps room for the filesystem metadata and
+    # the APT cache while the installation runs.
+    SAFETY_MARGIN = 4_000_000_000
+
+    SIZES = {
+        SHARD_1: SHARD_1_SIZE,
+        SHARD_2: SHARD_2_SIZE,
+        MTP: MTP_SIZE,
+    }
+
+    def _fresh_states(self) -> dict:
+        return {name: False for name in self.SIZES}
+
+    def _installed_states(self) -> dict:
+        return {name: True for name in self.SIZES}
+
+    def _assess(self, available: int, states: dict, partial: dict | None = None) -> dict:
+        return filters.installation_capacity_assessment(
+            available,
+            states,
+            self.SIZES,
+            partial,
+            self.TEMPORARY_DOWNLOAD,
+            self.BUILD_OVERHEAD,
+            self.SAFETY_MARGIN,
+        )
+
+    def test_fresh_100_gib_vm_has_room_for_the_whole_model(self) -> None:
+        """A fresh 100 GiB VM disk fits the model plus the overheads."""
+        available = 100_485_087_232
+        self.assertGreater(available, 100 * 1024**3 * 0.9)
+        result = self._assess(available, self._fresh_states())
+        self.assertTrue(result["ok"], f"deficit {result['deficit_bytes']}")
+        self.assertEqual(
+            result["missing_artifacts"], [self.SHARD_1, self.SHARD_2, self.MTP]
+        )
+        self.assertEqual(
+            result["required_bytes"],
+            self.SHARD_1_SIZE
+            + self.SHARD_2_SIZE
+            + self.MTP_SIZE
+            + self.TEMPORARY_DOWNLOAD
+            + self.BUILD_OVERHEAD
+            + self.SAFETY_MARGIN,
+        )
+
+    def test_fully_installed_model_on_the_same_disk_needs_almost_nothing(self) -> None:
+        """The second run on the disk the first run filled must pass."""
+        available = 42_085_087_232
+        result = self._assess(available, self._installed_states())
+        self.assertTrue(result["ok"], f"deficit {result['deficit_bytes']}")
+        self.assertEqual(result["missing_artifacts"], [])
+        self.assertEqual(result["artifact_bytes"], 0)
+        self.assertEqual(
+            result["required_bytes"],
+            self.BUILD_OVERHEAD + self.SAFETY_MARGIN,
+        )
+        self.assertEqual(result["temporary_download_bytes"], 0)
+
+    def test_one_missing_shard_requires_only_that_shard(self) -> None:
+        """A missing shard costs its own size, not the whole model."""
+        available = 71_285_087_232
+        states = self._installed_states()
+        states[self.SHARD_2] = False
+        result = self._assess(available, states)
+        self.assertEqual(result["missing_artifacts"], [self.SHARD_2])
+        self.assertEqual(result["artifact_bytes"], self.SHARD_2_SIZE)
+        self.assertEqual(result["temporary_download_bytes"], self.TEMPORARY_DOWNLOAD)
+        self.assertTrue(result["ok"], f"deficit {result['deficit_bytes']}")
+
+    def test_existing_valid_shards_require_nothing_for_them(self) -> None:
+        result = self._assess(100_485_087_232, self._installed_states())
+        self.assertEqual(
+            result["satisfied_artifacts"], [self.SHARD_1, self.SHARD_2, self.MTP]
+        )
+        self.assertEqual(result["artifact_bytes"], 0)
+
+    def test_insufficient_incremental_capacity_is_rejected(self) -> None:
+        """A disk that cannot hold the missing shard is still rejected."""
+        available = 10_000_000_000
+        states = self._installed_states()
+        states[self.SHARD_2] = False
+        result = self._assess(available, states)
+        self.assertFalse(result["ok"])
+        self.assertGreater(result["deficit_bytes"], 0)
+        self.assertEqual(
+            result["deficit_bytes"],
+            result["required_bytes"] - available,
+        )
+
+    def test_partial_download_is_not_counted_twice(self) -> None:
+        """The space a partial download occupies is not required again."""
+        available = 71_285_087_232
+        states = self._installed_states()
+        states[self.SHARD_2] = False
+        without_partial = self._assess(available, states)
+        with_partial = self._assess(
+            available,
+            states,
+            {self.SHARD_2: 20_000_000_000},
+        )
+        self.assertEqual(
+            without_partial["artifact_bytes"] - with_partial["artifact_bytes"],
+            20_000_000_000,
+        )
+        self.assertEqual(with_partial["partial_download_bytes"], 20_000_000_000)
+
+    def test_a_separate_model_filesystem_is_measured_separately(self) -> None:
+        """The model filesystem carries the model, the root carries the rest."""
+        model_filesystem_free = 20_000_000_000
+        root_filesystem_free = 60_000_000_000
+        states = self._installed_states()
+        states[self.SHARD_2] = False
+        model = self._assess(model_filesystem_free, states)
+        build = self._assess(root_filesystem_free, self._installed_states())
+        self.assertFalse(model["ok"])
+        self.assertTrue(build["ok"])
+
+    def test_the_old_fixed_total_is_not_the_requirement(self) -> None:
+        """The requirement shrinks as the installation progresses."""
+        fresh = self._assess(100_485_087_232, self._fresh_states())
+        installed = self._assess(42_085_087_232, self._installed_states())
+        self.assertLess(installed["required_bytes"], fresh["required_bytes"])
+        self.assertLess(installed["required_bytes"], 81_400_000_000)
+
+
 class EvidenceIdempotencyTests(unittest.TestCase):
     """Evidence generation must not report changes on every run."""
 
@@ -609,6 +928,26 @@ class EvidenceIdempotencyTests(unittest.TestCase):
         self.assertFalse(result["write_required"])
 
     def test_material_evidence_change_is_detected(self) -> None:
+        """A change in the stable part of the evidence is a material change.
+
+        The per-run inference response is a diagnostic observation and does
+        not make the managed configuration changed, so the stable fields are
+        what decide.
+        """
+        previous = (
+            '{"verified_at": "2026-11-17T06:00:00Z", '
+            '"health": {"status": "ok"}, "models": {"data": [{"id": "abc"}]}}'
+        )
+        current = (
+            '{"verified_at": "2026-11-17T09:00:00Z", '
+            '"health": {"status": "ok"}, "models": {"data": [{"id": "def"}]}}'
+        )
+        result = filters.evidence_change_required(previous=previous, current=current)
+        self.assertTrue(result["changed"])
+        self.assertTrue(result["write_required"])
+
+    def test_a_new_inference_response_is_not_a_material_change(self) -> None:
+        """A new response identifier is an observation, not a change."""
         previous = (
             '{"verified_at": "2026-11-17T06:00:00Z", '
             '"health": {"status": "ok"}, "inference": {"id": "abc"}}'
@@ -618,8 +957,8 @@ class EvidenceIdempotencyTests(unittest.TestCase):
             '"health": {"status": "ok"}, "inference": {"id": "def"}}'
         )
         result = filters.evidence_change_required(previous=previous, current=current)
-        self.assertTrue(result["changed"])
-        self.assertTrue(result["write_required"])
+        self.assertFalse(result["changed"])
+        self.assertFalse(result["write_required"])
 
 
 class JinjaExpressionTests(unittest.TestCase):
@@ -691,8 +1030,23 @@ MODEL_SHARD_EXPRESSION = """{{ {
    } | to_json }}"""
 
 NVIDIA_PACKAGE_EXPRESSION = """{{ ansible_facts.packages
-   | nvidia_package_state(nvidia_driver_packages, nvidia_driver_branch)
+   | nvidia_package_state(nvidia_driver_packages, nvidia_driver_branch,
+                          nvidia_driver_dependency_closure)
    | to_json }}"""
+
+NVIDIA_CLOSURE_EXPRESSION = """{{ nvidia_driver_dependency_closure
+   | nvidia_dependency_closure
+   | to_json }}"""
+
+CAPACITY_EXPRESSION = """{{ (model_capacity.stdout_lines[1].split()[0] | int)
+   | installation_capacity_assessment(
+       capacity_artifact_states,
+       capacity_artifact_sizes,
+       {},
+       polystrata_temporary_download_bytes,
+       polystrata_build_overhead_bytes,
+       polystrata_capacity_safety_margin_bytes
+     ) | to_json }}"""
 
 
 class AnsibleExpressionTests(unittest.TestCase):
@@ -823,6 +1177,7 @@ class AnsibleExpressionTests(unittest.TestCase):
                     "nvidia-utils-580-server",
                 ],
                 "nvidia_driver_branch": "580-server",
+                "nvidia_driver_dependency_closure": {},
             },
         )
         self.assertTrue(state["ok"])
@@ -847,9 +1202,103 @@ class AnsibleExpressionTests(unittest.TestCase):
                     "nvidia-utils-580-server",
                 ],
                 "nvidia_driver_branch": "580-server",
+                "nvidia_driver_dependency_closure": {},
             },
         )
         self.assertFalse(state["ok"])
+
+    def test_nvidia_package_expression_accepts_the_real_closure(self) -> None:
+        """The deployed expression accepts Ubuntu 24.04's real closure."""
+        closure = json.loads(fixture("nvidia_580_server_closure.json"))
+        installed = {
+            entry["name"]: [
+                {
+                    "name": entry["name"],
+                    "version": entry["version"],
+                    "source": "apt",
+                }
+            ]
+            for entry in closure["packages"]
+        }
+        state = self.render(
+            NVIDIA_PACKAGE_EXPRESSION,
+            {
+                "ansible_facts": {"packages": installed},
+                "nvidia_driver_packages": [
+                    "nvidia-headless-580-server",
+                    "nvidia-utils-580-server",
+                ],
+                "nvidia_driver_branch": "580-server",
+                "nvidia_driver_dependency_closure": {
+                    entry["name"]: entry["depends"] for entry in closure["packages"]
+                },
+            },
+        )
+        self.assertTrue(state["ok"], f"conflicts: {state['conflicts']}")
+        self.assertEqual(state["conflicts"], [])
+
+    def test_the_deployed_closure_renders_from_the_group_scope(self) -> None:
+        """The closure map in the group scope renders to the dependency map."""
+        closure = json.loads(fixture("nvidia_580_server_closure.json"))
+        rendered = self.render(
+            NVIDIA_CLOSURE_EXPRESSION,
+            {
+                "nvidia_driver_dependency_closure": {
+                    entry["name"]: entry["depends"] for entry in closure["packages"]
+                }
+            },
+        )
+        self.assertIn("nvidia-dkms-580-server", rendered)
+        self.assertIn(
+            "nvidia-kernel-common-580-server (>= 580.178.04)",
+            rendered["nvidia-dkms-580-server"],
+        )
+
+    def test_capacity_expression_accepts_a_fresh_disk(self) -> None:
+        payload = self.render(
+            CAPACITY_EXPRESSION,
+            {
+                "model_capacity": {"stdout_lines": ["Avail", "100485087232"]},
+                "capacity_artifact_states": {
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf": False,
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf": False,
+                    "mtp-draft-layer": False,
+                },
+                "capacity_artifact_sizes": {
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf": 29200000000,
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf": 29200000000,
+                    "mtp-draft-layer": 8000000000,
+                },
+                "polystrata_temporary_download_bytes": 2000000000,
+                "polystrata_build_overhead_bytes": 15000000000,
+                "polystrata_capacity_safety_margin_bytes": 4000000000,
+            },
+        )
+        self.assertTrue(payload["ok"], f"deficit {payload['deficit_bytes']}")
+
+    def test_capacity_expression_accepts_an_installed_model(self) -> None:
+        """The deployed expression accepts the disk the first run filled."""
+        payload = self.render(
+            CAPACITY_EXPRESSION,
+            {
+                "model_capacity": {"stdout_lines": ["Avail", "42085087232"]},
+                "capacity_artifact_states": {
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf": True,
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf": True,
+                    "mtp-draft-layer": True,
+                },
+                "capacity_artifact_sizes": {
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf": 29200000000,
+                    "Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf": 29200000000,
+                    "mtp-draft-layer": 8000000000,
+                },
+                "polystrata_temporary_download_bytes": 2000000000,
+                "polystrata_build_overhead_bytes": 15000000000,
+                "polystrata_capacity_safety_margin_bytes": 4000000000,
+            },
+        )
+        self.assertTrue(payload["ok"], f"deficit {payload['deficit_bytes']}")
+        self.assertEqual(payload["missing_artifacts"], [])
 
 
 class FilterCallSyntaxTests(unittest.TestCase):
@@ -868,6 +1317,7 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "disk_assessment",
         "evidence_change_required",
         "guest_agent_accepted",
+        "installation_capacity_assessment",
         "installation_decision",
         "json_object",
         "memory_assessment",
@@ -875,6 +1325,7 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "model_download_decision",
         "model_shard_maps",
         "nvidia_activation_state",
+        "nvidia_dependency_closure",
         "nvidia_gpu_rows",
         "nvidia_package_state",
         "nvidia_reboot_allowed",
@@ -882,6 +1333,7 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "pci_kernel_driver",
         "polystrata_environment_path",
         "service_restart_required",
+        "split_evidence",
     )
 
     def _yaml_sources(self) -> list[tuple[Path, str]]:
@@ -1069,6 +1521,199 @@ class SecondRunIdempotencyTests(unittest.TestCase):
             installed, ["nvidia-headless-580-server", "nvidia-utils-580-server"], "580-server"
         )
         self.assertTrue(result["ok"])
+
+
+class EvidenceExpressionTests(unittest.TestCase):
+    """The deployed evidence expression must render in both paths.
+
+    The expression selects the recorded evidence with a conditional and then
+    applies the filter. Without explicit parentheses the conditional would
+    swallow the filter argument, and the recorded content has to be in scope
+    for the expression that compares against it.
+    """
+
+    EXPRESSION = (
+        "{{ (polystrata_evidence_raw.content | b64decode"
+        "    if polystrata_evidence_stat.stat.exists else None)"
+        "   | evidence_change_required(polystrata_evidence_content) }}"
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        renderer = template_renderer()
+        if renderer is None:
+            raise unittest.SkipTest(
+                "no usable Ansible installation for template rendering"
+            )
+        cls.render = staticmethod(renderer)
+
+    CONTENT = '{"verified_at": "2026-11-17T09:00:00Z", "health": {"status": "ok"}}'
+
+    def test_absent_evidence_file_renders_the_decision(self) -> None:
+        payload = self.render(
+            self.EXPRESSION,
+            {
+                "polystrata_evidence_stat": {"stat": {"exists": False}},
+                "polystrata_evidence_raw": {},
+                "polystrata_evidence_content": self.CONTENT,
+            },
+        )
+        self.assertIsInstance(payload, dict)
+        self.assertTrue(payload["changed"])
+        self.assertTrue(payload["write_required"])
+
+    def test_existing_evidence_file_renders_the_decision(self) -> None:
+        payload = self.render(
+            self.EXPRESSION,
+            {
+                "polystrata_evidence_stat": {"stat": {"exists": True}},
+                "polystrata_evidence_raw": {
+                    "content": base64.b64encode(self.CONTENT.encode()).decode()
+                },
+                "polystrata_evidence_content": self.CONTENT,
+            },
+        )
+        self.assertIsInstance(payload, dict)
+        self.assertFalse(payload["changed"])
+        self.assertFalse(payload["write_required"])
+
+    def test_the_existing_file_is_decoded_before_the_comparison(self) -> None:
+        """A base64 payload must be decoded, not compared as raw text."""
+        payload = self.render(
+            self.EXPRESSION,
+            {
+                "polystrata_evidence_stat": {"stat": {"exists": True}},
+                "polystrata_evidence_raw": {
+                    "content": base64.b64encode(self.CONTENT.encode()).decode()
+                },
+                "polystrata_evidence_content": self.CONTENT,
+            },
+        )
+        self.assertFalse(payload["changed"])
+
+
+class VerificationIdempotencyTests(unittest.TestCase):
+    """Two successful verification runs leave the configuration unchanged."""
+
+    def _run(
+        self, response_id: str, created: int, prompt_tokens: int, telemetry: str
+    ) -> str:
+        return json.dumps(
+            {
+                "verified_at": "2026-11-17T09:00:00Z",
+                "health": {"status": "ok", "version": "0.1.45"},
+                "models": {"data": [{"id": "qwen3.8-flash-next-coder-iq1_m"}]},
+                "inference": {
+                    "id": response_id,
+                    "object": "chat.completion",
+                    "created": created,
+                    "model": "qwen3.8-flash-next-coder-iq1_m",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": "PolyStrata P40 OK",
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": 6,
+                        "total_tokens": prompt_tokens + 6,
+                    },
+                },
+                "gpu_before_inference": "40 C, 60.00 W, 210 MHz, 0 %, 0 MiB, 24576 MiB",
+                "gpu_after_inference": telemetry,
+            }
+        )
+
+    def test_two_successful_runs_do_not_change_the_configuration(self) -> None:
+        first = self._run(
+            "chatcmpl-A1", 1763360400, 12, "42 C, 75.00 W, 500 MHz, 15 %, 8192 MiB, 24576 MiB"
+        )
+        second = self._run(
+            "chatcmpl-Z9", 1763360700, 13, "43 C, 78.00 W, 510 MHz, 12 %, 8200 MiB, 24576 MiB"
+        )
+        result = filters.evidence_change_required(first, second)
+        self.assertFalse(result["changed"])
+        self.assertFalse(result["write_required"])
+
+    def test_a_changed_health_is_a_configuration_change(self) -> None:
+        first = self._run("chatcmpl-A1", 1763360400, 12, "42 C")
+        second = self._run("chatcmpl-Z9", 1763360700, 13, "42 C")
+        second = second.replace('"status": "ok"', '"status": "degraded"')
+        result = filters.evidence_change_required(first, second)
+        self.assertTrue(result["changed"])
+        self.assertTrue(result["write_required"])
+
+    def test_a_changed_model_listing_is_a_configuration_change(self) -> None:
+        first = self._run("chatcmpl-A1", 1763360400, 12, "42 C")
+        second = self._run("chatcmpl-Z9", 1763360700, 13, "42 C")
+        second = second.replace("coder-iq1_m", "coder-iq1_m_v2")
+        result = filters.evidence_change_required(first, second)
+        self.assertTrue(result["changed"])
+
+    def test_the_stable_and_diagnostic_parts_are_separated(self) -> None:
+        payload = self._run("chatcmpl-A1", 1763360400, 12, "42 C")
+        split = filters.split_evidence(payload)
+        self.assertIn("health", split["stable"])
+        self.assertIn("models", split["stable"])
+        self.assertNotIn("inference", split["stable"])
+        self.assertNotIn("gpu_after_inference", split["stable"])
+        self.assertIn("inference", split["diagnostic"])
+        self.assertIn("gpu_after_inference", split["diagnostic"])
+        self.assertIn("verified_at", split["diagnostic"])
+
+    def test_the_execution_evidence_is_retained(self) -> None:
+        """The diagnostic observations are kept, not discarded."""
+        payload = self._run("chatcmpl-A1", 1763360400, 12, "42 C, 75.00 W")
+        split = filters.split_evidence(payload)
+        self.assertIn("chatcmpl-A1", json.dumps(split["diagnostic"]))
+        self.assertIn("42 C, 75.00 W", split["diagnostic"]["gpu_after_inference"])
+
+    def test_the_measurements_are_not_fabricated(self) -> None:
+        """The recorded telemetry keeps the value that was observed."""
+        payload = self._run("chatcmpl-A1", 1763360400, 12, "42 C, 75.00 W")
+        split = filters.split_evidence(payload)
+        self.assertEqual(
+            split["diagnostic"]["gpu_after_inference"], "42 C, 75.00 W"
+        )
+        self.assertEqual(
+            split["diagnostic"]["inference"]["usage"]["prompt_tokens"], 12
+        )
+
+    def test_two_successful_runs_leave_the_managed_configuration_unchanged(self) -> None:
+        """Two successful verification runs change no managed state.
+
+        The managed configuration is the systemd unit and the installed
+        artifacts. The verification runs only observe them, so neither the
+        evidence write nor a service restart may follow from them.
+        """
+        tasks = (
+            ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+        ).read_text(encoding="utf-8")
+        first = self._run("chatcmpl-A1", 1763360400, 12, "42 C, 75.00 W")
+        second = self._run("chatcmpl-Z9", 1763360700, 13, "43 C, 78.00 W")
+
+        decision = filters.evidence_change_required(first, second)
+        self.assertFalse(decision["changed"])
+        self.assertFalse(decision["write_required"])
+
+        # The evidence write is gated on the decision, and the service restart
+        # is notified by the unit template, which a verification run does not
+        # change. Neither follows from a new inference response.
+        self.assertIn(
+            "when: polystrata_evidence_decision.write_required", tasks
+        )
+        self.assertIn(
+            "notify: Restart polystrata service", tasks
+        )
+        self.assertIn(
+            'daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"',
+            tasks,
+        )
 
 
 class ContractFixtureTests(unittest.TestCase):

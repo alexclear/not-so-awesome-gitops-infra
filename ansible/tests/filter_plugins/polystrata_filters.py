@@ -105,6 +105,79 @@ def disk_assessment(available_bytes: int, required_bytes: int) -> dict[str, Any]
     }
 
 
+def installation_capacity_assessment(
+    available_bytes: int,
+    artifact_states: Any = None,
+    artifact_sizes: dict[str, int] | None = None,
+    partial_downloads: dict[str, int] | None = None,
+    temporary_download_bytes: int = 0,
+    build_overhead_bytes: int = 0,
+    safety_margin_bytes: int = 0,
+) -> dict[str, Any]:
+    """Return the additional disk capacity the installation still requires.
+
+    The capacity is incremental: it is measured against the space that the
+    installation still needs, not against a fixed total. An artifact that is
+    already present and valid occupies the disk already and contributes
+    nothing to the requirement; a missing or invalid artifact contributes
+    its full size, and a partially downloaded artifact contributes only the
+    part that is still missing, so the space it already occupies is not
+    counted twice.
+
+    ``artifact_states`` maps an artifact name to its validity. ``artifact_
+    sizes`` maps an artifact name to its full size in bytes. ``partial_
+    downloads`` maps an artifact name to the number of bytes it already
+    occupies on the disk.
+
+    ``temporary_download_bytes`` is the transient space that one download
+    needs on top of its final artifact, for example the incomplete file
+    that the downloader renames into place. It is charged once for the
+    largest artifact that still has to be fetched, because the downloader
+    fetches the artifacts one after another, and not at all when nothing
+    has to be downloaded.
+    """
+    available = int(available_bytes)
+    sizes = {str(name): int(size) for name, size in (artifact_sizes or {}).items()}
+    states = artifact_states if isinstance(artifact_states, dict) else {}
+    partial = {
+        str(name): int(size) for name, size in (partial_downloads or {}).items()
+    }
+
+    required = 0
+    missing: list[str] = []
+    satisfied: list[str] = []
+    largest_missing = 0
+    for name, size in sizes.items():
+        if states.get(name):
+            satisfied.append(name)
+            continue
+        missing.append(name)
+        largest_missing = max(largest_missing, size)
+        # The bytes that the partial download already occupies are already
+        # gone from the free space, so only the remainder is required.
+        required += max(size - partial.get(name, 0), 0)
+
+    temporary = int(temporary_download_bytes) if missing else 0
+    overhead = temporary + int(build_overhead_bytes)
+    margin = int(safety_margin_bytes)
+    total_required = required + overhead + margin
+
+    return {
+        "available_bytes": available,
+        "missing_artifacts": sorted(missing),
+        "satisfied_artifacts": sorted(satisfied),
+        "artifact_bytes": required,
+        "partial_download_bytes": sum(partial.values()),
+        "largest_missing_bytes": largest_missing,
+        "temporary_download_bytes": temporary,
+        "build_overhead_bytes": int(build_overhead_bytes),
+        "safety_margin_bytes": margin,
+        "required_bytes": total_required,
+        "deficit_bytes": max(total_required - available, 0),
+        "ok": available >= total_required,
+    }
+
+
 def nvidia_gpu_rows(csv_output: str) -> list[dict[str, Any]]:
     """Parse nvidia-smi CSV into typed GPU records."""
     rows: list[dict[str, Any]] = []
@@ -346,48 +419,121 @@ def _package_branch(package_name: str, branch: str) -> str | None:
     return None
 
 
+def _is_open_kernel_module_package(package_name: str) -> bool:
+    """Return true for a package that ships the open kernel module."""
+    return "-open" in package_name or package_name.endswith("-open")
+
+
+def _dependency_name(dependency: str) -> str:
+    """Return the bare package name of an APT dependency expression."""
+    return dependency.split(" ")[0].split("(")[0].strip()
+
+
+def _dependency_version(dependency: str) -> str | None:
+    """Return the required version of an APT dependency expression."""
+    match = re.search(r"\(\s*>=\s*([0-9][^)]*)\)", dependency)
+    if match:
+        return match.group(1).strip()
+    match = re.search(r"\(\s*=\s*([0-9][^)]*)\)", dependency)
+    if match:
+        return match.group(1).strip()
+    return None
+
+
+def nvidia_dependency_closure(closure: dict[str, Any] | None) -> dict[str, list[str]]:
+    """Return the dependency map of the managed driver branch.
+
+    The input is either the recorded Ubuntu 24.04 dependency closure, which
+    lists the packages with their dependencies, or the flat mapping that the
+    group scope declares. Each package maps to the packages it depends on,
+    so the filter can check the declared version constraints of every
+    installed member.
+    """
+    if not isinstance(closure, dict):
+        return {}
+    packages = closure.get("packages")
+    if not isinstance(packages, list):
+        # The flat mapping: a package name to its list of dependencies.
+        return {
+            str(name): [str(dep) for dep in (deps or [])]
+            for name, deps in closure.items()
+            if isinstance(deps, list)
+        }
+    result: dict[str, list[str]] = {}
+    for entry in packages:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", ""))
+        if not name:
+            continue
+        depends = entry.get("depends")
+        result[name] = [str(dep) for dep in depends] if isinstance(depends, list) else []
+    return result
+
+
 def nvidia_package_state(
     installed_packages: dict[str, Any],
     managed_packages: list[str] | None = None,
     branch: str = "580-server",
+    dependency_closure: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Assess installed NVIDIA packages against the managed driver branch.
 
     The filter is used in Ansible's pipe syntax, so the installed package map
     is the piped value:
 
-        {{ packages | nvidia_package_state(managed_packages, branch) }}
+        {{ packages | nvidia_package_state(managed_packages, branch, closure) }}
 
-    The deployment's own managed packages are accepted on a repeat run. Any
-    other NVIDIA driver package, any open kernel module package and any
-    inconsistent dependency version is a conflict that must be resolved
-    explicitly rather than mixed into the managed installation.
+    ``dependency_closure`` maps a package name to the packages it depends on.
+    The closure is the real Ubuntu 24.04 dependency closure of the managed
+    branch, so every legitimate proprietary dependency - the DKMS package,
+    the kernel common, kernel source and compute utilities packages, the
+    matching libraries and the versioned firmware package - is accepted.
+    It is not a blanket ``nvidia-*`` allow rule: a package that is neither
+    managed nor a declared dependency is still a conflict.
+
+    A conflicting driver branch, an open kernel module package and an
+    incompatible dependency version are rejected, so that a mixed
+    installation must be resolved explicitly rather than papered over.
     """
     managed = [str(name) for name in (managed_packages or [])]
     installed = installed_packages if isinstance(installed_packages, dict) else {}
+    closure = {
+        str(name): [str(dep) for dep in (deps or [])]
+        for name, deps in (dependency_closure or {}).items()
+    }
 
     conflicts: list[str] = []
     managed_versions: dict[str, str] = {}
+    closure_versions: dict[str, str] = {}
     managed_branch = branch.split("-")[0]
 
-    for package_name in sorted(installed):
-        if not package_name.startswith("nvidia"):
-            continue
+    def _version_of(package_name: str) -> str | None:
         entries = installed.get(package_name) or []
-        versions = []
         for entry in entries if isinstance(entries, list) else [entries]:
-            if isinstance(entry, dict):
-                version = entry.get("version")
-            else:
-                version = getattr(entry, "version", None)
+            version = (
+                entry.get("version")
+                if isinstance(entry, dict)
+                else getattr(entry, "version", None)
+            )
             if version:
-                versions.append(str(version))
-        if package_name in managed:
-            if versions:
-                managed_versions[package_name] = versions[0]
+                return str(version)
+        return None
+
+    for package_name in sorted(installed):
+        if not (package_name.startswith("nvidia") or package_name.startswith("libnvidia")):
             continue
 
-        if package_name.endswith("-open") or "-open-" in package_name:
+        version = _version_of(package_name)
+        if version:
+            closure_versions[package_name] = version
+
+        if package_name in managed:
+            if version:
+                managed_versions[package_name] = version
+            continue
+
+        if _is_open_kernel_module_package(package_name):
             conflicts.append(package_name)
             continue
 
@@ -396,20 +542,45 @@ def nvidia_package_state(
             conflicts.append(package_name)
             continue
 
-        # Any other NVIDIA package (userspace libraries, common packages, DKMS
-        # helpers) must not silently join the managed installation.
-        conflicts.append(package_name)
+        if package_name not in closure:
+            # Neither managed nor a declared dependency of the managed
+            # branch: it must not silently join the installation.
+            conflicts.append(package_name)
+            continue
 
+        if version:
+            closure_versions[package_name] = version
+
+    # Every installed closure member must satisfy the version constraint
+    # that the managed branch declares for it.
     inconsistent_versions = False
-    # Compare the managed packages' driver versions: 580.178.04 and 550.54.15
-    # are inconsistent, 580.178.04 and 580.126.05 are not.
+    for package_name, dependencies in closure.items():
+        if package_name not in installed:
+            continue
+        for dependency in dependencies:
+            required = _dependency_version(dependency)
+            if not required:
+                continue
+            actual = closure_versions.get(_dependency_name(dependency))
+            if actual is None:
+                continue
+            actual_number = actual.split("-")[0]
+            required_number = required.split("-")[0]
+            if actual_number != required_number:
+                inconsistent_versions = True
+                conflicts.append(package_name)
+
+    # The managed packages and the closure members must agree on the driver
+    # version: 580.178.04 and 550.54.15 are inconsistent, 580.178.04 and
+    # 580.126.05 are not.
     distinct = {
         ".".join(version.split("-")[0].split(".")[:2])
-        for version in managed_versions.values()
+        for version in list(managed_versions.values())
+        + list(closure_versions.values())
     }
     if len(distinct) > 1:
         inconsistent_versions = True
-        conflicts.extend(sorted(managed_versions))
+        conflicts.extend(sorted(set(managed_versions) | set(closure_versions)))
 
     return {
         "ok": not conflicts,
@@ -421,6 +592,19 @@ def nvidia_package_state(
 
 
 VOLATILE_EVIDENCE_KEYS = ("verified_at",)
+
+# The keys of the evidence payload that describe the per-run observation
+# rather than the state of the installation. A new inference response has a
+# new identifier, a new creation timestamp, new token counts and new GPU
+# telemetry on every run, so these keys are observations and not a change of
+# the managed configuration.
+DIAGNOSTIC_EVIDENCE_KEYS = (
+    "verified_at",
+    "inference",
+    "gpu_before_inference",
+    "gpu_after_inference",
+)
+
 
 def _stable_evidence(text: str | None) -> Any:
     """Return the evidence payload without its volatile fields."""
@@ -435,6 +619,34 @@ def _stable_evidence(text: str | None) -> Any:
     return payload
 
 
+def split_evidence(payload: Any) -> dict[str, Any]:
+    """Split the evidence into the stable state and the per-run observations.
+
+    The stable part describes the installation and the health of the API and
+    is what decides whether the managed configuration changed. The diagnostic
+    part keeps the per-run execution evidence, which is useful but changes
+    on every run.
+    """
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            return {"stable": payload, "diagnostic": {}}
+    if not isinstance(payload, dict):
+        return {"stable": payload, "diagnostic": {}}
+    stable = {
+        key: value
+        for key, value in payload.items()
+        if key not in DIAGNOSTIC_EVIDENCE_KEYS
+    }
+    diagnostic = {
+        key: value
+        for key, value in payload.items()
+        if key in DIAGNOSTIC_EVIDENCE_KEYS
+    }
+    return {"stable": stable, "diagnostic": diagnostic}
+
+
 def evidence_change_required(previous: str | None, current: str = "") -> dict[str, Any]:
     """Decide whether the verification evidence file must be rewritten.
 
@@ -444,12 +656,16 @@ def evidence_change_required(previous: str | None, current: str = "") -> dict[st
         {{ previous | evidence_change_required(current) }}
 
     Unchanged evidence must not be reported as a change, so that a repeat run
-    performs no service restart and no evidence rewrite. The verification
-    timestamp is volatile by nature and is excluded from the comparison.
+    performs no service restart and no evidence rewrite. The comparison uses
+    the stable part of the payload only: the verification timestamp and the
+    per-run diagnostic observations are a new inference response, not a
+    change of the managed configuration.
     """
     if previous is None:
         return {"changed": True, "write_required": True}
-    changed = _stable_evidence(previous) != _stable_evidence(current)
+    previous_stable = split_evidence(previous)["stable"]
+    current_stable = split_evidence(current)["stable"]
+    changed = previous_stable != current_stable
     return {"changed": changed, "write_required": changed}
 
 
@@ -475,6 +691,7 @@ class FilterModule:
             "guest_agent_accepted": guest_agent_accepted,
             "memory_assessment": memory_assessment,
             "disk_assessment": disk_assessment,
+            "installation_capacity_assessment": installation_capacity_assessment,
             "nvidia_gpu_rows": nvidia_gpu_rows,
             "pci_kernel_driver": pci_kernel_driver,
             "artifact_state": artifact_state,
@@ -487,7 +704,9 @@ class FilterModule:
             "nvidia_reboot_allowed": nvidia_reboot_allowed,
             "nvidia_activation_state": nvidia_activation_state,
             "nvidia_package_state": nvidia_package_state,
+            "nvidia_dependency_closure": nvidia_dependency_closure,
             "evidence_change_required": evidence_change_required,
+            "split_evidence": split_evidence,
             "json_object": json_object,
             "polystrata_environment_path": environment_path,
         }

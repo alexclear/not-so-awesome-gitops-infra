@@ -1,0 +1,138 @@
+{
+  "branch": "580-server",
+  "upstream_version": "580.178.04",
+  "apt_version": "580.178.04-0ubuntu0.24.04.1",
+  "source": "nvidia-graphics-drivers-580-server",
+  "distribution": "ubuntu-24.04-noble",
+  "packages": [
+    {
+      "name": "nvidia-headless-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "nvidia-dkms-580-server",
+        "nvidia-headless-no-dkms-580-server"
+      ]
+    },
+    {
+      "name": "nvidia-utils-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "libc6 (>= 2.34)",
+        "libnvidia-compute-580-server (>= 580.178.04)",
+        "nvidia-kernel-common-580-server-580.178.04"
+      ]
+    },
+    {
+      "name": "nvidia-dkms-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "dkms",
+        "nvidia-firmware-580-server-580.178.04",
+        "nvidia-kernel-common-580-server (>= 580.178.04)",
+        "nvidia-kernel-source-580-server (>= 580.178.04)"
+      ]
+    },
+    {
+      "name": "nvidia-headless-no-dkms-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "libnvidia-cfg1-580-server (= 580.178.04-0ubuntu0.24.04.1)",
+        "libnvidia-compute-580-server (= 580.178.04-0ubuntu0.24.04.1)",
+        "nvidia-compute-utils-580-server (= 580.178.04-0ubuntu0.24.04.1)",
+        "nvidia-kernel-common-580-server (>= 580.178.04)",
+        "nvidia-kernel-source-580-server (= 580.178.04-0ubuntu0.24.04.1)"
+      ]
+    },
+    {
+      "name": "nvidia-kernel-common-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "libc6 (>= 2.38)",
+        "libpciaccess0 (>= 0.10.7)",
+        "nvidia-firmware-580-server-580.178.04"
+      ]
+    },
+    {
+      "name": "nvidia-kernel-source-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": []
+    },
+    {
+      "name": "nvidia-compute-utils-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "adduser",
+        "libc6 (>= 2.34)",
+        "libnvidia-compute-580-server"
+      ]
+    },
+    {
+      "name": "nvidia-firmware-580-server-580.178.04",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": []
+    },
+    {
+      "name": "libnvidia-compute-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "libc6 (>= 2.34)",
+        "libgcc-s1 (>= 4.3)",
+        "libssl3t64 (>= 3.0.0)",
+        "nvidia-kernel-common-580-server-580.178.04",
+        "ocl-icd-libopencl1"
+      ]
+    },
+    {
+      "name": "libnvidia-cfg1-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "depends": [
+        "libc6 (>= 2.34)",
+        "nvidia-kernel-common-580-server-580.178.04"
+      ]
+    }
+  ],
+  "conflicting_packages": [
+    {
+      "name": "nvidia-driver-535-server",
+      "version": "535.216.03-0ubuntu0.24.04.1",
+      "branch": "535-server"
+    },
+    {
+      "name": "nvidia-headless-535-server",
+      "version": "535.216.03-0ubuntu0.24.04.1",
+      "branch": "535-server"
+    },
+    {
+      "name": "nvidia-dkms-535-server",
+      "version": "535.216.03-0ubuntu0.24.04.1",
+      "branch": "535-server"
+    },
+    {
+      "name": "nvidia-kernel-common-535-server",
+      "version": "535.216.03-0ubuntu0.24.04.1",
+      "branch": "535-server"
+    },
+    {
+      "name": "libnvidia-compute-535-server",
+      "version": "535.216.03-0ubuntu0.24.04.1",
+      "branch": "535-server"
+    }
+  ],
+  "open_module_packages": [
+    {
+      "name": "nvidia-dkms-580-open",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "branch": "580-open"
+    },
+    {
+      "name": "nvidia-kernel-source-580-open",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "branch": "580-open"
+    },
+    {
+      "name": "nvidia-open-580-server",
+      "version": "580.178.04-0ubuntu0.24.04.1",
+      "branch": "580-open"
+    }
+  ]
+}
