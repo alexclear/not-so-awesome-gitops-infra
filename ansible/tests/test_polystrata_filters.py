@@ -2363,7 +2363,7 @@ class PolyStrataServiceMountDependencyTests(unittest.TestCase):
             "polystrata_cuda_home": "/usr/local/cuda-12.9",
             "polystrata_api_host": "127.0.0.1",
             "polystrata_api_port": 8080,
-            "polystrata_service_memory_lock": "unlimited",
+            "polystrata_service_memory_lock": "infinity",
             "polystrata_engine_name": "strata",
             "polystrata_api_key_credential_name": "polystrata-api-key",
             "polystrata_api_key_credential_file": "/etc/polystrata-credentials/api-key",

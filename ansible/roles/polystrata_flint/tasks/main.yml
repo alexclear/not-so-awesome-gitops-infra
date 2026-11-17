@@ -221,7 +221,6 @@
         "gpus_asked": true
       }
   register: polystrata_flint_config
-  notify: Restart polystrata service
   tags: [flint]
 
 - name: Read the installed Flint run configuration

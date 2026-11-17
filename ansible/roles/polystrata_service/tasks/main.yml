@@ -82,7 +82,23 @@
     group: root
     mode: "0644"
   register: polystrata_service_unit
-  notify: Restart polystrata service
+  tags: [service]
+
+# The unit, the credential and the wrapper all feed the running service, so
+# a change of any of them has to restart it before the verification runs.
+# `state: started` on an already running service is a no-op, so the restart
+# is explicit and happens here rather than in a handler at the end of the
+# play: the verification below observes the service that these files
+# describe, not the one that was running before.
+- name: Restart the PolyStrata service when its unit, credential or wrapper changed
+  ansible.builtin.systemd_service:
+    name: polystrata.service
+    state: restarted
+    daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"
+  when: >-
+    polystrata_service_unit.changed | default(false)
+    or polystrata_api_key_credential.changed | default(false)
+    or polystrata_api_key_wrapper.changed | default(false)
   tags: [service]
 
 - name: Enable and start the PolyStrata service
@@ -298,8 +314,10 @@
   tags: [verification]
 
 # A structured tool call. The schema of the answer is checked against the
-# one that the server documents: a list of calls, each with a function name
-# and a JSON object of arguments.
+# one that the server returns: a list of calls, each with an identifier, a
+# type and a function with a name and its arguments. The arguments are the
+# JSON text of the call's parameters, which is the form of the OpenAI wire
+# format, so the check parses them rather than expecting a mapping.
 - name: Run a structured tool-call request
   ansible.builtin.uri:
     url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
@@ -340,6 +358,13 @@
   changed_when: false
   tags: [verification]
 
+- name: Parse the arguments of the returned tool call
+  ansible.builtin.set_fact:
+    polystrata_tool_call_arguments: >-
+      {{ polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.arguments
+         | from_json }}
+  tags: [verification]
+
 - name: Require the tool call to match the documented schema
   ansible.builtin.assert:
     that:
@@ -348,14 +373,18 @@
         polystrata_tool_call_response.json.choices[0].message.tool_calls
         | default([]) | length > 0
       - >-
-        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name
+        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].id
         | default('') | length > 0
       - >-
-        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.arguments
-        is mapping
+        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].type
+        | default('') == 'function'
       - >-
-        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.arguments
-        | default({}) | length > 0
+        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name
+        | default('') | length > 0
+      - polystrata_tool_call_arguments is mapping
+      - polystrata_tool_call_arguments | length > 0
+      - >-
+        polystrata_tool_call_arguments.city | default('') | length > 0
       - >-
         polystrata_tool_call_response.json.choices[0].finish_reason
         | default('') == 'tool_calls'
@@ -482,7 +511,8 @@
         },
         "tool_call": {
           "finish_reason": "{{ polystrata_tool_call_response.json.choices[0].finish_reason | default('') }}",
-          "tool_name": "{{ polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name | default('') }}"
+          "tool_name": "{{ polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name | default('') }}",
+          "tool_arguments": {{ polystrata_tool_call_arguments | to_nice_json }}
         },
         "long_prompt": {
           "prompt_tokens": {{ polystrata_long_prompt_response.json.usage.prompt_tokens | default(0) }},
