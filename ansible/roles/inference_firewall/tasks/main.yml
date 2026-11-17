@@ -86,14 +86,14 @@
   changed_when: "'Skipping adding existing rule' not in ufw_allow_polystrata.stdout"
   tags: [firewall]
 
+# `ufw enable` takes no argument and asks for a confirmation, so the
+# answer is fed to its standard input. The rules above are in place before
+# it is enabled, so the firewall never comes up without them.
 - name: Enable the UFW firewall
-  ansible.builtin.command:
-    argv:
-      - /usr/sbin/ufw
-      - enable
-      - --force
+  ansible.builtin.shell:
+    cmd: "echo y | /usr/sbin/ufw enable"
   register: ufw_enable
-  changed_when: "'Firewall is already enabled' not in ufw_enable.stdout"
+  changed_when: "'Firewall is active and enabled on system startup' in ufw_enable.stdout"
   tags: [firewall]
 
 # The policy is read back from the firewall itself, so that the verification
