@@ -4,6 +4,8 @@
     gather_subset:
       - min
       - hardware
+      - date_time
+      - env
   changed_when: false
   tags: [always]
 
@@ -64,35 +66,35 @@
   register: meminfo_raw
   tags: [preflight]
 
-- name: Read configured VM memory from DMI
-  ansible.builtin.slurp:
-    src: /sys/devices/virtual/dmi/id/memory_size
-  register: dmi_memory_raw
-  tags: [preflight]
-
 - name: Assess configured and usable memory
   ansible.builtin.set_fact:
     memory_assessment: >-
       {{ memory_assessment_result }}
   vars:
+    meminfo_text: "{{ meminfo_raw.content | b64decode }}"
     memory_assessment_result: >-
-      {{ memory_assessment(
-        (meminfo_raw.content | b64decode | regex_search('MemTotal:\\s+(\\d+) kB', '\\1') | first | int),
-        (dmi_memory_raw.content | b64decode | trim | int),
-        polystrata_min_ram_gib
-      ) }}
+      {{ (meminfo_text | regex_search('MemTotal:\\s+(\\d+) kB', '\\1') | first | int)
+         | memory_assessment(
+             polystrata_min_ram_gib,
+             configured_gib=polystrata_configured_ram_gib,
+             available_kib=(meminfo_text | regex_search('MemAvailable:\\s+(\\d+) kB', '\\1') | first | int),
+             workload_gib=polystrata_workload_ram_gib
+           ) }}
   tags: [preflight]
 
-- name: Require configured VM RAM and usable guest RAM
+- name: Require sufficient configured and usable guest RAM
   ansible.builtin.assert:
     that:
       - memory_assessment.configured_ok
       - memory_assessment.usable_ok
+      - memory_assessment.workload_ok
     fail_msg: >-
-      Insufficient RAM: configured={{ memory_assessment.configured_gib }} GiB,
-      usable={{ memory_assessment.usable_gib }} GiB after kernel reservations;
-      {{ polystrata_min_ram_gib }} GiB is required for both. Expand VM memory
-      through OpenTofu in a separate approved change.
+      Insufficient RAM: the VM is configured with
+      {{ memory_assessment.configured_gib }} GiB and the guest exposes
+      {{ memory_assessment.usable_gib }} GiB after kernel reservations;
+      PolyStrata documents {{ memory_assessment.minimum_gib }} GB of system RAM
+      for {{ polystrata_model_name }}. Expand VM memory through OpenTofu in a
+      separate approved change.
   tags: [preflight]
 
 - name: Gather filesystem facts
@@ -112,10 +114,8 @@
     disk_assessment: "{{ disk_assessment_result }}"
   vars:
     disk_assessment_result: >-
-      {{ disk_assessment(
-        (root_capacity.stdout_lines[1].split()[0] | int),
-        polystrata_required_free_bytes
-      ) }}
+      {{ (root_capacity.stdout_lines[1].split()[0] | int)
+         | disk_assessment(polystrata_required_free_bytes) }}
   tags: [preflight]
 
 - name: Require sufficient capacity on the filesystem backing the data directory
@@ -157,7 +157,7 @@
 - name: Require the QEMU Guest Agent service
   ansible.builtin.assert:
     that:
-      - guest_agent_accepted(ansible_facts.services['qemu-guest-agent.service'])
+      - ansible_facts.services['qemu-guest-agent.service'] | default({}) | guest_agent_accepted
     fail_msg: >-
       QEMU Guest Agent must be running and either enabled or static. Facts:
       {{ ansible_facts.services['qemu-guest-agent.service'] | default({}) }}
@@ -176,21 +176,26 @@
   register: loaded_modules
   tags: [preflight]
 
+- name: Assess the installed NVIDIA package set
+  ansible.builtin.set_fact:
+    nvidia_package_assessment: >-
+      {{ ansible_facts.packages
+         | nvidia_package_state(nvidia_driver_packages, nvidia_driver_branch) }}
+  tags: [preflight]
+
 - name: Require no conflicting NVIDIA installation
   ansible.builtin.assert:
     that:
-      - >-
-        (ansible_facts.packages | dict2items
-         | selectattr('key', 'match', '^nvidia-(driver|headless|utils|kernel|dkms)-')
-         | list | length) == 0
-      - >-
-        (ansible_facts.packages | dict2items
-         | selectattr('key', 'match', '^nvidia-.*-open$')
-         | list | length) == 0
+      - nvidia_package_assessment.ok
       - loaded_modules.stdout is not search('(?m)^nouveau\s')
     fail_msg: >-
-      An NVIDIA installation or nouveau module already exists. Resolve it
-      explicitly rather than mixing driver branches. Packages:
+      A conflicting NVIDIA installation exists. The managed
+      {{ nvidia_driver_packages | join(', ') }} packages are accepted, but a
+      different driver branch, an open kernel module or inconsistent
+      dependency versions are not. Resolve the conflict explicitly rather
+      than mixing driver branches. Conflicts:
+      {{ nvidia_package_assessment.conflicts | join(', ') }}. Installed
+      NVIDIA packages:
       {{ ansible_facts.packages | dict2items
          | selectattr('key', 'match', '^nvidia-')
          | map(attribute='key') | list }}

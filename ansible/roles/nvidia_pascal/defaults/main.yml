@@ -1,8 +1,8 @@
 ---
-nvidia_driver_branch: "580-server"
-nvidia_driver_packages:
-  - nvidia-headless-580-server
-  - nvidia-utils-580-server
+# nvidia_driver_branch and nvidia_driver_packages are defined in the group
+# scope (group_vars/inference.yml) so that the read-only preflight in the
+# inference_base role assesses the installed package set against the same
+# managed package list that this role installs.
 nvidia_driver_pin:
   - "Package: nvidia-headless-580-server"
   - "Pin: version 580.*"

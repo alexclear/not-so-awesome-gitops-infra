@@ -146,18 +146,21 @@
 - name: Assess installed PolyStrata artifacts
   ansible.builtin.set_fact:
     polystrata_installation_decision: >-
-      {{ installation_decision(
-        polystrata_git_sha.stdout | trim,
-        polystrata_upstream_commit,
-        engine_artifacts_valid,
-        config_artifacts_valid,
-        model_artifacts_valid(
-          model_file_stats.results | map(attribute='stat.exists') | list,
-          model_file_stats.results | map(attribute='stat.checksum') | list,
-          polystrata_model_sha256.values() | list
-        )
-      ) }}
+      {{ (polystrata_git_sha.stdout | trim)
+         | installation_decision(
+             polystrata_upstream_commit,
+             engine_artifacts_valid,
+             config_artifacts_valid,
+             model_artifacts_valid
+           ) }}
   vars:
+    model_shard_states: >-
+      {{ (model_file_stats.results | model_shard_maps)['states'] }}
+    model_shard_checksums: >-
+      {{ (model_file_stats.results | model_shard_maps)['checksums'] }}
+    model_artifacts_valid: >-
+      {{ model_shard_states
+         | model_artifacts_valid(model_shard_checksums, polystrata_model_sha256) }}
     engine_artifacts_valid: >-
       {{ (polystrata_artifacts.results | selectattr('item', 'equalto', polystrata_engine_executable) | map(attribute='stat.exists') | first | default(false))
          and (polystrata_build_metadata.source | default('') == 'local')
@@ -188,7 +191,7 @@
     STRATA_CUDA: "12"
     STRATA_EXPERIMENTAL_SM60: "1"
     CUDA_HOME: "{{ polystrata_cuda_home }}"
-    PATH: "{{ polystrata_environment_path(ansible_env.PATH) }}"
+    PATH: "{{ ansible_env.PATH | polystrata_environment_path }}"
   register: polystrata_setup
   changed_when: >-
     polystrata_installation_decision.reinstall_required
@@ -246,8 +249,7 @@
       - polystrata_build_metadata_after.version == polystrata_engine_version
       - polystrata_model_config_after.cuda | int == 12
       - polystrata_model_config_after.exe == polystrata_engine_executable
-      - model_file_stats_after.results | map(attribute='stat.exists') | list | unique == [true]
-      - model_file_stats_after.results | map(attribute='stat.checksum') | list == polystrata_model_sha256.values() | list
+      - model_shard_states_after | model_artifacts_valid(model_shard_checksums_after, polystrata_model_sha256)
     fail_msg: >-
       PolyStrata installation validation failed. Required artifacts, the
       experimental CUDA 12 sm_61 engine metadata, the model configuration and
@@ -255,6 +257,10 @@
   vars:
     polystrata_build_metadata_after: "{{ polystrata_build_metadata_after_raw.content | b64decode | from_json }}"
     polystrata_model_config_after: "{{ polystrata_model_config_after_raw.content | b64decode | from_json }}"
+    model_shard_states_after: >-
+      {{ (model_file_stats_after.results | model_shard_maps)['states'] }}
+    model_shard_checksums_after: >-
+      {{ (model_file_stats_after.results | model_shard_maps)['checksums'] }}
   tags: [polystrata]
 
 - name: Find installed PolyStrata model configurations

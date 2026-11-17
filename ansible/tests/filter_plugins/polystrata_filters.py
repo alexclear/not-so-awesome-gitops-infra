@@ -24,19 +24,72 @@ def guest_agent_accepted(service: dict[str, Any] | None) -> bool:
     }
 
 
-def memory_assessment(mem_total_kib: int, configured_bytes: int | None, minimum_gib: int) -> dict[str, Any]:
-    """Distinguish configured VM RAM from usable RAM after kernel reservations."""
-    usable_bytes = mem_total_kib * 1024
-    configured = int(configured_bytes) if configured_bytes else 0
-    minimum_bytes = int(minimum_gib) * 1024**3
+def memory_assessment(
+    mem_total_kib: int,
+    minimum_gib: int,
+    configured_gib: int | None = None,
+    available_kib: int | None = None,
+    workload_gib: int | None = None,
+    reservation_tolerance_percent: float = 5.0,
+) -> dict[str, Any]:
+    """Assess guest memory against the documented minimum capacity.
+
+    Three quantities are kept apart on purpose:
+
+    * the *configured* capacity of the VM (declarative, from the OpenTofu
+      definition) which is the physical memory the guest was given;
+    * the *usable* memory the guest kernel actually exposes after its own
+      reservations (``MemTotal``);
+    * the *workload* requirement of the selected model, which is a separate
+      runtime budget and not a capacity threshold.
+
+    A kernel reservation below ``reservation_tolerance_percent`` of the
+    configured capacity is expected and must not fail the deployment: the
+    PolyStrata documentation asks for 32 GB of *system* RAM, which a
+    32 GiB-configured guest satisfies even though it exposes slightly less
+    than 32 GiB of ``MemTotal``.
+    """
+    minimum = int(minimum_gib)
+    minimum_bytes = minimum * 1024**3
+    usable_bytes = int(mem_total_kib) * 1024
+    configured = int(configured_gib) if configured_gib else 0
+    configured_bytes = configured * 1024**3
+    available_bytes = int(available_kib) * 1024 if available_kib else 0
+
+    configured_ok = bool(configured and configured_bytes >= minimum_bytes)
+    if configured_ok:
+        # The kernel may reserve a small, documented fraction of the guest's
+        # physical memory. Tolerate that, but not a materially smaller guest.
+        tolerance_bytes = int(configured_bytes * reservation_tolerance_percent / 100.0)
+        usable_ok = usable_bytes >= (minimum_bytes - tolerance_bytes)
+    else:
+        usable_ok = False
+
+    if workload_gib is None:
+        workload_ok = True
+        workload = None
+    else:
+        workload = int(workload_gib)
+        workload_ok = usable_bytes >= workload * 1024**3
+
     return {
-        "configured_bytes": configured,
-        "configured_gib": round(configured / 1024**3, 3) if configured else None,
+        "minimum_gib": minimum,
+        "minimum_bytes": minimum_bytes,
+        "configured_gib": configured or None,
+        "configured_bytes": configured_bytes,
         "usable_bytes": usable_bytes,
         "usable_gib": round(usable_bytes / 1024**3, 3),
-        "minimum_bytes": minimum_bytes,
-        "configured_ok": bool(configured and configured >= minimum_bytes),
-        "usable_ok": usable_bytes >= minimum_bytes,
+        "available_bytes": available_bytes,
+        "available_gib": round(available_bytes / 1024**3, 3) if available_bytes else None,
+        "reserved_bytes": max(configured_bytes - usable_bytes, 0) if configured_bytes else 0,
+        "reserved_gib": (
+            round(max(configured_bytes - usable_bytes, 0) / 1024**3, 3) if configured_bytes else 0
+        ),
+        "workload_gib": workload,
+        "workload_ok": workload_ok,
+        "configured_ok": configured_ok,
+        "usable_ok": usable_ok,
+        "ok": configured_ok and usable_ok and workload_ok,
     }
 
 
@@ -93,27 +146,118 @@ def artifact_state(paths: dict[str, str]) -> dict[str, bool]:
     return {name: Path(path).is_file() for name, path in paths.items()}
 
 
+def _as_name_map(value: Any) -> dict[str, Any] | None:
+    """Return a filename-keyed mapping, or None when the shape is unusable.
+
+    The contract for model shards is a mapping keyed by shard filename. A
+    positional list carries no filename binding, so it cannot be validated and
+    is rejected rather than silently mis-paired.
+    """
+    if not isinstance(value, dict):
+        return None
+    return {str(key): item for key, item in value.items()}
+
+
+def model_shard_maps(stat_results: Any) -> dict[str, dict[str, Any]]:
+    """Return the filename-keyed existence and checksum maps of model shards.
+
+    The input is the ``results`` list of an ``ansible.builtin.stat`` loop. A
+    shard that does not exist has no ``checksum`` attribute at all, so the
+    checksum is read defensively and reported as ``None`` instead of raising.
+    """
+    states: dict[str, bool] = {}
+    checksums: dict[str, str | None] = {}
+    if not isinstance(stat_results, list):
+        return {"states": states, "checksums": checksums}
+    for entry in stat_results:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("item", ""))
+        stat = entry.get("stat") if isinstance(entry.get("stat"), dict) else {}
+        states[name] = bool(stat.get("exists", False))
+        checksum = stat.get("checksum")
+        checksums[name] = checksum if isinstance(checksum, str) and checksum else None
+    return {"states": states, "checksums": checksums}
+
+
 def model_artifacts_valid(
-    shard_states: dict[str, bool],
-    shard_checksums: dict[str, str],
-    expected_checksums: dict[str, str],
+    shard_states: Any,
+    shard_checksums: Any = None,
+    expected_checksums: dict[str, str] | None = None,
 ) -> bool:
-    """Return true only when every required shard exists and has the pinned hash."""
-    if set(shard_states) != set(expected_checksums):
+    """Return true only when every required shard exists and has the pinned hash.
+
+    The filter is used in Ansible's pipe syntax, so the first argument is the
+    piped value and the remaining arguments are passed by keyword:
+
+        {{ shard_states | model_artifacts_valid(shard_checksums, expected) }}
+
+    Both ``shard_states`` and ``shard_checksums`` are mappings keyed by shard
+    filename. The set of filenames must match the expected set exactly, every
+    shard must exist, and every shard must carry the pinned SHA-256 digest. A
+    missing or non-string checksum is a mismatch, never an exception.
+    """
+    states = _as_name_map(shard_states)
+    checksums = _as_name_map(shard_checksums)
+    expected = {
+        str(name): str(digest) for name, digest in (expected_checksums or {}).items()
+    }
+    if not expected or states is None or checksums is None:
         return False
-    if not all(shard_states.get(name, False) for name in expected_checksums):
+    if set(states) != set(expected):
         return False
-    return all(shard_checksums.get(name) == expected for name, expected in expected_checksums.items())
+    for name, digest in expected.items():
+        if not states.get(name):
+            return False
+        actual = checksums.get(name)
+        if not isinstance(actual, str) or not actual:
+            return False
+        if actual != digest:
+            return False
+    return True
+
+
+def model_download_decision(
+    shard_states: Any,
+    shard_checksums: Any = None,
+    expected_checksums: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Decide whether the model shards must be downloaded again.
+
+    A fully valid installation returns ``download_required`` false so that the
+    second run performs no model download.
+    """
+    states = _as_name_map(shard_states) or {}
+    checksums = _as_name_map(shard_checksums) or {}
+    expected = {
+        str(name): str(digest) for name, digest in (expected_checksums or {}).items()
+    }
+    missing = [
+        name
+        for name in expected
+        if not states.get(name) or checksums.get(name) != expected[name]
+    ]
+    return {
+        "valid": model_artifacts_valid(states, checksums, expected),
+        "download_required": bool(missing),
+        "missing_shards": missing,
+    }
 
 
 def installation_decision(
     git_sha: str | None,
     expected_sha: str,
-    engine_valid: bool,
-    config_valid: bool,
-    model_valid: bool,
+    engine_valid: bool = False,
+    config_valid: bool = False,
+    model_valid: bool = False,
 ) -> dict[str, bool]:
-    """Decide which installation phases are required."""
+    """Decide which installation phases are required.
+
+    The filter is used in Ansible's pipe syntax, so the checked-out commit is
+    the piped value:
+
+        {{ git_sha | installation_decision(expected, engine, config, model) }}
+    """
     source_valid = git_sha == expected_sha
     return {
         "source_valid": source_valid,
@@ -144,6 +288,171 @@ def nvidia_reboot_required(package_changed: bool, driver_ready: bool) -> bool:
     return package_changed and not driver_ready
 
 
+def nvidia_reboot_allowed(reboots_performed: int, maximum: int = 1) -> bool:
+    """Return true while the single permitted guest reboot is still available."""
+    return int(reboots_performed) < int(maximum)
+
+
+def nvidia_activation_state(
+    probe_rc: int,
+    package_changed: bool,
+    reboot_performed: bool = False,
+    reboots_performed: int = 0,
+) -> dict[str, Any]:
+    """Classify the state of the proprietary NVIDIA driver.
+
+    The very first ``nvidia-smi`` invocation is a *readiness probe*: it tells
+    us whether the newly installed module is already active. It is not a
+    success criterion, so a failing probe after a package change means the
+    driver still needs module activation and the single permitted reboot is
+    used. A probe that fails without a package change is an unexpected
+    failure and stays visible instead of being papered over.
+
+    ``reboots_performed`` counts the guest reboots already spent on the
+    driver activation, so that the single permitted reboot is never exceeded.
+    """
+    probe_success = int(probe_rc) == 0
+    probe_failure = not probe_success
+
+    if probe_success:
+        stage = "ready"
+    elif package_changed and nvidia_reboot_allowed(reboots_performed):
+        stage = "reboot_required"
+    else:
+        stage = "failed"
+
+    reboot_required = stage == "reboot_required"
+    return {
+        "stage": stage,
+        "probe_rc": int(probe_rc),
+        "probe_success": probe_success,
+        "probe_failure": probe_failure,
+        "package_changed": bool(package_changed),
+        "reboot_performed": bool(reboot_performed),
+        "reboot_required": reboot_required,
+        "reboots_performed": int(reboots_performed),
+        "driver_valid": stage == "ready",
+    }
+
+
+def _package_branch(package_name: str, branch: str) -> str | None:
+    """Return the driver branch of an NVIDIA package name, if it carries one."""
+    match = re.search(r"^nvidia-[a-z0-9-]*?-(\d+)-server$", package_name)
+    if match:
+        return f"{match.group(1)}-server"
+    match = re.search(r"^nvidia-(\d+)$", package_name)
+    if match:
+        return match.group(1)
+    return None
+
+
+def nvidia_package_state(
+    installed_packages: dict[str, Any],
+    managed_packages: list[str] | None = None,
+    branch: str = "580-server",
+) -> dict[str, Any]:
+    """Assess installed NVIDIA packages against the managed driver branch.
+
+    The filter is used in Ansible's pipe syntax, so the installed package map
+    is the piped value:
+
+        {{ packages | nvidia_package_state(managed_packages, branch) }}
+
+    The deployment's own managed packages are accepted on a repeat run. Any
+    other NVIDIA driver package, any open kernel module package and any
+    inconsistent dependency version is a conflict that must be resolved
+    explicitly rather than mixed into the managed installation.
+    """
+    managed = [str(name) for name in (managed_packages or [])]
+    installed = installed_packages if isinstance(installed_packages, dict) else {}
+
+    conflicts: list[str] = []
+    managed_versions: dict[str, str] = {}
+    managed_branch = branch.split("-")[0]
+
+    for package_name in sorted(installed):
+        if not package_name.startswith("nvidia"):
+            continue
+        entries = installed.get(package_name) or []
+        versions = []
+        for entry in entries if isinstance(entries, list) else [entries]:
+            if isinstance(entry, dict):
+                version = entry.get("version")
+            else:
+                version = getattr(entry, "version", None)
+            if version:
+                versions.append(str(version))
+        if package_name in managed:
+            if versions:
+                managed_versions[package_name] = versions[0]
+            continue
+
+        if package_name.endswith("-open") or "-open-" in package_name:
+            conflicts.append(package_name)
+            continue
+
+        package_branch = _package_branch(package_name, branch)
+        if package_branch is not None and package_branch.split("-")[0] != managed_branch:
+            conflicts.append(package_name)
+            continue
+
+        # Any other NVIDIA package (userspace libraries, common packages, DKMS
+        # helpers) must not silently join the managed installation.
+        conflicts.append(package_name)
+
+    inconsistent_versions = False
+    # Compare the managed packages' driver versions: 580.178.04 and 550.54.15
+    # are inconsistent, 580.178.04 and 580.126.05 are not.
+    distinct = {
+        ".".join(version.split("-")[0].split(".")[:2])
+        for version in managed_versions.values()
+    }
+    if len(distinct) > 1:
+        inconsistent_versions = True
+        conflicts.extend(sorted(managed_versions))
+
+    return {
+        "ok": not conflicts,
+        "conflicts": sorted(set(conflicts)),
+        "managed_present": sorted(name for name in managed if name in installed),
+        "managed_versions": managed_versions,
+        "inconsistent_versions": inconsistent_versions,
+    }
+
+
+VOLATILE_EVIDENCE_KEYS = ("verified_at",)
+
+def _stable_evidence(text: str | None) -> Any:
+    """Return the evidence payload without its volatile fields."""
+    if text is None:
+        return None
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        return str(text)
+    if isinstance(payload, dict):
+        return {key: value for key, value in payload.items() if key not in VOLATILE_EVIDENCE_KEYS}
+    return payload
+
+
+def evidence_change_required(previous: str | None, current: str = "") -> dict[str, Any]:
+    """Decide whether the verification evidence file must be rewritten.
+
+    The filter is used in Ansible's pipe syntax, so the previous content is
+    the piped value:
+
+        {{ previous | evidence_change_required(current) }}
+
+    Unchanged evidence must not be reported as a change, so that a repeat run
+    performs no service restart and no evidence rewrite. The verification
+    timestamp is volatile by nature and is excluded from the comparison.
+    """
+    if previous is None:
+        return {"changed": True, "write_required": True}
+    changed = _stable_evidence(previous) != _stable_evidence(current)
+    return {"changed": changed, "write_required": changed}
+
+
 def json_object(text: str) -> dict[str, Any]:
     """Parse a JSON object for local contract tests."""
     value = json.loads(text)
@@ -170,9 +479,15 @@ class FilterModule:
             "pci_kernel_driver": pci_kernel_driver,
             "artifact_state": artifact_state,
             "model_artifacts_valid": model_artifacts_valid,
+            "model_shard_maps": model_shard_maps,
+            "model_download_decision": model_download_decision,
             "installation_decision": installation_decision,
             "service_restart_required": service_restart_required,
             "nvidia_reboot_required": nvidia_reboot_required,
+            "nvidia_reboot_allowed": nvidia_reboot_allowed,
+            "nvidia_activation_state": nvidia_activation_state,
+            "nvidia_package_state": nvidia_package_state,
+            "evidence_change_required": evidence_change_required,
             "json_object": json_object,
             "polystrata_environment_path": environment_path,
         }

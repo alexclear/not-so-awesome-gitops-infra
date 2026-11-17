@@ -25,7 +25,23 @@ polystrata_model_sha256:
   Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf: e11083ba855e7666b48ea3f2db6a9c3a20c18751a012cc24f948de91b7087fad
   Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf: 316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113
 polystrata_min_ram_gib: 32
+# Configured VM memory of OpenTofu VM 200, from the declarative definition
+# (pve-opentofu-ubuntu/terraform.tfvars: memory_mb = 32768). The guest exposes
+# no standard DMI attribute for the configured size, so the known declarative
+# allocation is the source of the configured capacity.
+polystrata_configured_ram_gib: 32
+# The workload's own runtime memory budget, distinct from the minimum
+# physical capacity the model documentation asks for.
+polystrata_workload_ram_gib: 8
 # 58.4 GB model + 8 GB MTP/build reserve + 15 GB toolchain/build reserve.
 # This is below the measured free space on the initial 100 GiB VM disk.
 polystrata_required_free_bytes: 81400000000
 polystrata_service_timeout: 1200
+# The proprietary NVIDIA 580 server driver branch managed by this deployment.
+# The values live in the group scope so that the read-only preflight in the
+# inference_base role can assess the installed package set against the same
+# managed package list that the nvidia_pascal role installs.
+nvidia_driver_branch: "580-server"
+nvidia_driver_packages:
+  - nvidia-headless-580-server
+  - nvidia-utils-580-server

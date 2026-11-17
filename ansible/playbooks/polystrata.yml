@@ -1,5 +1,10 @@
 ---
-- name: Manage PolyStrata inference server on Ubuntu VM 200
+# The `preflight` tag selects read-only checks only. The preflight tasks carry
+# the `preflight` tag and the installing tasks carry the `base` tag. No role
+# declares a role-level tag, so an installing task can never inherit
+# `preflight` from its role. A single play keeps every task in one place, so
+# `--tags preflight` selects each read-only check exactly once.
+- name: Manage the PolyStrata inference server on Ubuntu VM 200
   hosts: inference
   become: true
   gather_facts: true
@@ -7,12 +12,7 @@
   any_errors_fatal: true
   roles:
     - role: inference_base
-      tags: [preflight, base]
     - role: nvidia_pascal
-      tags: [nvidia]
     - role: cuda_toolkit
-      tags: [cuda]
     - role: polystrata
-      tags: [polystrata]
     - role: polystrata_service
-      tags: [service, verification]

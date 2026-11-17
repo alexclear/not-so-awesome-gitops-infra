@@ -16,18 +16,46 @@ are not modified by this playbook.
 Run from this directory:
 
 ```sh
+export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
 ansible-inventory -i inventory/homelab.ini --list
 ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --syntax-check
+ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --list-tasks --tags preflight
 ansible-lint
 python3 -m unittest discover -s tests -p 'test_*.py' -v
+```
+
+## Live deployment
+
+The deployment runs on a macOS control host with a working SSH agent. It
+installs packages on the guest, performs at most one guest reboot and starts
+the service. It does not change the Proxmox host or the VM definition.
+
+```sh
+cd ansible
+export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
 ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml
 ```
 
-For the required Mac SSH agent socket:
+A read-only preflight that changes nothing on the guest:
 
 ```sh
-export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
+ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --tags preflight
 ```
+
+## Tag isolation
+
+`--tags preflight` selects only read-only checks. The preflight tasks carry
+the `preflight` tag and the installing tasks carry the `base` tag; no role
+declares a role-level tag, so an installing task can never inherit
+`preflight` from its role. The playbook uses a single play, so every check
+is selected exactly once. Verify the selection before every deployment:
+
+```sh
+ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --list-tasks --tags preflight
+```
+
+The selected list must contain no package install, no download, no reboot and
+no service change. The local test suite asserts this.
 
 ## Managed state
 
@@ -46,18 +74,54 @@ The driver and toolkit are pinned independently: the driver to the Ubuntu
 
 ## Capacity and failure policy
 
-Preflight reports configured VM RAM separately from usable guest RAM after
-kernel reservations. It fails when either is below 32 GiB. Disk capacity is
-measured in bytes on the filesystem backing `/srv/polystrata-data` and compared
-with the selected model's requirement: about 58.4 GB for Coder IQ1_M, plus
-about 8 GB for the MTP draft layer and about 15 GB for the CUDA toolchain,
-source and build caches (81.4 GB total). Fix a deficit in a separately approved
-OpenTofu change (VM memory, disk expansion, or an additional disk); this
-playbook never repartitions a disk.
+Preflight keeps three memory quantities apart. The *configured* capacity is
+the declarative VM memory of OpenTofu VM 200 (`memory_mb = 32768`, that is
+32 GiB); the guest exposes no standard DMI attribute for the configured size,
+so the known declarative allocation is the source of that capacity. The
+*usable* memory is the guest's `MemTotal` after the kernel's own
+reservations, and the *workload* budget is the selected model's runtime
+requirement, which is not a capacity threshold.
+
+PolyStrata documents 32 GB of system RAM for IQ1_M. A guest that is
+configured with 32 GiB and reports a slightly smaller `MemTotal` because the
+kernel reserved memory satisfies that requirement and must not fail the
+deployment. A guest that is materially smaller, or that cannot expose the
+configured capacity, fails the preflight with the measured deficit. Fix a
+deficit in a separately approved OpenTofu change (VM memory, disk expansion,
+or an additional disk); this playbook never repartitions a disk.
+
+Disk capacity is measured in bytes on the filesystem backing
+`/srv/polystrata-data` and compared with the selected model's requirement:
+about 58.4 GB for Coder IQ1_M, plus about 8 GB for the MTP draft layer and
+about 15 GB for the CUDA toolchain, source and build caches (81.4 GB total).
 
 If the GPU or proprietary driver cannot initialize, the API cannot become
 healthy, or SSH does not recover after the required guest reboot, the playbook
 fails and does not claim a complete deployment.
+
+## Idempotency
+
+A second run over an unchanged installation must not install, reboot,
+download or restart anything. The installation decision is derived from the
+checked-out commit, the engine metadata, the model configuration and the
+SHA-256 digest of every pinned model shard, so a valid installation skips
+`setup.sh` and the model download entirely. The verification evidence
+compares the recorded payload without its volatile timestamp, so unchanged
+evidence is not rewritten and does not trigger a service restart. The
+`daemon-reload` of the service unit follows the unit template change only.
+
+## NVIDIA driver activation
+
+The first `nvidia-smi` invocation is a readiness probe, not a success
+criterion. If the newly installed proprietary module is not yet active, the
+playbook performs the single permitted guest reboot, reconnects and then
+validates `nvidia-smi` strictly. A probe that fails without a package change
+is an unexpected failure and stays visible.
+
+A repeat run accepts the deployment's own managed 580 server packages. A
+different driver branch, an open kernel module package or inconsistent
+dependency versions are rejected by the preflight and must be resolved
+explicitly.
 
 ## Rollback
 

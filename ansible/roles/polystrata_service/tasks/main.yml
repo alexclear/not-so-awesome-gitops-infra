@@ -24,7 +24,7 @@
     name: polystrata.service
     enabled: true
     state: started
-    daemon_reload: true
+    daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"
   tags: [service]
 
 - name: Wait for the PolyStrata API to become healthy
@@ -91,13 +91,27 @@
   register: gpu_after_inference
   tags: [verification]
 
-- name: Record functional verification evidence
-  ansible.builtin.copy:
-    dest: /var/lib/polystrata/verification.json
-    owner: "{{ polystrata_service_user }}"
-    group: "{{ polystrata_service_group }}"
-    mode: "0640"
-    content: |
+- name: Read the existing verification evidence
+  ansible.builtin.stat:
+    path: /var/lib/polystrata/verification.json
+  register: polystrata_evidence_stat
+  tags: [verification]
+
+- name: Read the existing verification evidence content
+  ansible.builtin.slurp:
+    src: /var/lib/polystrata/verification.json
+  register: polystrata_evidence_raw
+  when: polystrata_evidence_stat.stat.exists
+  tags: [verification]
+
+- name: Assess whether the verification evidence changed
+  ansible.builtin.set_fact:
+    polystrata_evidence_decision: >-
+      {{ (polystrata_evidence_raw.content | b64decode)
+         if polystrata_evidence_stat.stat.exists else None
+         | evidence_change_required(polystrata_evidence_content) }}
+  vars:
+    polystrata_evidence_content: |
       {
         "verified_at": "{{ ansible_date_time.iso8601 }}",
         "health": {{ polystrata_health.json | to_nice_json }},
@@ -106,4 +120,14 @@
         "gpu_before_inference": "{{ gpu_before_inference.stdout }}",
         "gpu_after_inference": "{{ gpu_after_inference.stdout }}"
       }
+  tags: [verification]
+
+- name: Record functional verification evidence
+  ansible.builtin.copy:
+    dest: /var/lib/polystrata/verification.json
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0640"
+    content: "{{ polystrata_evidence_content }}"
+  when: polystrata_evidence_decision.write_required
   tags: [verification]
