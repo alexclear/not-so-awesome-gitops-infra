@@ -43,6 +43,11 @@
 # so they are copied aside before the directory is replaced and restored
 # afterwards. The model shards are on the dedicated model filesystem and are
 # never touched by the checkout.
+# The Coder rollback target lives inside the installation directory. Its
+# engine and its run configuration must survive a re-checkout of the source,
+# so they are copied aside before the directory is replaced and restored
+# afterwards. The model shards are on the dedicated model filesystem and are
+# never touched by the checkout.
 - name: Read the state of the Coder rollback artifacts before the checkout
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -52,6 +57,28 @@
     - "{{ polystrata_install_dir }}/{{ polystrata_coder_model_config }}"
   tags: [polystrata]
 
+- name: Read the commit of the existing PolyStrata checkout
+  ansible.builtin.command:
+    cmd: git rev-parse HEAD
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_existing_commit
+  when: polystrata_git_state.stat.exists
+  failed_when: false
+  tags: [polystrata]
+
+# The checkout is replaced when it carries another commit than the pinned
+# one, and it is preserved as it is when it already carries the pinned one.
+- name: Assess whether the PolyStrata checkout has to be replaced
+  ansible.builtin.set_fact:
+    polystrata_checkout_replacement_required: >-
+      {{ (not polystrata_git_state.stat.exists)
+         or (polystrata_existing_commit.stdout | default('') | trim
+             != polystrata_upstream_commit) }}
+  tags: [polystrata]
+
 - name: Create the directory that holds the preserved Coder artifacts
   ansible.builtin.file:
     path: "{{ polystrata_coder_preserve_dir }}"
@@ -59,10 +86,12 @@
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
     mode: "0750"
-  when: >-
-    polystrata_coder_preserved.results
-    | selectattr('stat.exists')
-    | list | length > 0
+  when:
+    - polystrata_checkout_replacement_required
+    - >-
+      polystrata_coder_preserved.results
+      | selectattr('stat.exists')
+      | list | length > 0
   tags: [polystrata]
 
 - name: Preserve the Coder engine and run configuration
@@ -79,10 +108,12 @@
   loop_control:
     loop_var: item
     label: "{{ item }}"
-  when: >-
-    polystrata_coder_preserved.results
-    | selectattr('stat.exists')
-    | list | length > 0
+  when:
+    - polystrata_checkout_replacement_required
+    - >-
+      polystrata_coder_preserved.results
+      | selectattr('stat.exists')
+      | list | length > 0
   vars:
     item_name: >-
       {{ 'engine-cuda12' if item == polystrata_engine_dir
@@ -147,6 +178,36 @@
   when: not polystrata_git_state.stat.exists
   tags: [polystrata]
 
+# An existing checkout that carries another commit is moved to the pinned
+# one. The checkout was made shallow, so the pinned commit is fetched
+# explicitly before it is checked out: a shallow clone of a different commit
+# does not have it.
+- name: Fetch the pinned PolyStrata commit into the checkout
+  ansible.builtin.command:
+    cmd: git fetch --depth 1 origin {{ polystrata_upstream_commit }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: true
+  register: polystrata_git_fetch
+  when:
+    - polystrata_git_state.stat.exists
+    - polystrata_existing_commit.stdout | default('') | trim != polystrata_upstream_commit
+  tags: [polystrata]
+
+- name: Check out the pinned PolyStrata commit
+  ansible.builtin.command:
+    cmd: git checkout --force {{ polystrata_upstream_commit }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: true
+  register: polystrata_git_checkout
+  when:
+    - polystrata_git_state.stat.exists
+    - polystrata_existing_commit.stdout | default('') | trim != polystrata_upstream_commit
+  tags: [polystrata]
+
 - name: Restore the ownership of the installation directory
   ansible.builtin.file:
     path: "{{ polystrata_install_dir }}"
@@ -154,7 +215,7 @@
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
     recurse: true
-  when: not polystrata_git_state.stat.exists
+  when: polystrata_checkout_replacement_required
   tags: [polystrata]
 
 # The preserved Coder artifacts go back into the installation directory, so
@@ -168,7 +229,7 @@
     group: "{{ polystrata_service_group }}"
     mode: preserve
   when:
-    - not polystrata_git_state.stat.exists
+    - polystrata_checkout_replacement_required
     - >-
       polystrata_coder_preserved.results
       | selectattr('item', 'equalto', polystrata_engine_dir)
@@ -184,7 +245,7 @@
     group: "{{ polystrata_service_group }}"
     mode: preserve
   when:
-    - not polystrata_git_state.stat.exists
+    - polystrata_checkout_replacement_required
     - >-
       polystrata_coder_preserved.results
       | selectattr('item', 'equalto', polystrata_install_dir ~ '/' ~ polystrata_coder_model_config)
@@ -195,7 +256,7 @@
   ansible.builtin.file:
     path: "{{ polystrata_coder_preserve_dir }}"
     state: absent
-  when: not polystrata_git_state.stat.exists
+  when: polystrata_checkout_replacement_required
   tags: [polystrata]
 
 - name: Read the checked-out PolyStrata commit
@@ -238,6 +299,32 @@
     fail_msg: >-
       The pinned PolyStrata source does not document the required experimental
       CUDA 12 Pascal support: {{ pascal_support.stdout }}
+  tags: [polystrata]
+
+# The pinned source must carry the Flint family on the strata-poly engine.
+# The upstream project marks the family experimental, so the marker is the
+# family itself together with the engine that runs it.
+- name: Read the upstream Flint model family markers
+  ansible.builtin.command:
+    cmd: git grep -n -e '"flint"' -e 'POLY_EXE' -e 'ENGINE_POLY_DIR' -- setup.py
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: flint_support
+  tags: [polystrata]
+
+- name: Require the Flint family and the strata-poly engine in the pinned source
+  ansible.builtin.assert:
+    that:
+      - flint_support.rc == 0
+      - "'\"flint\"' in flint_support.stdout"
+      - "'POLY_EXE' in flint_support.stdout"
+      - "'ENGINE_POLY_DIR' in flint_support.stdout"
+    fail_msg: >-
+      The pinned PolyStrata source does not carry the Flint model family on
+      the strata-poly engine. The deployment refuses to proceed with a
+      revision that cannot run the model: {{ flint_support.stdout }}
   tags: [polystrata]
 
 - name: Read installed PolyStrata artifacts
@@ -382,14 +469,18 @@
   register: polystrata_configs
   tags: [polystrata]
 
-- name: Require the managed PolyStrata model configuration to exist
+# The run configuration of the active model is written by the role that
+# owns the model, which runs after this one. What this role requires is
+# that the Coder run configuration of the rollback target is in place.
+- name: Require the Coder run configuration of the rollback target to exist
   ansible.builtin.assert:
     that:
-      - polystrata_install_dir ~ '/' ~ polystrata_model_config in (polystrata_configs.files | map(attribute='path') | list)
+      - polystrata_install_dir ~ '/' ~ polystrata_coder_model_config in (polystrata_configs.files | map(attribute='path') | list)
     fail_msg: >-
-      The managed PolyStrata model configuration
-      {{ polystrata_install_dir }}/{{ polystrata_model_config }} is missing.
-      Found {{ polystrata_configs.files | map(attribute='path') | list }}.
+      The Coder run configuration of the rollback target
+      {{ polystrata_install_dir }}/{{ polystrata_coder_model_config }} is
+      missing. Found
+      {{ polystrata_configs.files | map(attribute='path') | list }}.
   tags: [polystrata]
 
 # The Coder installation is the rollback target of this deployment. Its

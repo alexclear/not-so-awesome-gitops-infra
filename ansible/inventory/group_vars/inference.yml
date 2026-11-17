@@ -38,6 +38,13 @@ inference_trusted_lan_cidr: 192.168.50.0/24
 # name, and so that the deployment fails with an empty key rather than
 # silently starting an unauthenticated service.
 polystrata_api_key: ""
+# The decrypted secret document.
+#
+# `community.sops.load_vars` publishes the decrypted document as host
+# variables, so the mapping that the encrypted file declares becomes the
+# `polystrata` variable. The declaration is empty on purpose and the
+# `sops_secret` role publishes the decrypted mapping into it.
+polystrata: {}
 polystrata_upstream_url: https://github.com/simplexai-labs/PolyStrata.git
 # The pinned upstream commit.
 #

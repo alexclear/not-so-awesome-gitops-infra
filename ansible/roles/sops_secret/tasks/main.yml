@@ -23,18 +23,21 @@
 # also be well formed: present, a single value, and long enough to be a
 # real secret. A missing, empty or malformed key is an error, so that the
 # deployment fails instead of starting a service without authentication.
+#
+# `community.sops.load_vars` publishes the decrypted document as host
+# variables, so the key is the `api_key` entry of the `polystrata` mapping
+# that the encrypted file declares.
 - name: Validate the decrypted PolyStrata API key
   ansible.builtin.assert:
     that:
-      - polystrata_api_key_decryption.polystrata is defined
-      - polystrata_api_key_decryption.polystrata.api_key is defined
-      - polystrata_api_key_decryption.polystrata.api_key is string
-      - polystrata_api_key_decryption.polystrata.api_key | trim | length > 0
-      - polystrata_api_key_decryption.polystrata.api_key | trim | length >= 32
-      - polystrata_api_key_decryption.polystrata.api_key | trim
-        == polystrata_api_key_decryption.polystrata.api_key
-      - "' ' not in polystrata_api_key_decryption.polystrata.api_key"
-      - "',' not in polystrata_api_key_decryption.polystrata.api_key"
+      - polystrata is defined
+      - polystrata.api_key is defined
+      - polystrata.api_key is string
+      - polystrata.api_key | trim | length > 0
+      - polystrata.api_key | trim | length >= 32
+      - polystrata.api_key | trim == polystrata.api_key
+      - "' ' not in polystrata.api_key"
+      - "',' not in polystrata.api_key"
     fail_msg: >-
       The SOPS-managed PolyStrata API key is absent, empty or malformed. The
       deployment fails closed: it never starts the inference service without a
@@ -45,13 +48,13 @@
   no_log: true
   tags: [secrets]
 
-# The decrypted key is published as a host variable, so that the roles that
-# run after this one read one declared name instead of the shape of the
-# decryption result. The variable is never written to a file on the guest and
-# never printed.
+# The decrypted key is published under one declared name, so that the roles
+# that run after this one read one variable instead of the shape of the
+# decrypted document. The variable is never written to a file on the guest
+# and never printed.
 - name: Publish the decrypted PolyStrata API key as a host variable
   ansible.builtin.set_fact:
-    polystrata_api_key: "{{ polystrata_api_key_decryption.polystrata.api_key }}"
+    polystrata_api_key: "{{ polystrata.api_key }}"
     cacheable: false
   no_log: true
   tags: [secrets]

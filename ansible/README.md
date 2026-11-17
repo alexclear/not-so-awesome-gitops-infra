@@ -10,6 +10,8 @@ are not modified by this playbook.
 * SSH public-key access for `ubuntu@192.168.50.239`; the key must be available
   through the local SSH agent. No private key, password or token belongs in
   this repository.
+* The `sops` and `age` binaries on the control host, and the age identity
+  that decrypts the managed secret. See "SOPS and age" below.
 * The guest address is currently DHCP-assigned. If it changes, update
   `inventory/homelab.ini`; this ACT does not alter guest networking.
 
@@ -17,6 +19,7 @@ Run from this directory:
 
 ```sh
 export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
+ansible-galaxy collection install -r requirements.yml
 ansible-inventory -i inventory/homelab.ini --list
 ansible-playbook -i inventory/homelab.ini playbooks/storage.yml --syntax-check
 ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --syntax-check
@@ -24,6 +27,246 @@ ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --list-tasks 
 ansible-lint
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
+
+## SOPS and age
+
+The PolyStrata API key is a managed secret. It is encrypted with SOPS
+against an age recipient and only the ciphertext is committed.
+
+### The recipient
+
+The age recipient is
+`age1jpjy2dck4gtgtp0lr5vsdn478a4hxm3kl2kyqzen7uga5c3zlyqsa2pya9`.
+Its public key is committed at `secrets/age-recipient.pub` and declared in
+the repository's `.sops.yaml`, whose creation rule is scoped to
+`ansible/secrets/*.sops.yaml`. Every other file of the repository stays in
+plain text, so a reviewer reads the deployment without a key.
+
+### The private identity
+
+The matching private identity **never enters the repository**. It lives
+outside it on the control host, with permissions `0600`, in a directory that
+only the owner may read:
+
+```sh
+install -d -m 0700 "$HOME/.config/sops/age"
+age-keygen -o "$HOME/.config/sops/age/keys.txt"
+chmod 0600 "$HOME/.config/sops/age/keys.txt"
+```
+
+The deployment reads it from `SOPS_AGE_KEY_FILE`, which `sops` and the
+`community.sops` collection both understand:
+
+```sh
+export SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
+```
+
+The path is the only thing that the deployment and the operator's shell
+carry. The identity's content is never an argument of a process, never an
+environment dump and never in a log.
+
+#### Backup and recovery
+
+The identity file **is** the secret. Without it the encrypted API key in
+`secrets/polystrata-api-key.sops.yaml` cannot be decrypted, and the
+deployment cannot install the credential on the guest.
+
+* Back the file up to two independent, encrypted destinations outside this
+  machine - a password manager's file vault and an offline copy are the
+  usual choices. Do **not** put it into Git, into a chat, into a ticket or
+  onto a network share.
+* Keep the permissions at `0600` on every copy, and keep the containing
+  directory at `0700`.
+* Test the backup by decrypting the secret with it:
+  `SOPS_AGE_KEY_FILE=<backup> sops --decrypt secrets/polystrata-api-key.sops.yaml`.
+  A backup that has never decrypted anything is not a backup.
+* To recover, copy the file back to the documented path, restore the
+  permissions and export `SOPS_AGE_KEY_FILE`.
+* To rotate, generate a new identity, add its recipient to `.sops.yaml`,
+  re-encrypt the secret with `sops --encrypt --in-place`, install the new
+  key on the guest through the deployment and only then retire the old
+  identity.
+
+### Rotating the API key
+
+The key itself is in `secrets/polystrata-api-key.sops.yaml`. To rotate it,
+decrypt, replace the value with a new one of at least 256 bits of
+cryptographically secure randomness, re-encrypt in place and run the
+deployment again:
+
+```sh
+python3 -c "import secrets; print(secrets.token_hex(32))"   # 256 bits
+sops --encrypt --in-place secrets/polystrata-api-key.sops.yaml
+```
+
+## API authentication
+
+The inference service requires an API key. The key is managed as a secret
+(see "SOPS and age" above) and reaches the guest only as a systemd
+credential.
+
+### The delivery path
+
+1. The `sops_secret` role decrypts `secrets/polystrata-api-key.sops.yaml` on
+   the **control host**, with `community.sops.load_vars`. The decrypted value
+   is never transferred over SSH in the clear and never lands in a task
+   argument.
+2. The `polystrata_service` role writes the key to
+   `/etc/polystrata-credentials/api-key`: a root-owned file with mode
+   `0400`, **outside** `/opt/polystrata` and **outside**
+   `/srv/polystrata-data`. The service account can read neither of the two
+   directories, so it cannot read the credential through them.
+3. The unit declares the credential:
+
+   ```ini
+   LoadCredential=polystrata-api-key:/etc/polystrata-credentials/api-key
+   ```
+
+   systemd reads the file and hands it to the service as a read-only file in
+   a private per-service directory that only root can read. The key is
+   therefore never an argument of `ExecStart=`, never in the unit file and
+   never in the process table.
+4. `ExecStart=` runs `/usr/local/sbin/polystrata-start`, a root-owned
+   wrapper that reads the credential from `$CREDENTIALS_DIRECTORY` and
+   exports it as `STRATA_API_KEY` immediately before it execs the server. The
+   wrapper drops to the service account for the server itself, so the server
+   keeps running unprivileged and the unit keeps its hardening.
+
+The upstream server refuses to start with an empty `STRATA_API_KEY`, and the
+wrapper refuses to start the server at all when the credential is absent,
+empty or malformed. **An empty key therefore prevents the service from
+starting** rather than silently switching the authentication off.
+
+### The tests
+
+The deployment proves the authentication against the live service before the
+service is exposed:
+
+| Case | Expectation |
+| --- | --- |
+| completion request without a key | `401` |
+| completion request with a wrong key | `401` |
+| completion request with the configured key | `200` and a nonempty answer |
+| the key in `ExecStart=` or in the unit file | absent |
+
+The key never appears in a log, in a Git change or in the arguments of a
+unit. The check reads the unit from the running systemd manager, so it
+observes the deployed unit and not the template.
+
+### The trusted-LAN firewall
+
+The guest had no firewall at all, so the service could not be exposed
+without exposing every port of the guest. The `inference_firewall` role
+installs this policy with UFW:
+
+* the default for incoming traffic is **deny**;
+* the outgoing traffic is allowed;
+* SSH is allowed from the trusted LAN, so that the deployment keeps its own
+  management path;
+* the PolyStrata port is allowed from the trusted LAN **only**;
+* everything else is refused.
+
+The trusted LAN is declared as `inference_trusted_lan_cidr` in the group
+scope. The deployment reads the effective policy back from the firewall and
+fails when it is not the policy that it requires.
+
+## The Flint model on the strata-poly engine
+
+### The pinned upstream revision
+
+The deployment pins PolyStrata at
+`f096adb0c2739b6348a5c69f94dfb09737c4b044`, which is the upstream release
+`v0.1.45-poly.3`. It is the first upstream revision that supports **both**
+features that this deployment needs:
+
+* the `flint` model family, which the upstream project marks experimental
+  and which runs on the `strata-poly` engine;
+* the experimental Pascal path of the CUDA 12 engine, which
+  `-DSTRATA_EXPERIMENTAL_SM60=ON` compiles for compute capability 6.1.
+
+The revision before the change was
+`7a6c098362d014cd7a0b498897ae387635169c41`, the tip of the upstream `main`
+branch. It already carries the Flint family, but the `-poly` releases are a
+separate line of the upstream engine work, and `v0.1.45-poly.3` is the first
+revision that upstream itself released with both features together. The
+commit is pinned by its immutable SHA, not by a tag, so the deployment
+cannot drift when a tag is moved.
+
+The upstream project states that the CUDA 12 build of the `strata-poly`
+engine is untested on Pascal and Volta cards. The deployment therefore does
+not take the upstream's word for it: it compiles the engine for the card
+that is actually in the guest and proves that the Pascal code is in the
+binary.
+
+### The engine is separate
+
+The `strata-poly` engine is built into `engine-poly/`, next to the working
+`strata` engine of `engine-cuda12/`. The two never share a directory, so
+building the Pascal engine cannot disturb the running Qwen engine. The
+CMake build directory of the CUDA 12 poly build is `build-poly-cuda12/`.
+
+### The proof that the P40 has code to run
+
+A successful compilation for another CUDA architecture is not a validation
+of the Tesla P40. The deployment therefore requires three things:
+
+1. the engine's own `BUILD.json` reports a **local** build, the **CUDA 12**
+   toolkit and the architecture **sm_61** and nothing else;
+2. the engine binary exists and is executable; and
+3. `cuobjdump --list-elf` on the binary reports device code for **sm_61**,
+   so the Pascal kernels are actually in the binary and not merely
+   configured.
+
+### The model
+
+| | |
+| --- | --- |
+| Family | `flint` (Flint 40B-A2.5B) |
+| Size | `UD-Q3_K_XL` |
+| File | `flint-UD-Q3_K_XL.gguf`, about 18.5 GB |
+| Repository | `unsloth/flint-GGUF` |
+| Revision | `20468edfc38ab43d6914cc88b08cbecb05d0fc62` (2026-10-21) |
+| SHA-256 | `91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c` |
+| Context | 32,768 |
+
+The model file lives on the dedicated model filesystem, in
+`/srv/polystrata-data/models/flint-UD-Q3_K_XL/`. Its checksum is verified
+against the pinned digest **before** the service is switched over to it, and
+the tokenizer of the pack folder must be in place, because the server reads
+the tokenizer from the run configuration.
+
+### The run configuration
+
+The run configuration is `strata-flint-ud_q3_k_xl.json`. It names the
+`strata-poly` engine, the model file, the tokenizer and the CUDA 12
+toolkit. It carries **no** `api_key`: the key belongs in the systemd
+credential, and the deployment asserts that the configuration does not
+carry one.
+
+## The Coder installation is the rollback target
+
+The Qwen3.8 Coder installation stays complete and untouched:
+
+* the `strata` engine in `engine-cuda12/`, with its `BUILD.json`;
+* the run configuration `strata-coder-iq1_m.json`;
+* the two model shards in `/srv/polystrata-data/models/coder-IQ1_M/`.
+
+The deployment asserts that all of them are present and that the shards
+match their pinned digests, so that a rollback is always possible. A
+re-checkout of the source copies the engine and the run configuration
+aside before the directory is replaced and restores them afterwards.
+
+To roll back, point the unit at the Coder configuration:
+
+```sh
+sudo -n sed -i 's|strata-flint-ud_q3_k_xl.json|strata-coder-iq1_m.json|' \
+    /etc/systemd/system/polystrata.service
+sudo -n systemctl daemon-reload
+sudo -n systemctl restart polystrata.service
+```
+
+The service then answers on the same address with the same API key, and the
+verification task confirms the answer.
 
 ## Storage layers
 

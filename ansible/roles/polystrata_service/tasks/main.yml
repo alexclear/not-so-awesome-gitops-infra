@@ -132,7 +132,7 @@
 
 - name: Collect pre-inference GPU telemetry
   ansible.builtin.command:
-    cmd: "nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
+    cmd: "nvidia-smi --query-gpu=name,compute_cap,temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
   changed_when: false
   register: gpu_before_inference
   tags: [verification]
@@ -171,7 +171,7 @@
 
 - name: Collect post-inference GPU telemetry
   ansible.builtin.command:
-    cmd: "nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
+    cmd: "nvidia-smi --query-gpu=name,compute_cap,temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
   changed_when: false
   register: gpu_after_inference
   tags: [verification]
@@ -255,6 +255,171 @@
       key was accepted but the inference produced nothing.
   tags: [verification]
 
+# A coding completion of at least 256 generated tokens. The request is
+# bounded so that it cannot run forever, and the response must report the
+# generated tokens that it asked for.
+- name: Run a coding completion of at least 256 generated tokens
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ polystrata_api_key }}"
+    status_code: 200
+    return_content: true
+    timeout: 1800
+    body_format: json
+    body:
+      model: "{{ polystrata_model_name | lower }}"
+      messages:
+        - role: user
+          content: >-
+            Write a complete Python function that computes the n-th Fibonacci
+            number iteratively, with a docstring, a type annotation and three
+            doctest examples. Explain the time complexity in a comment.
+      temperature: 0
+      max_tokens: 256
+      stream: false
+  register: polystrata_coding_response
+  no_log: true
+  changed_when: false
+  tags: [verification]
+
+- name: Require the coding completion to carry at least 256 generated tokens
+  ansible.builtin.assert:
+    that:
+      - polystrata_coding_response.json.choices | length > 0
+      - polystrata_coding_response.json.choices[0].message.content | default('') | trim | length > 0
+      - >-
+        (polystrata_coding_response.json.usage.completion_tokens | default(0) | int) >= 256
+    fail_msg: >-
+      The coding completion did not generate at least 256 tokens. The
+      reported usage was
+      {{ polystrata_coding_response.json.usage | default({}) }}.
+  tags: [verification]
+
+# A structured tool call. The schema of the answer is checked against the
+# one that the server documents: a list of calls, each with a function name
+# and a JSON object of arguments.
+- name: Run a structured tool-call request
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ polystrata_api_key }}"
+    status_code: 200
+    return_content: true
+    timeout: 1800
+    body_format: json
+    body:
+      model: "{{ polystrata_model_name | lower }}"
+      messages:
+        - role: user
+          content: >-
+            What is the weather in Saint Petersburg? Use the tool to find out.
+      temperature: 0
+      max_tokens: 256
+      stream: false
+      tools:
+        - type: function
+          function:
+            name: get_weather
+            description: Get the current weather of a city.
+            parameters:
+              type: object
+              properties:
+                city:
+                  type: string
+                  description: The name of the city.
+                unit:
+                  type: string
+                  enum: [celsius, fahrenheit]
+              required: [city]
+      tool_choice: auto
+  register: polystrata_tool_call_response
+  no_log: true
+  changed_when: false
+  tags: [verification]
+
+- name: Require the tool call to match the documented schema
+  ansible.builtin.assert:
+    that:
+      - polystrata_tool_call_response.json.choices | length > 0
+      - >-
+        polystrata_tool_call_response.json.choices[0].message.tool_calls
+        | default([]) | length > 0
+      - >-
+        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name
+        | default('') | length > 0
+      - >-
+        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.arguments
+        is mapping
+      - >-
+        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.arguments
+        | default({}) | length > 0
+      - >-
+        polystrata_tool_call_response.json.choices[0].finish_reason
+        | default('') == 'tool_calls'
+    fail_msg: >-
+      The tool-call request did not return a call that matches the documented
+      schema. The response was
+      {{ polystrata_tool_call_response.json }}
+  tags: [verification]
+
+# A long prompt of at least 8K tokens. The prompt is built from the
+# deployment's own documentation, so it is reproducible and it does not
+# depend on a file that the guest would have to carry. The request is
+# answered within the model's context.
+- name: Build a prompt of at least 8K tokens
+  ansible.builtin.set_fact:
+    polystrata_long_prompt: >-
+      {% for paragraph in range(240) %}
+      Paragraph {{ paragraph }} of the long prompt. The PolyStrata inference
+      server answers an OpenAI-compatible chat completion. The request
+      carries the model name, the messages, the sampling settings and the
+      generation limit. The server reads the prompt, keeps the attention
+      cache for the length of the context and writes the answer token by
+      token. This paragraph exists so that the prompt is long enough to
+      exercise the prompt path of the engine rather than only the short
+      chat path.
+      {% endfor %}
+  tags: [verification]
+
+- name: Run a completion with a prompt of at least 8K tokens
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ polystrata_api_key }}"
+    status_code: 200
+    return_content: true
+    timeout: 3600
+    body_format: json
+    body:
+      model: "{{ polystrata_model_name | lower }}"
+      messages:
+        - role: user
+          content: "{{ polystrata_long_prompt }}\n\nIn one sentence, what is the last paragraph number?"
+      temperature: 0
+      max_tokens: 64
+      stream: false
+  register: polystrata_long_prompt_response
+  no_log: true
+  changed_when: false
+  tags: [verification]
+
+- name: Require the long prompt to have been read in full
+  ansible.builtin.assert:
+    that:
+      - polystrata_long_prompt_response.json.choices | length > 0
+      - polystrata_long_prompt_response.json.choices[0].message.content | default('') | trim | length > 0
+      - >-
+        (polystrata_long_prompt_response.json.usage.prompt_tokens | default(0) | int) >= 8000
+    fail_msg: >-
+      The request with the long prompt did not read at least 8,000 prompt
+      tokens. The reported usage was
+      {{ polystrata_long_prompt_response.json.usage | default({}) }}.
+  tags: [verification]
+
 # The secret must not appear in the unit's arguments, in the unit file or in
 # the service's own log. The unit is read from the running systemd manager,
 # so the check observes the deployed unit rather than the template.
@@ -309,6 +474,19 @@
           "unauthenticated_status": {{ polystrata_unauthenticated_response.status | default(0) }},
           "wrong_key_status": {{ polystrata_wrong_key_response.status | default(0) }},
           "authenticated_status": {{ polystrata_authenticated_response.status | default(0) }}
+        },
+        "coding_completion": {
+          "completion_tokens": {{ polystrata_coding_response.json.usage.completion_tokens | default(0) }},
+          "prompt_tokens": {{ polystrata_coding_response.json.usage.prompt_tokens | default(0) }},
+          "finish_reason": "{{ polystrata_coding_response.json.choices[0].finish_reason | default('') }}"
+        },
+        "tool_call": {
+          "finish_reason": "{{ polystrata_tool_call_response.json.choices[0].finish_reason | default('') }}",
+          "tool_name": "{{ polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name | default('') }}"
+        },
+        "long_prompt": {
+          "prompt_tokens": {{ polystrata_long_prompt_response.json.usage.prompt_tokens | default(0) }},
+          "completion_tokens": {{ polystrata_long_prompt_response.json.usage.completion_tokens | default(0) }}
         },
         "gpu_before_inference": "{{ gpu_before_inference.stdout }}",
         "gpu_after_inference": "{{ gpu_after_inference.stdout }}"
