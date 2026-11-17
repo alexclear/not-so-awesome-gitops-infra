@@ -1,0 +1,109 @@
+---
+- name: Create the PolyStrata evidence directory
+  ansible.builtin.file:
+    path: /var/lib/polystrata
+    state: directory
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0750"
+  tags: [service]
+
+- name: Install the PolyStrata systemd service
+  ansible.builtin.template:
+    src: polystrata.service.j2
+    dest: /etc/systemd/system/polystrata.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: polystrata_service_unit
+  notify: Restart polystrata service
+  tags: [service]
+
+- name: Enable and start the PolyStrata service
+  ansible.builtin.systemd_service:
+    name: polystrata.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [service]
+
+- name: Wait for the PolyStrata API to become healthy
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/health"
+    status_code: 200
+    return_content: true
+  register: polystrata_health
+  retries: 30
+  delay: 10
+  until: polystrata_health.status == 200
+  changed_when: false
+  tags: [service]
+
+- name: Validate the PolyStrata models endpoint
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/models"
+    status_code: 200
+    return_content: true
+  register: polystrata_models
+  changed_when: false
+  tags: [service]
+
+- name: Collect pre-inference GPU telemetry
+  ansible.builtin.command:
+    cmd: "nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
+  changed_when: false
+  register: gpu_before_inference
+  tags: [verification]
+
+- name: Run a deterministic bounded chat completion
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+    method: POST
+    status_code: 200
+    return_content: true
+    timeout: 300
+    body_format: json
+    body:
+      model: "{{ polystrata_model_name | lower }}"
+      messages:
+        - role: user
+          content: "Reply with exactly: PolyStrata P40 OK"
+      temperature: 0
+      max_tokens: 16
+      stream: false
+  register: inference_response
+  changed_when: false
+  tags: [verification]
+
+- name: Validate the chat completion response structure and content
+  ansible.builtin.assert:
+    that:
+      - inference_response.json.choices | length > 0
+      - inference_response.json.choices[0].message.content | default('') | trim | length > 0
+      - inference_response.json.choices[0].finish_reason | default('') in ['stop', 'length']
+    fail_msg: "Chat completion did not contain a valid, nonempty generation: {{ inference_response.json }}"
+  tags: [verification]
+
+- name: Collect post-inference GPU telemetry
+  ansible.builtin.command:
+    cmd: "nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
+  changed_when: false
+  register: gpu_after_inference
+  tags: [verification]
+
+- name: Record functional verification evidence
+  ansible.builtin.copy:
+    dest: /var/lib/polystrata/verification.json
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0640"
+    content: |
+      {
+        "verified_at": "{{ ansible_date_time.iso8601 }}",
+        "health": {{ polystrata_health.json | to_nice_json }},
+        "models": {{ polystrata_models.json | to_nice_json }},
+        "inference": {{ inference_response.json | to_nice_json }},
+        "gpu_before_inference": "{{ gpu_before_inference.stdout }}",
+        "gpu_after_inference": "{{ gpu_after_inference.stdout }}"
+      }
+  tags: [verification]

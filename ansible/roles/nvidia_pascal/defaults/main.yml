@@ -1,0 +1,12 @@
+---
+nvidia_driver_branch: "580-server"
+nvidia_driver_packages:
+  - nvidia-headless-580-server
+  - nvidia-utils-580-server
+nvidia_driver_pin:
+  - "Package: nvidia-headless-580-server"
+  - "Pin: version 580.*"
+  - "Pin-Priority: 1001"
+  - "Package: nvidia-utils-580-server"
+  - "Pin: version 580.*"
+  - "Pin-Priority: 1001"

@@ -1,0 +1,166 @@
+---
+- name: Create the Ansible package cache directory
+  ansible.builtin.file:
+    path: /var/cache/ansible
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [cuda]
+
+- name: Download the NVIDIA CUDA repository keyring
+  ansible.builtin.get_url:
+    url: "{{ cuda_keyring_url }}"
+    dest: /var/cache/ansible/cuda-keyring_1.1-1_all.deb
+    checksum: "sha256:{{ cuda_keyring_sha256 }}"
+    mode: "0644"
+  tags: [cuda]
+
+- name: Install the NVIDIA CUDA repository keyring
+  ansible.builtin.apt:
+    deb: /var/cache/ansible/cuda-keyring_1.1-1_all.deb
+    state: present
+  tags: [cuda]
+
+- name: Update apt cache with the authenticated NVIDIA CUDA repository
+  ansible.builtin.apt:
+    update_cache: true
+  tags: [cuda]
+
+- name: Verify CUDA 12.9 package candidates
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/apt-cache
+      - policy
+      - "{{ item }}"
+  changed_when: false
+  register: cuda_apt_policy
+  loop: "{{ cuda_packages }}"
+  tags: [cuda]
+
+- name: Require the CUDA 12.9 compiler and library packages
+  ansible.builtin.assert:
+    that:
+      - cuda_packages | difference(['cuda-compiler-12-9', 'cuda-libraries-12-9', 'cuda-libraries-dev-12-9', 'cuda-tools-12-9']) | length == 0
+      - cuda_apt_policy.results | map(attribute='stdout') | select('search', 'Candidate: 12.9.') | list | length == cuda_packages | length
+      - "'cuda-toolkit-12-9' not in cuda_packages"
+      - "'cuda-toolkit-13' not in cuda_packages"
+    fail_msg: >-
+      CUDA 12.9 packages are unavailable in NVIDIA's authenticated repository.
+      Refusing CUDA 13 or an unversioned toolkit. Output:
+      {{ cuda_apt_policy.results | map(attribute='stdout') | list }}
+  tags: [cuda]
+
+- name: Install CUDA 12.9 toolkit components
+  ansible.builtin.apt:
+    name: "{{ cuda_packages }}"
+    state: present
+    install_recommends: true
+  register: cuda_toolkit_install
+  tags: [cuda]
+
+- name: Read installed CUDA package versions
+  ansible.builtin.package_facts:
+    manager: apt
+  changed_when: false
+  tags: [cuda]
+
+- name: Require no accidental CUDA 13 packages
+  ansible.builtin.assert:
+    that:
+      - >-
+        (ansible_facts.packages | dict2items
+         | selectattr('key', 'match', '^(cuda|libcuda).*13')
+         | list | length) == 0
+      - >-
+        (ansible_facts.packages | dict2items
+         | selectattr('key', 'match', '^cuda-toolkit$')
+         | list | length) == 0
+    fail_msg: >-
+      CUDA 13 or the unversioned CUDA metapackage is installed. Refusing to
+      combine CUDA 13 with the experimental Pascal CUDA 12 engine.
+  tags: [cuda]
+
+- name: Install the CUDA 12.9 development symlink
+  ansible.builtin.file:
+    src: /usr/local/cuda-12.9
+    dest: /usr/local/cuda
+    state: link
+    force: true
+  tags: [cuda]
+
+- name: Read CUDA compiler version
+  ansible.builtin.command:
+    cmd: /usr/local/cuda-12.9/bin/nvcc --version
+  changed_when: false
+  register: nvcc_version
+  tags: [cuda]
+
+- name: Require CUDA compiler 12.9
+  ansible.builtin.assert:
+    that:
+      - "'release 12.9' in nvcc_version.stdout"
+    fail_msg: "Expected CUDA 12.9 nvcc, got: {{ nvcc_version.stdout }}"
+  tags: [cuda]
+
+- name: Copy CUDA kernel smoke test source
+  ansible.builtin.copy:
+    dest: /var/tmp/polystrata-cuda-smoke.cu
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      #include <cstdio>
+      __global__ void smoke_kernel(float *out, const float *in) {
+        int i = blockIdx.x * blockDim.x + threadIdx.x;
+        out[i] = in[i] * 2.0f + 1.0f;
+      }
+      int main() {
+        const int n = 256;
+        float *in = nullptr, *out = nullptr;
+        if (cudaMallocManaged(&in, n * sizeof(float)) != cudaSuccess) return 10;
+        if (cudaMallocManaged(&out, n * sizeof(float)) != cudaSuccess) return 11;
+        for (int i = 0; i < n; ++i) in[i] = static_cast<float>(i);
+        smoke_kernel<<<1, n>>>(out, in);
+        cudaError_t err = cudaDeviceSynchronize();
+        if (err != cudaSuccess) {
+          std::fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(err));
+          return 12;
+        }
+        for (int i = 0; i < n; ++i) {
+          float expected = static_cast<float>(i) * 2.0f + 1.0f;
+          if (out[i] != expected) return 13;
+        }
+        int device = 0;
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, device) != cudaSuccess) return 14;
+        std::printf("device=%s sm_%d%d CUDA runtime=%d\n", prop.name, prop.major, prop.minor, CUDART_VERSION);
+        return 0;
+      }
+  tags: [cuda]
+
+- name: Compile CUDA smoke test for the Tesla P40
+  ansible.builtin.command:
+    cmd: >-
+      /usr/local/cuda-12.9/bin/nvcc
+      -gencode arch=compute_61,code=sm_61
+      -o /var/tmp/polystrata-cuda-smoke
+      /var/tmp/polystrata-cuda-smoke.cu
+    creates: /var/tmp/polystrata-cuda-smoke
+  tags: [cuda]
+
+- name: Run CUDA smoke test on the Tesla P40
+  ansible.builtin.command:
+    cmd: /var/tmp/polystrata-cuda-smoke
+  changed_when: false
+  register: cuda_smoke
+  tags: [cuda]
+
+- name: Require successful sm_61 CUDA execution on Tesla P40
+  ansible.builtin.assert:
+    that:
+      - cuda_smoke.rc == 0
+      - "'Tesla P40' in cuda_smoke.stdout"
+      - "'sm_61' in cuda_smoke.stdout"
+    fail_msg: "CUDA sm_61 smoke test failed: {{ cuda_smoke.stdout }} {{ cuda_smoke.stderr }}"
+  tags: [cuda]

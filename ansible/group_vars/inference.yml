@@ -1,0 +1,31 @@
+---
+polystrata_service_user: polystrata
+polystrata_service_group: polystrata
+polystrata_install_dir: /opt/polystrata
+polystrata_data_dir: /srv/polystrata-data
+polystrata_model_family: coder
+polystrata_model_name: IQ1_M
+polystrata_model_context: 32768
+polystrata_model_vision: "no"
+polystrata_api_host: 127.0.0.1
+polystrata_api_port: 8080
+polystrata_upstream_url: https://github.com/simplexai-labs/PolyStrata.git
+polystrata_upstream_commit: 7a6c098362d014cd7a0b498897ae387635169c41
+polystrata_engine_version: "0.1.45"
+polystrata_engine_dir: "{{ polystrata_install_dir }}/engine-cuda12"
+polystrata_engine_executable: "{{ polystrata_engine_dir }}/strata"
+polystrata_model_config: strata-coder-iq1_m.json
+polystrata_model_dir: "{{ polystrata_data_dir }}/models/coder-IQ1_M"
+polystrata_cuda_version: "12.9"
+polystrata_cuda_home: /usr/local/cuda-12.9
+polystrata_compute_capability: "61"
+polystrata_model_revision: 5348543e0147355ac9cbcb031184a3546350988e
+polystrata_model_repository: ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF
+polystrata_model_sha256:
+  Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf: e11083ba855e7666b48ea3f2db6a9c3a20c18751a012cc24f948de91b7087fad
+  Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf: 316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113
+polystrata_min_ram_gib: 32
+# 58.4 GB model + 8 GB MTP/build reserve + 15 GB toolchain/build reserve.
+# This is below the measured free space on the initial 100 GiB VM disk.
+polystrata_required_free_bytes: 81400000000
+polystrata_service_timeout: 1200

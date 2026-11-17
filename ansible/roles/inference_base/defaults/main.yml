@@ -1,0 +1,14 @@
+---
+base_packages:
+  - build-essential
+  - ca-certificates
+  - cmake
+  - curl
+  - git
+  - ninja-build
+  - pciutils
+  - pkg-config
+  - python3
+  - python3-venv
+  - qemu-guest-agent
+  - jq

@@ -1,0 +1,18 @@
+---
+- name: Manage PolyStrata inference server on Ubuntu VM 200
+  hosts: inference
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: inference_base
+      tags: [preflight, base]
+    - role: nvidia_pascal
+      tags: [nvidia]
+    - role: cuda_toolkit
+      tags: [cuda]
+    - role: polystrata
+      tags: [polystrata]
+    - role: polystrata_service
+      tags: [service, verification]

@@ -1,0 +1,27 @@
+[Unit]
+Description=PolyStrata local inference server
+Wants=network-online.target
+After=network-online.target nvidia-persistenced.service
+ConditionPathExists={{ polystrata_install_dir }}/{{ polystrata_model_config }}
+
+[Service]
+Type=simple
+User={{ polystrata_service_user }}
+Group={{ polystrata_service_group }}
+WorkingDirectory={{ polystrata_install_dir }}
+Environment=CUDA_HOME={{ polystrata_cuda_home }}
+Environment=LD_LIBRARY_PATH={{ polystrata_cuda_home }}/lib64
+ExecStart={{ polystrata_install_dir }}/.venv/bin/python {{ polystrata_install_dir }}/serve/server.py --engine strata --config {{ polystrata_install_dir }}/{{ polystrata_model_config }} --host {{ polystrata_api_host }} --port {{ polystrata_api_port }}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=120
+KillSignal=SIGTERM
+LimitMEMLOCK={{ polystrata_service_memory_lock }}
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths={{ polystrata_data_dir }} {{ polystrata_install_dir }}
+
+[Install]
+WantedBy=multi-user.target

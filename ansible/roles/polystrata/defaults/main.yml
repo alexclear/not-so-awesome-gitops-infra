@@ -1,0 +1,5 @@
+---
+polystrata_install_timeout: 7200
+polystrata_model_files:
+  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf
+  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf

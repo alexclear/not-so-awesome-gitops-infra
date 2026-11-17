@@ -1,0 +1,4 @@
+---
+# The NVIDIA role performs the one required reboot inline, after it has
+# determined that the package change still needs module activation. Keeping
+# the reboot out of a handler prevents a second reboot in the same play.

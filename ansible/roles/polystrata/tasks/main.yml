@@ -1,0 +1,278 @@
+---
+- name: Create the PolyStrata service account
+  ansible.builtin.group:
+    name: "{{ polystrata_service_group }}"
+    system: true
+    state: present
+  tags: [polystrata]
+
+- name: Create the PolyStrata service user
+  ansible.builtin.user:
+    name: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    home: "{{ polystrata_install_dir }}"
+    shell: /usr/sbin/nologin
+    system: true
+    create_home: false
+    state: present
+  tags: [polystrata]
+
+- name: Create PolyStrata directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0750"
+  loop:
+    - "{{ polystrata_install_dir }}"
+    - "{{ polystrata_data_dir }}"
+    - "{{ polystrata_data_dir }}/models"
+    - "{{ polystrata_data_dir }}/packs"
+    - "{{ polystrata_data_dir }}/mtp"
+  tags: [polystrata]
+
+- name: Check out the pinned PolyStrata source
+  ansible.builtin.git:
+    repo: "{{ polystrata_upstream_url }}"
+    dest: "{{ polystrata_install_dir }}"
+    version: "{{ polystrata_upstream_commit }}"
+    depth: 1
+    force: true
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  register: polystrata_checkout
+  tags: [polystrata]
+
+- name: Read the checked-out PolyStrata commit
+  ansible.builtin.command:
+    cmd: git rev-parse HEAD
+    chdir: "{{ polystrata_install_dir }}"
+  changed_when: false
+  register: polystrata_git_sha
+  tags: [polystrata]
+
+- name: Require the exact pinned upstream commit
+  ansible.builtin.assert:
+    that:
+      - polystrata_git_sha.stdout | trim == polystrata_upstream_commit
+    fail_msg: >-
+      PolyStrata checkout is {{ polystrata_git_sha.stdout | trim }}, expected
+      {{ polystrata_upstream_commit }}. The pinned commit must be fetchable and
+      checkoutable, including from a shallow clone.
+  tags: [polystrata]
+
+- name: Read upstream experimental Pascal support markers
+  ansible.builtin.command:
+    cmd: git grep -n -e STRATA_EXPERIMENTAL_SM60 -e "CUDA 12 engine" -e sm_61
+    chdir: "{{ polystrata_install_dir }}"
+  changed_when: false
+  register: pascal_support
+  tags: [polystrata]
+
+- name: Require documented experimental Pascal support
+  ansible.builtin.assert:
+    that:
+      - pascal_support.rc == 0
+      - "'STRATA_EXPERIMENTAL_SM60' in pascal_support.stdout"
+      - "'CUDA 12 engine' in pascal_support.stdout"
+      - "'sm_61' in pascal_support.stdout"
+    fail_msg: >-
+      The pinned PolyStrata source does not document the required experimental
+      CUDA 12 Pascal support: {{ pascal_support.stdout }}
+  tags: [polystrata]
+
+- name: Read installed PolyStrata artifacts
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: polystrata_artifacts
+  loop:
+    - "{{ polystrata_engine_executable }}"
+    - "{{ polystrata_engine_dir }}/BUILD.json"
+    - "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+    - "{{ polystrata_install_dir }}/.venv/bin/python"
+    - "{{ polystrata_install_dir }}/serve/server.py"
+  tags: [polystrata]
+
+- name: Read installed PolyStrata engine metadata
+  ansible.builtin.stat:
+    path: "{{ polystrata_engine_dir }}/BUILD.json"
+  register: polystrata_build_metadata_stat
+  tags: [polystrata]
+
+- name: Read installed PolyStrata engine metadata content
+  ansible.builtin.slurp:
+    src: "{{ polystrata_engine_dir }}/BUILD.json"
+  register: polystrata_build_metadata_raw
+  when: polystrata_build_metadata_stat.stat.exists
+  tags: [polystrata]
+
+- name: Parse installed PolyStrata engine metadata
+  ansible.builtin.set_fact:
+    polystrata_build_metadata: >-
+      {{ (polystrata_build_metadata_raw.content | b64decode | from_json)
+         if polystrata_build_metadata_stat.stat.exists else {} }}
+  tags: [polystrata]
+
+- name: Read installed PolyStrata model configuration
+  ansible.builtin.stat:
+    path: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+  register: polystrata_model_config_stat
+  tags: [polystrata]
+
+- name: Read installed PolyStrata model configuration content
+  ansible.builtin.slurp:
+    src: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+  register: polystrata_model_config_raw
+  when: polystrata_model_config_stat.stat.exists
+  tags: [polystrata]
+
+- name: Parse installed PolyStrata model configuration
+  ansible.builtin.set_fact:
+    polystrata_model_configuration: >-
+      {{ (polystrata_model_config_raw.content | b64decode | from_json)
+         if polystrata_model_config_stat.stat.exists else {} }}
+  tags: [polystrata]
+
+- name: Read model shard state and checksums
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: model_file_stats
+  loop: "{{ polystrata_model_files }}"
+  tags: [polystrata]
+
+- name: Assess installed PolyStrata artifacts
+  ansible.builtin.set_fact:
+    polystrata_installation_decision: >-
+      {{ installation_decision(
+        polystrata_git_sha.stdout | trim,
+        polystrata_upstream_commit,
+        engine_artifacts_valid,
+        config_artifacts_valid,
+        model_artifacts_valid(
+          model_file_stats.results | map(attribute='stat.exists') | list,
+          model_file_stats.results | map(attribute='stat.checksum') | list,
+          polystrata_model_sha256.values() | list
+        )
+      ) }}
+  vars:
+    engine_artifacts_valid: >-
+      {{ (polystrata_artifacts.results | selectattr('item', 'equalto', polystrata_engine_executable) | map(attribute='stat.exists') | first | default(false))
+         and (polystrata_build_metadata.source | default('') == 'local')
+         and (polystrata_build_metadata.toolkit | default(0) | int == 12)
+         and ((polystrata_build_metadata.archs | default([]) | map('int') | list) == [61]) }}
+    config_artifacts_valid: >-
+      {{ (polystrata_artifacts.results | selectattr('item', 'equalto', polystrata_install_dir ~ '/' ~ polystrata_model_config) | map(attribute='stat.exists') | first | default(false))
+         and (polystrata_model_configuration.cuda | default(0) | int == 12)
+         and (polystrata_model_configuration.exe | default('') == polystrata_engine_executable) }}
+  tags: [polystrata]
+
+- name: Install or repair PolyStrata using its upstream noninteractive procedure
+  ansible.builtin.command:
+    cmd: >-
+      ./setup.sh
+      --yes
+      --family {{ polystrata_model_family }}
+      --model {{ polystrata_model_name }}
+      --cuda 12
+      --context {{ polystrata_model_context }}
+      --vision {{ polystrata_model_vision }}
+      --data-dir {{ polystrata_data_dir }}
+      --no-start
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  environment:
+    STRATA_CUDA: "12"
+    STRATA_EXPERIMENTAL_SM60: "1"
+    CUDA_HOME: "{{ polystrata_cuda_home }}"
+    PATH: "{{ polystrata_environment_path(ansible_env.PATH) }}"
+  register: polystrata_setup
+  changed_when: >-
+    polystrata_installation_decision.reinstall_required
+    or polystrata_installation_decision.install_engine_required
+    or polystrata_installation_decision.install_model_required
+    or polystrata_installation_decision.install_config_required
+  timeout: "{{ polystrata_install_timeout }}"
+  when: >-
+    polystrata_installation_decision.reinstall_required
+    or polystrata_installation_decision.install_engine_required
+    or polystrata_installation_decision.install_model_required
+    or polystrata_installation_decision.install_config_required
+  tags: [polystrata]
+
+- name: Re-read installed PolyStrata artifacts
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: polystrata_artifacts_after
+  loop:
+    - "{{ polystrata_engine_executable }}"
+    - "{{ polystrata_engine_dir }}/BUILD.json"
+    - "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+    - "{{ polystrata_install_dir }}/.venv/bin/python"
+    - "{{ polystrata_install_dir }}/serve/server.py"
+  tags: [polystrata]
+
+- name: Re-read installed PolyStrata engine metadata
+  ansible.builtin.slurp:
+    src: "{{ polystrata_engine_dir }}/BUILD.json"
+  register: polystrata_build_metadata_after_raw
+  tags: [polystrata]
+
+- name: Re-read installed PolyStrata model configuration
+  ansible.builtin.slurp:
+    src: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+  register: polystrata_model_config_after_raw
+  tags: [polystrata]
+
+- name: Re-read model shard state and checksums
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: model_file_stats_after
+  loop: "{{ polystrata_model_files }}"
+  tags: [polystrata]
+
+- name: Validate the resulting CUDA 12 engine and model configuration
+  ansible.builtin.assert:
+    that:
+      - polystrata_artifacts_after.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
+      - polystrata_build_metadata_after.source == 'local'
+      - polystrata_build_metadata_after.toolkit | int == 12
+      - polystrata_build_metadata_after.archs | map('int') | list == [61]
+      - polystrata_build_metadata_after.version == polystrata_engine_version
+      - polystrata_model_config_after.cuda | int == 12
+      - polystrata_model_config_after.exe == polystrata_engine_executable
+      - model_file_stats_after.results | map(attribute='stat.exists') | list | unique == [true]
+      - model_file_stats_after.results | map(attribute='stat.checksum') | list == polystrata_model_sha256.values() | list
+    fail_msg: >-
+      PolyStrata installation validation failed. Required artifacts, the
+      experimental CUDA 12 sm_61 engine metadata, the model configuration and
+      every pinned model checksum must be valid.
+  vars:
+    polystrata_build_metadata_after: "{{ polystrata_build_metadata_after_raw.content | b64decode | from_json }}"
+    polystrata_model_config_after: "{{ polystrata_model_config_after_raw.content | b64decode | from_json }}"
+  tags: [polystrata]
+
+- name: Find installed PolyStrata model configurations
+  ansible.builtin.find:
+    paths: "{{ polystrata_install_dir }}"
+    patterns: "strata-*.json"
+    file_type: file
+    recurse: false
+  register: polystrata_configs
+  tags: [polystrata]
+
+- name: Require the managed PolyStrata model configuration to exist
+  ansible.builtin.assert:
+    that:
+      - polystrata_install_dir ~ '/' ~ polystrata_model_config in (polystrata_configs.files | map(attribute='path') | list)
+    fail_msg: >-
+      The managed PolyStrata model configuration
+      {{ polystrata_install_dir }}/{{ polystrata_model_config }} is missing.
+      Found {{ polystrata_configs.files | map(attribute='path') | list }}.
+  tags: [polystrata]
+

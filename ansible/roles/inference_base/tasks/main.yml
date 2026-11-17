@@ -1,0 +1,217 @@
+---
+- name: Gather guest preflight facts
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+      - hardware
+  changed_when: false
+  tags: [always]
+
+- name: Assert SSH and passwordless sudo are available
+  ansible.builtin.command:
+    cmd: sudo -n true
+  changed_when: false
+  register: sudo_check
+  tags: [preflight]
+
+- name: Assert Ubuntu 24.04 on x86_64
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '24.04'
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: >-
+      Unsupported guest: {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}/{{ ansible_facts.architecture }}.
+      This playbook supports Ubuntu 24.04 x86_64 only.
+  tags: [preflight]
+
+- name: Read the Tesla P40 PCI device
+  ansible.builtin.command:
+    cmd: lspci -nnk -d 10de:1b38
+  changed_when: false
+  register: p40_pci
+  tags: [preflight]
+
+- name: Require the Tesla P40 to be passed through
+  ansible.builtin.assert:
+    that:
+      - p40_pci.rc == 0
+      - "'10de:1b38' in p40_pci.stdout"
+      - "'Tesla P40' in p40_pci.stdout"
+    fail_msg: >-
+      PCI device 10de:1b38 (Tesla P40) is absent. Do not alter PCI mapping
+      in this ACT; verify the OpenTofu VM configuration separately.
+  tags: [preflight]
+
+- name: Read CPU capabilities
+  ansible.builtin.command:
+    cmd: lscpu
+  changed_when: false
+  register: guest_lscpu
+  tags: [preflight]
+
+- name: Require AVX2 support
+  ansible.builtin.assert:
+    that:
+      - guest_lscpu.stdout is regex('(?m)^Flags:.*\bavx2\b')
+    fail_msg: The guest CPU does not expose AVX2; PolyStrata cannot run on this CPU.
+  tags: [preflight]
+
+- name: Read usable guest memory
+  ansible.builtin.slurp:
+    src: /proc/meminfo
+  register: meminfo_raw
+  tags: [preflight]
+
+- name: Read configured VM memory from DMI
+  ansible.builtin.slurp:
+    src: /sys/devices/virtual/dmi/id/memory_size
+  register: dmi_memory_raw
+  tags: [preflight]
+
+- name: Assess configured and usable memory
+  ansible.builtin.set_fact:
+    memory_assessment: >-
+      {{ memory_assessment_result }}
+  vars:
+    memory_assessment_result: >-
+      {{ memory_assessment(
+        (meminfo_raw.content | b64decode | regex_search('MemTotal:\\s+(\\d+) kB', '\\1') | first | int),
+        (dmi_memory_raw.content | b64decode | trim | int),
+        polystrata_min_ram_gib
+      ) }}
+  tags: [preflight]
+
+- name: Require configured VM RAM and usable guest RAM
+  ansible.builtin.assert:
+    that:
+      - memory_assessment.configured_ok
+      - memory_assessment.usable_ok
+    fail_msg: >-
+      Insufficient RAM: configured={{ memory_assessment.configured_gib }} GiB,
+      usable={{ memory_assessment.usable_gib }} GiB after kernel reservations;
+      {{ polystrata_min_ram_gib }} GiB is required for both. Expand VM memory
+      through OpenTofu in a separate approved change.
+  tags: [preflight]
+
+- name: Gather filesystem facts
+  ansible.builtin.mount_facts:
+  changed_when: false
+  tags: [preflight]
+
+- name: Read root filesystem capacity
+  ansible.builtin.command:
+    cmd: df -B1 --output=avail,target /
+  changed_when: false
+  register: root_capacity
+  tags: [preflight]
+
+- name: Assess root filesystem capacity
+  ansible.builtin.set_fact:
+    disk_assessment: "{{ disk_assessment_result }}"
+  vars:
+    disk_assessment_result: >-
+      {{ disk_assessment(
+        (root_capacity.stdout_lines[1].split()[0] | int),
+        polystrata_required_free_bytes
+      ) }}
+  tags: [preflight]
+
+- name: Require sufficient capacity on the filesystem backing the data directory
+  ansible.builtin.assert:
+    that:
+      - disk_assessment.ok
+    fail_msg: >-
+      Insufficient disk capacity: {{ disk_assessment.available_bytes }} bytes
+      free, {{ disk_assessment.required_bytes }} bytes required (model,
+      toolchain and build caches); measured deficit is
+      {{ disk_assessment.deficit_bytes }} bytes. Expand the VM disk or attach
+      another disk through OpenTofu in a separate approved change; do not
+      repartition automatically.
+  tags: [preflight]
+
+- name: Assert cloud-init completed successfully
+  ansible.builtin.command:
+    cmd: cloud-init status --long
+  changed_when: false
+  register: cloudinit_status
+  tags: [preflight]
+
+- name: Require successful cloud-init completion
+  ansible.builtin.assert:
+    that:
+      - cloudinit_status.rc == 0
+      - "'status: done' in cloudinit_status.stdout"
+      - "'errors: []' in cloudinit_status.stdout"
+    fail_msg: >-
+      cloud-init is not complete or reported errors:
+      {{ cloudinit_status.stdout | default('') }}
+  tags: [preflight]
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  changed_when: false
+  tags: [preflight]
+
+- name: Require the QEMU Guest Agent service
+  ansible.builtin.assert:
+    that:
+      - guest_agent_accepted(ansible_facts.services['qemu-guest-agent.service'])
+    fail_msg: >-
+      QEMU Guest Agent must be running and either enabled or static. Facts:
+      {{ ansible_facts.services['qemu-guest-agent.service'] | default({}) }}
+  tags: [preflight]
+
+- name: Read installed NVIDIA packages
+  ansible.builtin.package_facts:
+    manager: apt
+  changed_when: false
+  tags: [preflight]
+
+- name: Read loaded NVIDIA kernel modules
+  ansible.builtin.command:
+    cmd: lsmod
+  changed_when: false
+  register: loaded_modules
+  tags: [preflight]
+
+- name: Require no conflicting NVIDIA installation
+  ansible.builtin.assert:
+    that:
+      - >-
+        (ansible_facts.packages | dict2items
+         | selectattr('key', 'match', '^nvidia-(driver|headless|utils|kernel|dkms)-')
+         | list | length) == 0
+      - >-
+        (ansible_facts.packages | dict2items
+         | selectattr('key', 'match', '^nvidia-.*-open$')
+         | list | length) == 0
+      - loaded_modules.stdout is not search('(?m)^nouveau\s')
+    fail_msg: >-
+      An NVIDIA installation or nouveau module already exists. Resolve it
+      explicitly rather than mixing driver branches. Packages:
+      {{ ansible_facts.packages | dict2items
+         | selectattr('key', 'match', '^nvidia-')
+         | map(attribute='key') | list }}
+  tags: [preflight]
+
+- name: Update apt package cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [base]
+
+- name: Install base OS packages
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+    install_recommends: true
+  notify: Restart guest agent
+  tags: [base]
+
+- name: Install headers for the active kernel
+  ansible.builtin.apt:
+    name: "linux-headers-{{ ansible_facts.kernel }}"
+    state: present
+  tags: [base]

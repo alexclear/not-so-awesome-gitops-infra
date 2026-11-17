@@ -1,0 +1,5 @@
+---
+polystrata_service_start_timeout: 1200
+# The inference engine maps large model and CUDA allocations. LimitMEMLOCK is
+# retained for pinned GPU memory, but no address-space limit is imposed.
+polystrata_service_memory_lock: unlimited

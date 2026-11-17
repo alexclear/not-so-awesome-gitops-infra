@@ -1,0 +1,7 @@
+---
+- name: Restart guest agent
+  ansible.builtin.systemd_service:
+    name: qemu-guest-agent
+    state: restarted
+    enabled: true
+  when: guest_agent_restart_required | default(false)
