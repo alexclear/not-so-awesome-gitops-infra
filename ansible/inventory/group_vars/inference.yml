@@ -24,7 +24,10 @@ polystrata_model_family: flint
 polystrata_model_name: UD-Q3_K_XL
 polystrata_model_context: 32768
 polystrata_model_vision: "no"
-polystrata_api_host: 127.0.0.1
+# The address that the inference service listens on. The service is
+# exposed to the trusted LAN, so it listens on every address of the guest;
+# the firewall policy and the API key are what restrict the access to it.
+polystrata_api_host: 0.0.0.0
 polystrata_api_port: 8080
 # The trusted LAN from which the inference service may be reached. The
 # firewall policy allows the PolyStrata port from this network only and

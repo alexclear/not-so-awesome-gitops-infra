@@ -23,4 +23,5 @@
     - role: cuda_toolkit
     - role: polystrata
     - role: polystrata_flint
+    - role: inference_firewall
     - role: polystrata_service
