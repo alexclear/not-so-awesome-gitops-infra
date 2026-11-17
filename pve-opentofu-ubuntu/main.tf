@@ -89,9 +89,11 @@ resource "proxmox_virtual_environment_vm" "inference" {
     type = "l26"
   }
 
-  # Many base cloud images lack qemu-guest-agent. Avoid a long provider wait.
+  # The qemu-guest-agent package is installed and running inside the guest.
+  # Enabling the agent adds a virtio-serial channel so the PVE API can query
+  # guest network/interfaces. This is an in-place, non-destructive change.
   agent {
-    enabled = false
+    enabled = true
   }
 }
 
