@@ -56,8 +56,14 @@
 - name: Require AVX2 support
   ansible.builtin.assert:
     that:
-      - guest_lscpu.stdout is regex('(?m)^Flags:.*\bavx2\b')
-    fail_msg: The guest CPU does not expose AVX2; PolyStrata cannot run on this CPU.
+      - >-
+        'avx2' in (
+          guest_lscpu.stdout_lines
+          | select('match', '^Flags:')
+          | first
+          | default('')
+        ).split()
+    fail_msg: "The guest CPU does not expose AVX2."
   tags: [preflight]
 
 - name: Read usable guest memory
@@ -73,11 +79,11 @@
   vars:
     meminfo_text: "{{ meminfo_raw.content | b64decode }}"
     memory_assessment_result: >-
-      {{ (meminfo_text | regex_search('MemTotal:\\s+(\\d+) kB', '\\1') | first | int)
+      {{ (meminfo_text | regex_search('MemTotal:\s+(\d+) kB', '\1') | first | int)
          | memory_assessment(
              polystrata_min_ram_gib,
              configured_gib=polystrata_configured_ram_gib,
-             available_kib=(meminfo_text | regex_search('MemAvailable:\\s+(\\d+) kB', '\\1') | first | int),
+             available_kib=(meminfo_text | regex_search('MemAvailable:\s+(\d+) kB', '\1') | first | int),
              workload_gib=polystrata_workload_ram_gib
            ) }}
   tags: [preflight]

@@ -1664,6 +1664,132 @@ class AnsibleExpressionTests(unittest.TestCase):
         self.assertEqual(payload["missing_artifacts"], [])
 
 
+AVX2_EXPRESSION = """{{ 'avx2' in (
+     guest_lscpu.stdout_lines
+     | select('match', '^Flags:')
+     | first
+     | default('')
+   ).split() }}"""
+
+
+class DeployedMemoryExpressionTests(unittest.TestCase):
+    """The memory expression must be rendered from the deployed YAML.
+
+    The test suite above renders a hand-written Jinja string, which can
+    differ from what the role actually deploys. A YAML folded scalar keeps
+    its backslashes literally, so a pattern written as ``\\\\s`` reaches the
+    regular expression as a literal backslash and never matches. The
+    expression is therefore taken out of the role file and rendered as the
+    deployment renders it.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        renderer = template_renderer()
+        if renderer is None:
+            raise unittest.SkipTest(
+                "no usable Ansible installation for template rendering"
+            )
+        cls.render = staticmethod(renderer)
+
+    def _deployed_expression(self) -> str:
+        tasks = yaml.safe_load(
+            (ROOT / "roles" / "inference_base" / "tasks" / "main.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        for task in tasks:
+            if task.get("name") == "Assess configured and usable memory":
+                return task["vars"]["memory_assessment_result"]
+        raise AssertionError("the memory assessment task is missing from the role")
+
+    def test_the_deployed_expression_reads_the_captured_meminfo(self) -> None:
+        """The deployed expression must extract the real MemTotal value."""
+        assessment = self.render(
+            self._deployed_expression(),
+            {
+                "meminfo_text": fixture("meminfo.txt"),
+                "polystrata_min_ram_gib": 32,
+                "polystrata_configured_ram_gib": 32,
+                "polystrata_workload_ram_gib": 8,
+            },
+        )
+        self.assertTrue(assessment["configured_ok"])
+        self.assertTrue(assessment["usable_ok"])
+        self.assertTrue(assessment["ok"])
+
+    def test_the_deployed_expression_matches_the_bundled_expression(self) -> None:
+        """The role and the tested expression must not drift apart."""
+        deployed = self._deployed_expression()
+        self.assertIn("regex_search('MemTotal:", deployed)
+        # A YAML folded scalar keeps the backslash, so the pattern must not
+        # carry the doubled backslash that never matches.
+        self.assertNotIn("\\\\s+", deployed)
+        self.assertNotIn("\\\\d+", deployed)
+        self.assertNotIn("\\\\1", deployed)
+
+
+class Avx2AssertionTests(unittest.TestCase):
+    """The AVX2 preflight must accept the captured guest CPU.
+
+    The previous assertion matched the flag with a regular expression
+    (``regex('(?m)^Flags:.*\\bavx2\\b')``). That expression evaluates to
+    false on a guest whose ``lscpu`` output plainly lists ``avx2``, so the
+    preflight rejected a CPU that supports the feature. The deployed
+    assertion therefore extracts the ``Flags:`` line, splits it into the
+    individual flags and tests for exact membership of ``avx2``.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        renderer = template_renderer()
+        if renderer is None:
+            raise unittest.SkipTest(
+                "no usable Ansible installation for template rendering"
+            )
+        cls.render = staticmethod(renderer)
+        cls.stdout_lines = fixture("lscpu_guest.txt").splitlines()
+
+    def _evaluate(self, stdout_lines: list[str]) -> bool:
+        return self.render(
+            AVX2_EXPRESSION,
+            {"guest_lscpu": {"stdout_lines": stdout_lines}},
+        )
+
+    def test_the_captured_guest_cpu_exposes_avx2(self) -> None:
+        """The captured lscpu output lists avx2 and must be accepted."""
+        flags = next(
+            line for line in self.stdout_lines if line.startswith("Flags:")
+        )
+        self.assertIn("avx2", flags.split())
+        self.assertTrue(self._evaluate(self.stdout_lines))
+
+    def test_a_guest_without_a_flags_line_is_rejected(self) -> None:
+        """A missing Flags line must fail, not raise."""
+        self.assertFalse(
+            self._evaluate(["Architecture:            x86_64", "CPU(s):                  8"])
+        )
+
+    def test_a_guest_without_avx2_is_rejected(self) -> None:
+        """AVX alone does not satisfy the AVX2 requirement."""
+        self.assertFalse(
+            self._evaluate(["Flags:  fpu vme de pse tsc msr pae mce cx8 avx aes xsave"])
+        )
+
+    def test_a_substring_of_avx2_is_not_avx2(self) -> None:
+        """Only the exact flag counts, not a flag that contains it."""
+        self.assertFalse(self._evaluate(["Flags:  fpu avx avx2_vnni xsave"]))
+        self.assertFalse(self._evaluate(["Flags:  fpu avx xavx2 xsave"]))
+
+    def test_the_deployed_assertion_uses_the_flag_membership_check(self) -> None:
+        """The role must not fall back to the failing regular expression."""
+        tasks = (
+            ROOT / "roles" / "inference_base" / "tasks" / "main.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("select('match', '^Flags:')", tasks)
+        self.assertNotIn("regex('(?m)^Flags:", tasks)
+
+
 class FilterCallSyntaxTests(unittest.TestCase):
     """Ansible filters must be called with the pipe syntax.
 
