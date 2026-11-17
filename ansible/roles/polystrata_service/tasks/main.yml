@@ -8,6 +8,72 @@
     mode: "0750"
   tags: [service]
 
+# The API key credential file.
+#
+# The file lives outside /opt/polystrata and outside /srv/polystrata-data,
+# so that it is not reachable through the installation directory and not
+# reachable through the model filesystem, both of which the service account
+# can read. It is root-owned and readable by root only. systemd reads it and
+# hands it to the service as a credential.
+- name: Create the directory that holds the PolyStrata API key credential
+  ansible.builtin.file:
+    path: "{{ polystrata_api_key_credential_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  tags: [service]
+
+- name: Install the PolyStrata API key credential
+  ansible.builtin.copy:
+    content: "{{ polystrata_api_key }}"
+    dest: "{{ polystrata_api_key_credential_file }}"
+    owner: root
+    group: root
+    mode: "0400"
+  no_log: true
+  register: polystrata_api_key_credential
+  notify: Restart polystrata service
+  tags: [service]
+
+# The credential file must not be readable by the service account, and the
+# credential must not be reachable through the two directories the service
+# account can read.
+- name: Verify the API key credential is root-owned and outside the service's readable paths
+  ansible.builtin.stat:
+    path: "{{ polystrata_api_key_credential_file }}"
+  register: polystrata_api_key_credential_stat
+  tags: [service]
+
+- name: Require a root-owned, service-unreadable API key credential
+  ansible.builtin.assert:
+    that:
+      - polystrata_api_key_credential_stat.stat.exists
+      - polystrata_api_key_credential_stat.stat.pw_name == 'root'
+      - polystrata_api_key_credential_stat.stat.gr_name == 'root'
+      - polystrata_api_key_credential_stat.stat.mode == '0400'
+      - >-
+        polystrata_api_key_credential_file is not
+        search('^' ~ polystrata_install_dir ~ '(/|$)')
+      - >-
+        polystrata_api_key_credential_file is not
+        search('^' ~ polystrata_data_dir ~ '(/|$)')
+    fail_msg: >-
+      The PolyStrata API key credential must be a root-owned 0400 file outside
+      {{ polystrata_install_dir }} and {{ polystrata_data_dir }}.
+  tags: [service]
+
+- name: Install the PolyStrata API key startup wrapper
+  ansible.builtin.template:
+    src: polystrata-api-key-wrapper.sh.j2
+    dest: "{{ polystrata_api_key_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  register: polystrata_api_key_wrapper
+  notify: Restart polystrata service
+  tags: [service]
+
 - name: Install the PolyStrata systemd service
   ansible.builtin.template:
     src: polystrata.service.j2
@@ -27,6 +93,9 @@
     daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"
   tags: [service]
 
+# The health endpoint does not require the API key, but it reports whether an
+# API key is configured. A service that answers "api_key": false runs without
+# authentication and must never be exposed to the LAN.
 - name: Wait for the PolyStrata API to become healthy
   ansible.builtin.uri:
     url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/health"
@@ -39,12 +108,25 @@
   changed_when: false
   tags: [service]
 
+- name: Require the PolyStrata API to require an API key
+  ansible.builtin.assert:
+    that:
+      - polystrata_health.json.api_key | default(false) | bool
+    fail_msg: >-
+      The PolyStrata service answers on /health without requiring an API key.
+      The deployment refuses to expose an unauthenticated inference service.
+  tags: [service]
+
+# The models endpoint is behind the API key, so the request carries it.
 - name: Validate the PolyStrata models endpoint
   ansible.builtin.uri:
     url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/models"
+    headers:
+      Authorization: "Bearer {{ polystrata_api_key }}"
     status_code: 200
     return_content: true
   register: polystrata_models
+  no_log: true
   changed_when: false
   tags: [service]
 
@@ -59,6 +141,8 @@
   ansible.builtin.uri:
     url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
     method: POST
+    headers:
+      Authorization: "Bearer {{ polystrata_api_key }}"
     status_code: 200
     return_content: true
     timeout: 300
@@ -72,6 +156,7 @@
       max_tokens: 16
       stream: false
   register: inference_response
+  no_log: true
   changed_when: false
   tags: [verification]
 
@@ -89,6 +174,114 @@
     cmd: "nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
   changed_when: false
   register: gpu_after_inference
+  tags: [verification]
+
+# The authentication tests.
+#
+# The service is still bound to the loopback address while these run: the
+# LAN exposure happens only after the authentication is proven. Three cases
+# are checked against the live service: a request without a key, a request
+# with a wrong key, and a request with the right key. The first two must be
+# refused with 401, the third must succeed.
+- name: Reject a completion request without an API key
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+    method: POST
+    status_code: 401
+    return_content: true
+    body_format: json
+    body:
+      model: "{{ polystrata_model_name | lower }}"
+      messages:
+        - role: user
+          content: "Reply with exactly: PolyStrata P40 OK"
+      temperature: 0
+      max_tokens: 16
+      stream: false
+  register: polystrata_unauthenticated_response
+  changed_when: false
+  tags: [verification]
+
+- name: Reject a completion request with a wrong API key
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+    method: POST
+    headers:
+      Authorization: "Bearer not-the-configured-key"
+    status_code: 401
+    return_content: true
+    body_format: json
+    body:
+      model: "{{ polystrata_model_name | lower }}"
+      messages:
+        - role: user
+          content: "Reply with exactly: PolyStrata P40 OK"
+      temperature: 0
+      max_tokens: 16
+      stream: false
+  register: polystrata_wrong_key_response
+  changed_when: false
+  tags: [verification]
+
+- name: Accept a completion request with the configured API key
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ polystrata_api_key }}"
+    status_code: 200
+    return_content: true
+    body_format: json
+    body:
+      model: "{{ polystrata_model_name | lower }}"
+      messages:
+        - role: user
+          content: "Reply with exactly: PolyStrata P40 OK"
+      temperature: 0
+      max_tokens: 16
+      stream: false
+  register: polystrata_authenticated_response
+  no_log: true
+  changed_when: false
+  tags: [verification]
+
+- name: Require the authenticated completion to carry a nonempty answer
+  ansible.builtin.assert:
+    that:
+      - polystrata_authenticated_response.json.choices | length > 0
+      - polystrata_authenticated_response.json.choices[0].message.content | default('') | trim | length > 0
+    fail_msg: >-
+      The authenticated completion did not carry a nonempty answer. The API
+      key was accepted but the inference produced nothing.
+  tags: [verification]
+
+# The secret must not appear in the unit's arguments, in the unit file or in
+# the service's own log. The unit is read from the running systemd manager,
+# so the check observes the deployed unit rather than the template.
+- name: Read the deployed PolyStrata unit
+  ansible.builtin.command:
+    cmd: systemctl show polystrata.service --property=ExecStart --no-pager
+  changed_when: false
+  register: polystrata_exec_start
+  tags: [verification]
+
+- name: Read the deployed PolyStrata unit file
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/polystrata.service
+  register: polystrata_unit_file_raw
+  tags: [verification]
+
+- name: Require the API key to be absent from the unit arguments and the unit file
+  ansible.builtin.assert:
+    that:
+      - polystrata_api_key not in polystrata_exec_start.stdout
+      - polystrata_api_key
+        not in (polystrata_unit_file_raw.content | b64decode)
+    fail_msg: >-
+      The PolyStrata API key appears in the unit's ExecStart= arguments or in
+      the unit file. The key must be delivered only through the systemd
+      credential.
+  no_log: true
   tags: [verification]
 
 - name: Read the existing verification evidence
@@ -112,6 +305,11 @@
         "health": {{ polystrata_health.json | to_nice_json }},
         "models": {{ polystrata_models.json | to_nice_json }},
         "inference": {{ inference_response.json | to_nice_json }},
+        "authentication": {
+          "unauthenticated_status": {{ polystrata_unauthenticated_response.status | default(0) }},
+          "wrong_key_status": {{ polystrata_wrong_key_response.status | default(0) }},
+          "authenticated_status": {{ polystrata_authenticated_response.status | default(0) }}
+        },
         "gpu_before_inference": "{{ gpu_before_inference.stdout }}",
         "gpu_after_inference": "{{ gpu_after_inference.stdout }}"
       }

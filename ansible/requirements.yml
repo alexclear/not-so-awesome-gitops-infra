@@ -1,0 +1,17 @@
+---
+# The Ansible collections this deployment uses, with an exact version pin.
+#
+# `community.sops` decrypts the SOPS-encrypted secret on the control host.
+# The version is pinned exactly: the collection shells out to the `sops`
+# binary and its argument handling is part of this deployment's contract, so
+# an unconstrained resolution could change the decryption behaviour without a
+# review of this repository.
+#
+# Install with:
+#
+#     ansible-galaxy collection install -r ansible/requirements.yml
+#
+collections:
+  - name: community.sops
+    version: "2.3.0"
+    source: https://galaxy.ansible.com

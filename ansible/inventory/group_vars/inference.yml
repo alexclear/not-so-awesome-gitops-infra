@@ -20,31 +20,75 @@ model_storage_disk_size_tolerance_percent: 5
 model_storage_disk_filesystem: ext4
 model_storage_disk_mount_point: /srv/polystrata-data
 model_storage_disk_mount_by_uuid: true
-polystrata_model_family: coder
-polystrata_model_name: IQ1_M
+polystrata_model_family: flint
+polystrata_model_name: UD-Q3_K_XL
 polystrata_model_context: 32768
 polystrata_model_vision: "no"
 polystrata_api_host: 127.0.0.1
 polystrata_api_port: 8080
+# The trusted LAN from which the inference service may be reached. The
+# firewall policy allows the PolyStrata port from this network only and
+# refuses it from everywhere else.
+inference_trusted_lan_cidr: 192.168.50.0/24
+# The decrypted PolyStrata API key.
+#
+# The declaration is empty on purpose. The `sops_secret` role publishes the
+# decrypted key into this variable on the control host, before any other role
+# runs. It is declared here so that every role that reads it resolves the
+# name, and so that the deployment fails with an empty key rather than
+# silently starting an unauthenticated service.
+polystrata_api_key: ""
 polystrata_upstream_url: https://github.com/simplexai-labs/PolyStrata.git
-polystrata_upstream_commit: 7a6c098362d014cd7a0b498897ae387635169c41
+# The pinned upstream commit.
+#
+# The commit is `v0.1.45-poly.3`, the first revision that supports both
+# features this deployment needs:
+#
+#   * the `flint` model family, whose engine is `strata-poly` and which is
+#     marked experimental by the upstream project;
+#   * the experimental Pascal path of the CUDA 12 engine, which
+#     `-DSTRATA_EXPERIMENTAL_SM60=ON` compiles for compute capability 6.1.
+#
+# The deployed revision before this change was
+# `7a6c098362d014cd7a0b498897ae387635169c41`, which is the tip of the
+# upstream main branch and which already carries the Flint family. It is
+# however *newer* than the poly tags: the `-poly` releases are a separate
+# line of the engine work, and the poly tag `v0.1.45-poly.3` is the first
+# revision that upstream itself released with both features. The commit is
+# pinned by its immutable SHA, not by the tag.
+polystrata_upstream_commit: f096adb0c2739b6348a5c69f94dfb09737c4b044
 polystrata_engine_version: "0.1.45"
 polystrata_engine_dir: "{{ polystrata_install_dir }}/engine-cuda12"
 polystrata_engine_executable: "{{ polystrata_engine_dir }}/strata"
-polystrata_model_config: strata-coder-iq1_m.json
-polystrata_model_dir: "{{ polystrata_data_dir }}/models/coder-IQ1_M"
+polystrata_model_config: strata-flint-ud_q3_k_xl.json
+polystrata_model_dir: "{{ polystrata_data_dir }}/models/flint-UD-Q3_K_XL"
 # The pinned model shards. The list lives in the group scope because the
 # read-only preflight in the inference_base role measures the capacity that
 # the shards still need, and a role default is not visible across roles.
 polystrata_model_files:
-  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf
-  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf
+  - flint-UD-Q3_K_XL.gguf
 polystrata_cuda_version: "12.9"
 polystrata_cuda_home: /usr/local/cuda-12.9
 polystrata_compute_capability: "61"
-polystrata_model_revision: 5348543e0147355ac9cbcb031184a3546350988e
-polystrata_model_repository: ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF
+# The model repository and the revision that the upstream installer pins.
+# The upstream project pins the Unsloth GGUF repository to the commit of
+# 2026-10-21 and checks every file against its SHA-256.
+polystrata_model_revision: 20468edfc38ab43d6914cc88b08cbecb05d0fc62
+polystrata_model_repository: unsloth/flint-GGUF
 polystrata_model_sha256:
+  flint-UD-Q3_K_XL.gguf: 91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c
+# The Coder installation, kept as the rollback target.
+#
+# The `strata` engine in `engine-cuda12/`, the Coder run configuration and
+# the Coder model shards are never removed. They are the state that the
+# service falls back to if the Flint model or the `strata-poly` engine fails
+# to load or to answer.
+polystrata_coder_model_config: strata-coder-iq1_m.json
+polystrata_coder_model_dir: "{{ polystrata_data_dir }}/models/coder-IQ1_M"
+polystrata_coder_model_files:
+  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf
+  - Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf
+polystrata_coder_model_sha256:
   Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf: e11083ba855e7666b48ea3f2db6a9c3a20c18751a012cc24f948de91b7087fad
   Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf: 316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113
 polystrata_min_ram_gib: 32
@@ -57,16 +101,16 @@ polystrata_configured_ram_gib: 32
 # physical capacity the model documentation asks for.
 polystrata_workload_ram_gib: 8
 # The disk requirement is incremental: it is the space that the installation
-# still needs, not a fixed total. The model shards are about 58.4 GB in total,
-# the MTP draft layer about 8 GB and the toolchain, source and build caches
-# about 15 GB. A running download needs about 2 GB of transient space for the
-# incomplete file that it renames into place, and a margin of 4 GB keeps room
-# for the filesystem metadata and the APT cache while the installation runs.
+# still needs, not a fixed total. The Flint model file is about 18.5 GB, the
+# toolchain, source and build caches about 15 GB. A running download needs
+# about 2 GB of transient space for the incomplete file that it renames into
+# place, and a margin of 4 GB keeps room for the filesystem metadata and the
+# APT cache while the installation runs. The Flint model has no MTP draft
+# layer and no draft model, so nothing is charged for them.
 polystrata_model_shard_sizes:
-  Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.gguf: 29200000000
-  Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf: 29200000000
+  flint-UD-Q3_K_XL.gguf: 18494977472
 polystrata_mtp_artifact: mtp-draft-layer
-polystrata_mtp_size_bytes: 8000000000
+polystrata_mtp_size_bytes: 0
 polystrata_temporary_download_bytes: 2000000000
 polystrata_build_overhead_bytes: 15000000000
 polystrata_capacity_safety_margin_bytes: 4000000000

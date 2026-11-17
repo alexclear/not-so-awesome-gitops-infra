@@ -2355,6 +2355,10 @@ class PolyStrataServiceMountDependencyTests(unittest.TestCase):
             "polystrata_api_host": "127.0.0.1",
             "polystrata_api_port": 8080,
             "polystrata_service_memory_lock": "unlimited",
+            "polystrata_engine_name": "strata",
+            "polystrata_api_key_credential_name": "polystrata-api-key",
+            "polystrata_api_key_credential_file": "/etc/polystrata-credentials/api-key",
+            "polystrata_api_key_wrapper_path": "/usr/local/sbin/polystrata-start",
         }
         cls.unit = cls.render(
             cls.TEMPLATE.read_text(encoding="utf-8"), cls.variables

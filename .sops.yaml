@@ -1,0 +1,16 @@
+---
+# SOPS configuration for this repository.
+#
+# Only the Ansible secrets directory is encrypted. The scope is deliberately
+# narrow: every other file in the repository - the playbooks, the roles, the
+# unit template, the documentation and the recipient public key - stays in
+# plain text, so that a reviewer reads the deployment without a key.
+#
+# The recipient is an age public key. The matching private identity never
+# enters Git; it lives outside the repository on the operator's machine with
+# permissions 0600. See ansible/README.md, section "SOPS and age", for its
+# location and for the backup and recovery procedure.
+creation_rules:
+  - path_regex: ^ansible/secrets/.*\.sops\.ya?ml$
+    age: >-
+      age1jpjy2dck4gtgtp0lr5vsdn478a4hxm3kl2kyqzen7uga5c3zlyqsa2pya9

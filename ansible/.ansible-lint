@@ -1,0 +1,6 @@
+---
+# The SOPS-encrypted secret is machine-generated: sops rewrites the comments
+# into encrypted blobs and writes long base64 lines, so the YAML style rules
+# do not apply to it. The file is reviewed as the ciphertext that it is.
+exclude_paths:
+  - secrets/polystrata-api-key.sops.yaml

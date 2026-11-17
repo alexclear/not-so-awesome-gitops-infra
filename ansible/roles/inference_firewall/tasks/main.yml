@@ -1,0 +1,128 @@
+---
+# The trusted-LAN firewall policy for the inference service.
+#
+# The service is exposed on the LAN, so the guest needs a firewall that
+# refuses the port from anywhere but the trusted LAN. The policy is:
+#
+#   * the default for incoming traffic is deny;
+#   * the loopback interface is allowed;
+#   * the established and related traffic is allowed, so that a connection
+#     that is already open keeps working;
+#   * SSH is allowed from the trusted LAN, so that the deployment keeps its
+#     own management path;
+#   * the PolyStrata port is allowed from the trusted LAN only;
+#   * everything else is refused.
+#
+# The trusted LAN is declared in the group scope, so that the policy and the
+# documentation read the same value.
+
+- name: Require a trusted LAN declaration
+  ansible.builtin.assert:
+    that:
+      - inference_trusted_lan_cidr is defined
+      - inference_trusted_lan_cidr | length > 0
+      - inference_trusted_lan_cidr | regex_search('^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/[0-9]+$') is not none
+    fail_msg: >-
+      inference_trusted_lan_cidr must be a single IPv4 network in CIDR
+      notation. The firewall policy refuses every source that is not on the
+      trusted LAN.
+  tags: [firewall]
+
+# The default deny comes first, so that a later rule that opens the
+# inference port cannot widen the policy by accident.
+- name: Set the UFW default incoming policy to deny
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - --force
+      - default
+      - deny
+      - incoming
+  changed_when: false
+  tags: [firewall]
+
+- name: Set the UFW default outgoing policy to allow
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - --force
+      - default
+      - allow
+      - outgoing
+  changed_when: false
+  tags: [firewall]
+
+- name: Allow the trusted LAN to reach SSH
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - --force
+      - allow
+      - from
+      - "{{ inference_trusted_lan_cidr }}"
+      - to
+      - any
+      - port
+      - "22"
+      - proto
+      - tcp
+  register: ufw_allow_ssh
+  changed_when: "'Skipping adding existing rule' not in ufw_allow_ssh.stderr"
+  tags: [firewall]
+
+- name: Allow the trusted LAN to reach the PolyStrata API
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - --force
+      - allow
+      - from
+      - "{{ inference_trusted_lan_cidr }}"
+      - to
+      - any
+      - port
+      - "{{ polystrata_api_port }}"
+      - proto
+      - tcp
+  register: ufw_allow_polystrata
+  changed_when: "'Skipping adding existing rule' not in ufw_allow_polystrata.stderr"
+  tags: [firewall]
+
+- name: Enable the UFW firewall
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - --force
+      - enable
+  register: ufw_enable
+  changed_when: "'Firewall is already enabled' not in ufw_enable.stderr"
+  tags: [firewall]
+
+# The policy is read back from the firewall itself, so that the verification
+# observes the rules that are actually in force and not the ones the
+# playbook intended.
+- name: Read the effective UFW policy
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - status
+      - verbose
+  changed_when: false
+  register: ufw_status
+  tags: [firewall]
+
+- name: Require the trusted-LAN firewall policy to be in force
+  ansible.builtin.assert:
+    that:
+      - "'Status: active' in ufw_status.stdout"
+      - "'Default: deny (incoming)' in ufw_status.stdout"
+      - >-
+        ('to any port ' ~ polystrata_api_port ~ ' proto tcp') in ufw_status.stdout
+      - >-
+        inference_trusted_lan_cidr in ufw_status.stdout
+      - "'22/tcp' in ufw_status.stdout"
+    fail_msg: >-
+      The firewall policy is not the trusted-LAN policy that this deployment
+      requires. Status output:
+      {{ ufw_status.stdout }}
+  tags: [firewall]

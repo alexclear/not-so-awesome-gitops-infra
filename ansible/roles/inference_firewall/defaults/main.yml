@@ -1,0 +1,7 @@
+---
+# The trusted LAN from which the inference service may be reached is declared
+# in the group scope (`inference_trusted_lan_cidr`), because the policy, the
+# documentation and the verification all read the same network. This file
+# carries no default of its own: a network that is not declared must fail
+# the role rather than fall back to a guess.
+{}

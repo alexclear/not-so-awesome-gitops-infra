@@ -4,6 +4,11 @@
 # declares a role-level tag, so an installing task can never inherit
 # `preflight` from its role. A single play keeps every task in one place, so
 # `--tags preflight` selects each read-only check exactly once.
+#
+# The `sops_secret` role runs first: it decrypts the API key on the control
+# host, and the service role installs that key as a systemd credential. The
+# decryption is a controller-side action, so the key never travels over SSH
+# in the clear and never lands in a task argument.
 - name: Manage the PolyStrata inference server on Ubuntu VM 200
   hosts: inference
   become: true
@@ -11,9 +16,11 @@
   serial: 1
   any_errors_fatal: true
   roles:
+    - role: sops_secret
     - role: model_storage
     - role: inference_base
     - role: nvidia_pascal
     - role: cuda_toolkit
     - role: polystrata
+    - role: polystrata_flint
     - role: polystrata_service

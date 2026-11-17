@@ -11,6 +11,10 @@ polystrata_install_timeout: 21600
 # destination. The clone directory is a sibling of the installation
 # directory, so the move is a rename within one filesystem.
 polystrata_clone_dir: /opt/.polystrata-clone
+# The directory that holds the Coder rollback artifacts while the source is
+# re-checked out. It lives outside the installation directory, so that the
+# checkout can replace the directory without losing them.
+polystrata_coder_preserve_dir: /opt/.polystrata-coder-preserve
 # polystrata_model_files is defined in the group scope
 # (group_vars/inference.yml) because the read-only preflight in the
 # inference_base role measures the capacity that the shards still need.

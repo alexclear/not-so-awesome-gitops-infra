@@ -1,0 +1,61 @@
+#!/bin/sh
+# PolyStrata API key startup wrapper.
+#
+# The PolyStrata server reads the API key from the STRATA_API_KEY environment
+# variable. The key itself is delivered by systemd as a credential, so it
+# never appears in the unit's ExecStart= arguments, never in the unit file
+# itself and never in the process table.
+#
+# systemd exposes the credential as a read-only file below
+# $CREDENTIALS_DIRECTORY, which is a private per-service directory that only
+# root can read. The wrapper reads the key from there and exports it
+# immediately before it replaces itself with the server, so the key is in the
+# environment of the server process and nowhere else.
+#
+# The wrapper runs as root, because systemd's credential directory is not
+# readable by the service account. It drops to the service account with
+# exec, so the server itself still runs unprivileged and keeps the unit's
+# existing hardening.
+#
+# An absent or empty credential is a startup failure: the server refuses to
+# start with an empty STRATA_API_KEY, and this wrapper refuses to start the
+# server at all when the credential is missing or blank.
+set -eu
+
+CREDENTIAL_FILE="${CREDENTIALS_DIRECTORY:?systemd did not provide a credential directory}/{{ polystrata_api_key_credential_name }}"
+
+if [ ! -r "$CREDENTIAL_FILE" ]; then
+    echo "polystrata: the API key credential is missing or unreadable" >&2
+    exit 78
+fi
+
+API_KEY="$(cat "$CREDENTIAL_FILE")"
+
+# Strip a single trailing newline, which a text file written by an editor
+# may carry. The key itself never contains whitespace, so a key that still
+# has any after the strip is malformed. POSIX shell: no $'...' quoting.
+API_KEY="$(printf '%s' "$API_KEY" | tr -d '\n')"
+
+if [ -z "$API_KEY" ]; then
+    echo "polystrata: the API key credential is empty; refusing to start without authentication" >&2
+    exit 78
+fi
+
+case "$API_KEY" in
+    *[[:space:]]*|*","*)
+        echo "polystrata: the API key credential is malformed; refusing to start" >&2
+        exit 78
+        ;;
+esac
+
+export STRATA_API_KEY="$API_KEY"
+
+# Drop the privileges of the service account for the server itself. The
+# wrapper needs root only to read the credential directory.
+exec setpriv --reuid={{ polystrata_service_user }} --regid={{ polystrata_service_group }} --clear-groups -- \
+    "{{ polystrata_install_dir }}/.venv/bin/python" \
+    "{{ polystrata_install_dir }}/serve/server.py" \
+    --engine {{ polystrata_engine_name }} \
+    --config "{{ polystrata_install_dir }}/{{ polystrata_model_config }}" \
+    --host {{ polystrata_api_host }} \
+    --port {{ polystrata_api_port }}

@@ -38,6 +38,57 @@
   register: polystrata_git_state
   tags: [polystrata]
 
+# The Coder rollback target lives inside the installation directory. Its
+# engine and its run configuration must survive a re-checkout of the source,
+# so they are copied aside before the directory is replaced and restored
+# afterwards. The model shards are on the dedicated model filesystem and are
+# never touched by the checkout.
+- name: Read the state of the Coder rollback artifacts before the checkout
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: polystrata_coder_preserved
+  loop:
+    - "{{ polystrata_engine_dir }}"
+    - "{{ polystrata_install_dir }}/{{ polystrata_coder_model_config }}"
+  tags: [polystrata]
+
+- name: Create the directory that holds the preserved Coder artifacts
+  ansible.builtin.file:
+    path: "{{ polystrata_coder_preserve_dir }}"
+    state: directory
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0750"
+  when: >-
+    polystrata_coder_preserved.results
+    | selectattr('stat.exists')
+    | list | length > 0
+  tags: [polystrata]
+
+- name: Preserve the Coder engine and run configuration
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ polystrata_coder_preserve_dir }}/{{ item_name }}"
+    remote_src: true
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: preserve
+  loop:
+    - "{{ polystrata_engine_dir }}"
+    - "{{ polystrata_install_dir }}/{{ polystrata_coder_model_config }}"
+  loop_control:
+    loop_var: item
+    label: "{{ item }}"
+  when: >-
+    polystrata_coder_preserved.results
+    | selectattr('stat.exists')
+    | list | length > 0
+  vars:
+    item_name: >-
+      {{ 'engine-cuda12' if item == polystrata_engine_dir
+         else polystrata_coder_model_config }}
+  tags: [polystrata]
+
 - name: Remove a leftover staging directory from an interrupted checkout
   ansible.builtin.file:
     path: "{{ polystrata_install_dir }}/.ansible"
@@ -103,6 +154,47 @@
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
     recurse: true
+  when: not polystrata_git_state.stat.exists
+  tags: [polystrata]
+
+# The preserved Coder artifacts go back into the installation directory, so
+# that the rollback target is complete again after the checkout.
+- name: Restore the preserved Coder engine
+  ansible.builtin.copy:
+    src: "{{ polystrata_coder_preserve_dir }}/engine-cuda12"
+    dest: "{{ polystrata_engine_dir }}"
+    remote_src: true
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: preserve
+  when:
+    - not polystrata_git_state.stat.exists
+    - >-
+      polystrata_coder_preserved.results
+      | selectattr('item', 'equalto', polystrata_engine_dir)
+      | map(attribute='stat.exists') | first | default(false)
+  tags: [polystrata]
+
+- name: Restore the preserved Coder run configuration
+  ansible.builtin.copy:
+    src: "{{ polystrata_coder_preserve_dir }}/{{ polystrata_coder_model_config }}"
+    dest: "{{ polystrata_install_dir }}/{{ polystrata_coder_model_config }}"
+    remote_src: true
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: preserve
+  when:
+    - not polystrata_git_state.stat.exists
+    - >-
+      polystrata_coder_preserved.results
+      | selectattr('item', 'equalto', polystrata_install_dir ~ '/' ~ polystrata_coder_model_config)
+      | map(attribute='stat.exists') | first | default(false)
+  tags: [polystrata]
+
+- name: Remove the preserved Coder artifacts
+  ansible.builtin.file:
+    path: "{{ polystrata_coder_preserve_dir }}"
+    state: absent
   when: not polystrata_git_state.stat.exists
   tags: [polystrata]
 
@@ -238,38 +330,23 @@
          and (polystrata_model_configuration.exe | default('') == polystrata_engine_executable) }}
   tags: [polystrata]
 
-- name: Install or repair PolyStrata using its upstream noninteractive procedure
-  ansible.builtin.command:
-    cmd: >-
-      ./setup.sh
-      --yes
-      --family {{ polystrata_model_family }}
-      --model {{ polystrata_model_name }}
-      --cuda 12
-      --context {{ polystrata_model_context }}
-      --vision {{ polystrata_model_vision }}
-      --data-dir {{ polystrata_data_dir }}
-      --no-start
-    chdir: "{{ polystrata_install_dir }}"
-  become: true
-  become_user: "{{ polystrata_service_user }}"
-  environment:
-    STRATA_CUDA: "12"
-    STRATA_EXPERIMENTAL_SM60: "1"
-    CUDA_HOME: "{{ polystrata_cuda_home }}"
-    PATH: "{{ ansible_env.PATH | polystrata_environment_path }}"
-  register: polystrata_setup
-  changed_when: >-
-    polystrata_installation_decision.reinstall_required
-    or polystrata_installation_decision.install_engine_required
-    or polystrata_installation_decision.install_model_required
-    or polystrata_installation_decision.install_config_required
-  timeout: "{{ polystrata_install_timeout }}"
-  when: >-
-    polystrata_installation_decision.reinstall_required
-    or polystrata_installation_decision.install_engine_required
-    or polystrata_installation_decision.install_model_required
-    or polystrata_installation_decision.install_config_required
+# The upstream procedure is not run here. The engine, the model and the run
+# configuration of the active model are the responsibility of the role that
+# owns them: the `polystrata_flint` role for the Flint model and the
+# `strata-poly` engine. Running the upstream procedure here would overwrite
+# the run configuration of the model that the service actually runs, so the
+# checkout and the installation are separated. The role that installs the
+# model also creates the Python environment and the server, because the
+# upstream procedure is what creates them.
+- name: Require the PolyStrata checkout to be the pinned commit
+  ansible.builtin.assert:
+    that:
+      - polystrata_git_sha.stdout | trim == polystrata_upstream_commit
+    fail_msg: >-
+      The PolyStrata checkout is {{ polystrata_git_sha.stdout | trim }}, but
+      the deployment pins {{ polystrata_upstream_commit }}. The pinned commit
+      must be fetchable and checkoutable, including from a shallow clone.
+    quiet: true
   tags: [polystrata]
 
 - name: Re-read installed PolyStrata artifacts
@@ -277,56 +354,23 @@
     path: "{{ item }}"
   register: polystrata_artifacts_after
   loop:
-    - "{{ polystrata_engine_executable }}"
-    - "{{ polystrata_engine_dir }}/BUILD.json"
-    - "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
     - "{{ polystrata_install_dir }}/.venv/bin/python"
     - "{{ polystrata_install_dir }}/serve/server.py"
   tags: [polystrata]
 
-- name: Re-read installed PolyStrata engine metadata
-  ansible.builtin.slurp:
-    src: "{{ polystrata_engine_dir }}/BUILD.json"
-  register: polystrata_build_metadata_after_raw
-  tags: [polystrata]
-
-- name: Re-read installed PolyStrata model configuration
-  ansible.builtin.slurp:
-    src: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
-  register: polystrata_model_config_after_raw
-  tags: [polystrata]
-
-- name: Re-read model shard state and checksums
-  ansible.builtin.stat:
-    path: "{{ polystrata_model_dir }}/{{ item }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: model_file_stats_after
-  loop: "{{ polystrata_model_files }}"
-  tags: [polystrata]
-
-- name: Validate the resulting CUDA 12 engine and model configuration
+# The upstream procedure must have produced a usable Python environment and a
+# server. The engine, the model and the run configuration of the active model
+# are validated by the role that owns them, so that the `strata` engine of
+# the Coder rollback target and the `strata-poly` engine of the Flint model
+# are each checked against their own contract.
+- name: Validate the upstream PolyStrata installation
   ansible.builtin.assert:
     that:
       - polystrata_artifacts_after.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
-      - polystrata_build_metadata_after.source == 'local'
-      - polystrata_build_metadata_after.toolkit | int == 12
-      - polystrata_build_metadata_after.archs | map('int') | list == [61]
-      - polystrata_build_metadata_after.version == polystrata_engine_version
-      - polystrata_model_config_after.cuda | int == 12
-      - polystrata_model_config_after.exe == polystrata_engine_executable
-      - model_shard_states_after | model_artifacts_valid(model_shard_checksums_after, polystrata_model_sha256)
     fail_msg: >-
-      PolyStrata installation validation failed. Required artifacts, the
-      experimental CUDA 12 sm_61 engine metadata, the model configuration and
-      every pinned model checksum must be valid.
-  vars:
-    polystrata_build_metadata_after: "{{ polystrata_build_metadata_after_raw.content | b64decode | from_json }}"
-    polystrata_model_config_after: "{{ polystrata_model_config_after_raw.content | b64decode | from_json }}"
-    model_shard_states_after: >-
-      {{ (model_file_stats_after.results | model_shard_maps)['states'] }}
-    model_shard_checksums_after: >-
-      {{ (model_file_stats_after.results | model_shard_maps)['checksums'] }}
+      The PolyStrata installation is incomplete. The Python environment and
+      the server must both be in place after the upstream procedure.
+    quiet: true
   tags: [polystrata]
 
 - name: Find installed PolyStrata model configurations
@@ -346,5 +390,46 @@
       The managed PolyStrata model configuration
       {{ polystrata_install_dir }}/{{ polystrata_model_config }} is missing.
       Found {{ polystrata_configs.files | map(attribute='path') | list }}.
+  tags: [polystrata]
+
+# The Coder installation is the rollback target of this deployment. Its
+# engine, its run configuration and its model shards must survive every
+# deployment, so that the service can be pointed back at them.
+- name: Read the state of the Coder rollback artifacts
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: polystrata_coder_artifacts
+  loop:
+    - "{{ polystrata_engine_executable }}"
+    - "{{ polystrata_engine_dir }}/BUILD.json"
+    - "{{ polystrata_install_dir }}/{{ polystrata_coder_model_config }}"
+  tags: [polystrata]
+
+- name: Read the state of the Coder model shards
+  ansible.builtin.stat:
+    path: "{{ polystrata_coder_model_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: polystrata_coder_model_stats
+  loop: "{{ polystrata_coder_model_files }}"
+  tags: [polystrata]
+
+- name: Require the Coder rollback target to be intact
+  ansible.builtin.assert:
+    that:
+      - polystrata_coder_artifacts.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
+      - >-
+        coder_model_states | model_artifacts_valid(
+            coder_model_checksums, polystrata_coder_model_sha256)
+    fail_msg: >-
+      The Coder rollback target is not intact. Its `strata` engine, its run
+      configuration and its model shards must survive the deployment of the
+      Flint model, so that the service can be pointed back at them.
+    quiet: true
+  vars:
+    coder_model_states: >-
+      {{ (polystrata_coder_model_stats.results | model_shard_maps)['states'] }}
+    coder_model_checksums: >-
+      {{ (polystrata_coder_model_stats.results | model_shard_maps)['checksums'] }}
   tags: [polystrata]
 

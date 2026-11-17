@@ -3,3 +3,24 @@ polystrata_service_start_timeout: 1200
 # The inference engine maps large model and CUDA allocations. LimitMEMLOCK is
 # retained for pinned GPU memory, but no address-space limit is imposed.
 polystrata_service_memory_lock: unlimited
+# The engine the server runs.
+#
+# The server's own `--engine` argument selects the `strata` engine and knows
+# only that name; it recognises the experimental `strata-poly` engine from
+# the name of the binary that the run configuration names. The run
+# configuration therefore decides which engine runs, and this value stays
+# `strata`.
+polystrata_engine_name: strata
+# The API key credential.
+#
+# The credential file is a root-owned file outside the installation directory
+# and outside the model filesystem, so that the service account cannot read
+# it through either of the two paths it can reach. systemd reads it and
+# passes it to the service as a credential named after
+# `polystrata_api_key_credential_name`.
+polystrata_api_key_credential_dir: /etc/polystrata-credentials
+polystrata_api_key_credential_file: "{{ polystrata_api_key_credential_dir }}/api-key"
+polystrata_api_key_credential_name: polystrata-api-key
+# The root-owned wrapper that reads the credential and exports it as
+# STRATA_API_KEY immediately before it execs the server.
+polystrata_api_key_wrapper_path: /usr/local/sbin/polystrata-start

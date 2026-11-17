@@ -1,0 +1,73 @@
+---
+# Decrypt the SOPS-managed secret on the control host.
+#
+# `community.sops.load_vars` is an action plugin: it runs on the control
+# host, decrypts the file with the `sops` binary and registers the result as
+# a host variable. It already sets `_ansible_no_log` on its own result, and
+# every task that touches the decrypted value repeats `no_log: true`, so the
+# plaintext never reaches the log, the callback output or an error message.
+#
+# The identity is read from the operator's age identity file, which lives
+# outside the repository. It is passed as a path, never as its content, so
+# the private key is never an argument of a process and never an environment
+# dump.
+- name: Decrypt the SOPS-managed PolyStrata API key
+  community.sops.load_vars:
+    file: "{{ polystrata_api_key_secret_file }}"
+    age_keyfile: "{{ polystrata_age_identity_file }}"
+  register: polystrata_api_key_decryption
+  no_log: true
+  tags: [secrets]
+
+# The decryption itself proves only that the file decrypts. The key must
+# also be well formed: present, a single value, and long enough to be a
+# real secret. A missing, empty or malformed key is an error, so that the
+# deployment fails instead of starting a service without authentication.
+- name: Validate the decrypted PolyStrata API key
+  ansible.builtin.assert:
+    that:
+      - polystrata_api_key_decryption.polystrata is defined
+      - polystrata_api_key_decryption.polystrata.api_key is defined
+      - polystrata_api_key_decryption.polystrata.api_key is string
+      - polystrata_api_key_decryption.polystrata.api_key | trim | length > 0
+      - polystrata_api_key_decryption.polystrata.api_key | trim | length >= 32
+      - polystrata_api_key_decryption.polystrata.api_key | trim
+        == polystrata_api_key_decryption.polystrata.api_key
+      - "' ' not in polystrata_api_key_decryption.polystrata.api_key"
+      - "',' not in polystrata_api_key_decryption.polystrata.api_key"
+    fail_msg: >-
+      The SOPS-managed PolyStrata API key is absent, empty or malformed. The
+      deployment fails closed: it never starts the inference service without a
+      usable authentication key. Check
+      {{ polystrata_api_key_secret_file }} against the age identity
+      {{ polystrata_age_identity_file }}.
+    quiet: true
+  no_log: true
+  tags: [secrets]
+
+# The decrypted key is published as a host variable, so that the roles that
+# run after this one read one declared name instead of the shape of the
+# decryption result. The variable is never written to a file on the guest and
+# never printed.
+- name: Publish the decrypted PolyStrata API key as a host variable
+  ansible.builtin.set_fact:
+    polystrata_api_key: "{{ polystrata_api_key_decryption.polystrata.api_key }}"
+    cacheable: false
+  no_log: true
+  tags: [secrets]
+
+# The published variable must carry the decrypted key. If the decryption did
+# not produce one, the variable keeps its empty declaration from the group
+# scope and the deployment must stop here, before anything is installed on
+# the guest.
+- name: Require a published API key
+  ansible.builtin.assert:
+    that:
+      - polystrata_api_key | default('') | trim | length > 0
+    fail_msg: >-
+      No PolyStrata API key was published. The deployment fails closed: it
+      never installs or starts an inference service without an authentication
+      key.
+    quiet: true
+  no_log: true
+  tags: [secrets]
