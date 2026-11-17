@@ -1927,6 +1927,7 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "disk_size_bytes",
         "model_disk_candidates",
         "model_disk_identity",
+        "model_disk_mount_sources",
         "model_disk_blank_state",
         "model_disk_mount_source",
         "model_storage_state",
@@ -2324,6 +2325,104 @@ class ContractFixtureTests(unittest.TestCase):
         self.assertTrue(config["exe"].endswith("/engine-cuda12/strata"))
 
 
+class PolyStrataServiceMountDependencyTests(unittest.TestCase):
+    """The service depends on the model filesystem, not only on its path.
+
+    The model shards live on the dedicated model filesystem. A service that
+    only names that path in ``ReadWritePaths=`` grants the write access but
+    establishes no ordering against the mount, so the service can start
+    before the mount is there and write the model into the root filesystem.
+    """
+
+    TEMPLATE = ROOT / "roles" / "polystrata_service" / "templates" / "polystrata.service.j2"
+    MOUNT_POINT = "/srv/polystrata-data"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        renderer = template_renderer()
+        if renderer is None:
+            raise unittest.SkipTest(
+                "no usable Ansible installation for template rendering"
+            )
+        cls.render = staticmethod(renderer)
+        cls.variables = {
+            "polystrata_data_dir": cls.MOUNT_POINT,
+            "polystrata_install_dir": "/opt/polystrata",
+            "polystrata_model_config": "strata-coder-iq1_m.json",
+            "polystrata_service_user": "polystrata",
+            "polystrata_service_group": "polystrata",
+            "polystrata_cuda_home": "/usr/local/cuda-12.9",
+            "polystrata_api_host": "127.0.0.1",
+            "polystrata_api_port": 8080,
+            "polystrata_service_memory_lock": "unlimited",
+        }
+        cls.unit = cls.render(
+            cls.TEMPLATE.read_text(encoding="utf-8"), cls.variables
+        )
+
+    def _directives(self, name: str) -> list[str]:
+        """Return the values of a directive of the rendered unit."""
+        values: list[str] = []
+        for line in self.unit.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#") or "=" not in stripped:
+                continue
+            key, _, value = stripped.partition("=")
+            if key.strip() == name:
+                values.append(value.strip())
+        return values
+
+    def test_the_service_requires_the_model_mount(self) -> None:
+        """RequiresMountsFor pulls in the mount and orders the start."""
+        self.assertIn(self.MOUNT_POINT, self._directives("RequiresMountsFor"))
+
+    def test_the_service_asserts_the_model_mount_point(self) -> None:
+        """A plain directory is not the model filesystem."""
+        self.assertIn(
+            self.MOUNT_POINT, self._directives("AssertPathIsMountPoint")
+        )
+
+    def test_the_mount_dependencies_are_declared_in_the_unit_section(self) -> None:
+        """The directives belong to the unit section, not to the service."""
+        unit_section = self.unit.split("[Service]", 1)[0]
+        self.assertIn("RequiresMountsFor=", unit_section)
+        self.assertIn("AssertPathIsMountPoint=", unit_section)
+        self.assertIn("ConditionPathExists=", unit_section)
+
+    def test_the_model_mount_is_required_and_not_only_writable(self) -> None:
+        """ReadWritePaths alone does not establish the mount ordering."""
+        writable = " ".join(self._directives("ReadWritePaths")).split()
+        self.assertIn(self.MOUNT_POINT, writable)
+        self.assertIn(self.MOUNT_POINT, self._directives("RequiresMountsFor"))
+
+    def test_the_existing_unit_directives_are_preserved(self) -> None:
+        """The hardening of the service is not traded away."""
+        for directive in (
+            "Wants=network-online.target",
+            "PrivateTmp=true",
+            "ProtectSystem=full",
+            "ProtectHome=true",
+            "NoNewPrivileges=true",
+        ):
+            self.assertIn(directive, self.unit)
+        self.assertIn(
+            "After=network-online.target nvidia-persistenced.service", self.unit
+        )
+
+    def test_the_mount_point_is_the_declared_model_filesystem(self) -> None:
+        """The dependency names the filesystem that the storage role mounts."""
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        storage_defaults = yaml.safe_load(
+            (ROOT / "roles" / "model_storage" / "defaults" / "main.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(group_vars["polystrata_data_dir"], self.MOUNT_POINT)
+        self.assertEqual(
+            storage_defaults["model_storage_disk_mount_point"], self.MOUNT_POINT
+        )
+
+
 class PreflightTagIsolationTests(unittest.TestCase):
     """`--tags preflight` must select only read-only tasks."""
 
@@ -2707,8 +2806,13 @@ class ModelStorageDiscoveryTests(unittest.TestCase):
         self.assertFalse(identity["ok"])
         self.assertTrue(any("/mnt/other" in reason for reason in identity["reasons"]))
 
-    def test_the_missing_mount_point_is_refused(self) -> None:
-        """The expected mount point has to be mounted in the guest."""
+    def test_an_unmounted_disk_is_not_refused(self) -> None:
+        """An unmounted disk is provisioned, not refused.
+
+        The identity check runs before the role creates the filesystem and
+        mounts it, so a disk that is not mounted yet is the normal state of
+        a fresh guest and of a disk that has to be mounted again.
+        """
         candidates = [{"path": "/dev/sdb", "serial": self.SERIAL, "mountpoints": []}]
         identity = filters.model_disk_identity(
             candidates,
@@ -2717,10 +2821,8 @@ class ModelStorageDiscoveryTests(unittest.TestCase):
                 "expected_mount_point": "/srv/polystrata-data",
             },
         )
-        self.assertFalse(identity["ok"])
-        self.assertTrue(
-            any("not mounted" in reason for reason in identity["reasons"])
-        )
+        self.assertTrue(identity["ok"], identity["reasons"])
+        self.assertEqual(identity["reasons"], [])
 
     def test_the_mounted_paths_are_accepted_as_a_list_or_a_string(self) -> None:
         """The mount targets arrive as lines or as one string."""
@@ -2747,6 +2849,164 @@ class ModelStorageDiscoveryTests(unittest.TestCase):
         )
         self.assertTrue(as_list["ok"], as_list["reasons"])
         self.assertTrue(as_string["ok"], as_string["reasons"])
+
+
+class ModelStorageFreshDiskIdentityTests(unittest.TestCase):
+    """The identity contract of the model disk on a fresh guest.
+
+    The identity check runs before the role creates the filesystem and
+    mounts it, so a disk that is not mounted yet is the normal state of a
+    fresh guest. The check refuses a disk only when the disk itself is
+    wrong: when it is the root disk, when it is mounted somewhere else,
+    when the managed mount point belongs to another device, or when the
+    filesystem identity does not match the managed one.
+    """
+
+    SERIAL = "polystrata-models"
+    MOUNT_POINT = "/srv/polystrata-data"
+    UUID = "f871cf0f-b241-4181-a28d-ab987726e2d3"
+
+    def _candidate(self, **overrides) -> dict:
+        candidate = {
+            "path": "/dev/sdb",
+            "serial": self.SERIAL,
+            "fstype": "",
+            "uuid": "",
+            "mountpoints": [],
+        }
+        candidate.update(overrides)
+        return candidate
+
+    def _identity(self, candidate: dict, **options) -> dict:
+        settings = {
+            "root_device": "/dev/sda1",
+            "mounted_paths": ["/", "/boot/efi"],
+            "expected_mount_point": self.MOUNT_POINT,
+            "expected_uuid": "",
+            "mounted_sources": ["/dev/sda1 /", "/dev/sda2 /boot/efi"],
+        }
+        settings.update(options)
+        return filters.model_disk_identity([candidate], settings)
+
+    def test_a_blank_unmounted_disk_is_accepted(self) -> None:
+        """A fresh disk is formatted by the role, so it has to be accepted."""
+        identity = self._identity(self._candidate())
+        self.assertTrue(identity["ok"], identity["reasons"])
+        self.assertEqual(identity["reasons"], [])
+
+    def test_a_managed_unmounted_disk_is_accepted(self) -> None:
+        """An otherwise healthy disk is mounted again, not refused."""
+        identity = self._identity(
+            self._candidate(fstype="ext4", uuid=self.UUID),
+            expected_uuid=self.UUID,
+        )
+        self.assertTrue(identity["ok"], identity["reasons"])
+        self.assertEqual(identity["reasons"], [])
+
+    def test_a_managed_disk_that_is_correctly_mounted_is_accepted(self) -> None:
+        """The provisioned state of the guest is the accepted state."""
+        identity = self._identity(
+            self._candidate(
+                fstype="ext4",
+                uuid=self.UUID,
+                mountpoints=[self.MOUNT_POINT],
+            ),
+            expected_uuid=self.UUID,
+            mounted_paths=["/", "/boot/efi", self.MOUNT_POINT],
+            mounted_sources=[
+                "/dev/sda1 /",
+                "/dev/sda2 /boot/efi",
+                "/dev/sdb " + self.MOUNT_POINT,
+            ],
+        )
+        self.assertTrue(identity["ok"], identity["reasons"])
+        self.assertEqual(identity["reasons"], [])
+
+    def test_a_disk_that_is_mounted_elsewhere_is_refused(self) -> None:
+        """Another mount point uses the disk, so the role must not touch it."""
+        identity = self._identity(
+            self._candidate(
+                fstype="ext4",
+                uuid=self.UUID,
+                mountpoints=["/mnt/other"],
+            ),
+            expected_uuid=self.UUID,
+            mounted_paths=["/", "/mnt/other"],
+            mounted_sources=["/dev/sda1 /", "/dev/sdb /mnt/other"],
+        )
+        self.assertFalse(identity["ok"])
+        self.assertTrue(
+            any("/mnt/other" in reason for reason in identity["reasons"])
+        )
+
+    def test_a_mount_point_occupied_by_another_device_is_refused(self) -> None:
+        """The managed mount point belongs to another device."""
+        identity = self._identity(
+            self._candidate(fstype="ext4", uuid=self.UUID),
+            expected_uuid=self.UUID,
+            mounted_paths=["/", self.MOUNT_POINT],
+            mounted_sources=["/dev/sda1 /", "/dev/sdc " + self.MOUNT_POINT],
+        )
+        self.assertFalse(identity["ok"])
+        self.assertTrue(
+            any("occupied by" in reason for reason in identity["reasons"])
+        )
+        self.assertTrue(
+            any("/dev/sdc" in reason for reason in identity["reasons"])
+        )
+
+    def test_a_uuid_mismatch_is_refused(self) -> None:
+        """A foreign filesystem identity is never mounted in place."""
+        identity = self._identity(
+            self._candidate(
+                fstype="ext4",
+                uuid="deadbeef-0000-0000-0000-000000000000",
+            ),
+            expected_uuid=self.UUID,
+        )
+        self.assertFalse(identity["ok"])
+        self.assertTrue(any("UUID" in reason for reason in identity["reasons"]))
+
+    def test_a_missing_uuid_where_one_is_required_is_refused(self) -> None:
+        """A disk without a filesystem identity cannot be the managed one."""
+        identity = self._identity(
+            self._candidate(fstype="ext4", uuid=""),
+            expected_uuid=self.UUID,
+        )
+        self.assertFalse(identity["ok"])
+        self.assertTrue(any("UUID" in reason for reason in identity["reasons"]))
+
+    def test_the_root_disk_is_still_refused(self) -> None:
+        """The root disk is never the model disk."""
+        identity = self._identity(self._candidate(path="/dev/sda1"))
+        self.assertFalse(identity["ok"])
+        self.assertTrue(any("root disk" in reason for reason in identity["reasons"]))
+
+    def test_the_mount_sources_are_parsed_into_their_owners(self) -> None:
+        """The guest reports the source of every mount target."""
+        sources = filters.model_disk_mount_sources(
+            ["/dev/sda1 /", "/dev/sdb /srv/polystrata-data"]
+        )
+        self.assertEqual(sources["/"], "/dev/sda1")
+        self.assertEqual(sources[self.MOUNT_POINT], "/dev/sdb")
+
+    def test_the_mount_sources_are_accepted_as_lines_or_as_a_mapping(self) -> None:
+        """The observations arrive as lines or as an assembled mapping."""
+        as_lines = filters.model_disk_mount_sources(
+            "/dev/sda1 /\n/dev/sdb /srv/polystrata-data"
+        )
+        as_mapping = filters.model_disk_mount_sources(
+            {"/": "/dev/sda1", self.MOUNT_POINT: "/dev/sdb"}
+        )
+        self.assertEqual(as_lines, as_mapping)
+
+    def test_the_padded_columns_of_findmnt_are_parsed(self) -> None:
+        """findmnt pads its columns with more than one space."""
+        sources = filters.model_disk_mount_sources(
+            ["/dev/sdb    /srv/polystrata-data", "/dev/sda1   /"]
+        )
+        self.assertEqual(sources[self.MOUNT_POINT], "/dev/sdb")
+        self.assertEqual(sources["/"], "/dev/sda1")
 
 
 class ModelStorageBlankTests(unittest.TestCase):
@@ -2922,6 +3182,41 @@ class ModelStorageRoleTests(unittest.TestCase):
         self.assertIn("fstab", task["ansible.builtin.command"]["cmd"])
         self.assertIn(
             "model_storage_disk_mount_point", task["ansible.builtin.command"]["cmd"]
+        )
+
+    def test_the_role_reads_the_source_of_every_mount_target(self) -> None:
+        """The owner of the managed mount point has to be observable.
+
+        A mount target that belongs to another device is not available for
+        the model filesystem, and the guest only reports the owner of a
+        mount target together with its source.
+        """
+        task = self._task("Read the mounted filesystems of the guest")
+        command = task["ansible.builtin.command"]["cmd"]
+        self.assertIn("SOURCE", command)
+        self.assertIn("TARGET", command)
+
+    def test_the_role_passes_the_mount_sources_to_the_identity_check(self) -> None:
+        """The identity check has to know who owns the mount targets."""
+        task = self._task("Collect the observations of the model disk identity")
+        options = task["ansible.builtin.set_fact"]["model_storage_identity_options"]
+        self.assertEqual(
+            options["mounted_sources"], "{{ model_storage_mounts.stdout_lines }}"
+        )
+
+    def test_the_role_derives_the_mount_targets_from_the_mount_sources(self) -> None:
+        """The mount targets are the second field of the observation."""
+        task = self._task("Determine the mount targets of the guest")
+        expression = task["ansible.builtin.set_fact"]["model_storage_mount_targets"]
+        self.assertIn("regex_replace", expression)
+        self.assertIn("model_storage_mounts.stdout_lines", expression)
+
+    def test_the_role_passes_the_mount_targets_to_the_identity_check(self) -> None:
+        """The mount targets are the mount points of the guest."""
+        task = self._task("Collect the observations of the model disk identity")
+        options = task["ansible.builtin.set_fact"]["model_storage_identity_options"]
+        self.assertEqual(
+            options["mounted_paths"], "{{ model_storage_mount_targets }}"
         )
 
     def test_the_role_passes_the_observations_as_the_first_argument(self) -> None:

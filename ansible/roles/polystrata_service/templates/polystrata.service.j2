@@ -2,6 +2,15 @@
 Description=PolyStrata local inference server
 Wants=network-online.target
 After=network-online.target nvidia-persistenced.service
+# The model shards live on the dedicated model filesystem, so the service
+# depends on that mount. RequiresMountsFor pulls in the mount unit and
+# orders the service after it, and AssertPathIsMountPoint refuses the start
+# when the path is an ordinary directory, so that a missing mount is a
+# visible startup failure instead of a silent fallback to the root
+# filesystem. The mount keeps its nofail option, so the guest still boots
+# when the data disk is unavailable; only PolyStrata refuses to start.
+RequiresMountsFor={{ polystrata_data_dir }}
+AssertPathIsMountPoint={{ polystrata_data_dir }}
 ConditionPathExists={{ polystrata_install_dir }}/{{ polystrata_model_config }}
 
 [Service]

@@ -995,6 +995,45 @@ def model_disk_candidates(
     return candidates
 
 
+def model_disk_mount_sources(raw: Any) -> dict[str, str]:
+    """Return the mount sources of the guest, keyed by the mount target.
+
+    ``findmnt`` reports the source device and the mount target of every
+    mounted filesystem. The two are separated by whitespace, so the line is
+    split into the source and the target.
+
+    The mapping tells which device owns a mount target. The identity check
+    needs it, because a mount target that is occupied by another device is
+    not available for the model filesystem.
+    """
+    sources: dict[str, str] = {}
+    if raw is None:
+        return sources
+    if isinstance(raw, dict):
+        items = [(str(key), str(value)) for key, value in raw.items()]
+    else:
+        items = []
+        entries = raw if isinstance(raw, (list, tuple, set)) else str(raw).splitlines()
+        for entry in entries:
+            text = str(entry).strip()
+            if not text:
+                continue
+            parts = text.split(None, 1)
+            if len(parts) == 2:
+                items.append((parts[1].strip(), parts[0].strip()))
+            else:
+                items.append((text, ""))
+    for target, source in items:
+        target = target.strip()
+        source = source.strip()
+        if not target:
+            continue
+        if len(source) > 1 and source[0] == source[-1] and source[0] in "\"'":
+            source = source[1:-1]
+        sources[target] = source
+    return sources
+
+
 def model_disk_identity(
     candidates: Any,
     settings: dict[str, Any] | None = None,
@@ -1005,6 +1044,21 @@ def model_disk_identity(
     candidate are both errors, and a candidate that is the root disk is
     never accepted.
 
+    The mount state of the disk decides whether the disk is usable, and
+    the disk is usable in exactly three situations:
+
+    * a blank disk that is not mounted yet, so that the role may format it
+      for the first time;
+    * a disk that already holds the managed filesystem and is not mounted
+      yet, so that the role may mount it again;
+    * a disk that is mounted at the mount point that this role manages.
+
+    An unmounted disk is therefore never refused on its own. The earlier
+    contract refused every disk whose managed mount point was not mounted,
+    which made a fresh guest fail before the role could create the
+    filesystem and mount it, and which made an otherwise healthy disk
+    impossible to recover by mounting it again.
+
     A mount is only acceptable when it is the mount point that this role
     manages. A disk that is mounted somewhere else is refused, because
     formatting it or mounting it again would corrupt data that another
@@ -1012,9 +1066,15 @@ def model_disk_identity(
     accepted, so that a repeat run over an already provisioned disk
     converges instead of failing.
 
-    The UUID of the mounted filesystem is compared when one is given, so
-    that a disk that is mounted at the expected place but carries a
-    different filesystem identity is still refused.
+    The mount point that this role manages must not be occupied by another
+    device. The guest reports the source of every mount target, so a mount
+    target that belongs to another device is refused even when the model
+    disk itself is not mounted at all.
+
+    The UUID of the filesystem is compared when one is required. A
+    required UUID that the disk does not carry is a mismatch as well, so
+    that a disk without a filesystem identity is never mounted in the
+    place of the managed one.
 
     The observations are passed as a mapping in ``settings`` and not as
     keyword arguments. Ansible binds a mapping that is passed to a filter
@@ -1030,6 +1090,7 @@ def model_disk_identity(
         for path in disk_mountpoints({"mountpoints": options.get("mounted_paths")})
         if str(path).strip()
     }
+    sources = model_disk_mount_sources(options.get("mounted_sources"))
     found = list(candidates or [])
     reasons: list[str] = []
     if not found:
@@ -1056,16 +1117,28 @@ def model_disk_identity(
                     else ""
                 )
             )
-        # The mounted paths are the mount targets of the guest, so the
-        # expected mount point is looked up among them and not among the
-        # device paths.
-        if expected_mount and expected_mount not in mounted:
-            reasons.append(
-                f"the expected mount point {expected_mount} is not mounted"
-            )
+        # The managed mount point must not be occupied by another device.
+        # The guest reports the source of every mount target, so the owner
+        # of the mount target is compared with the discovered disk.
+        if expected_mount and expected_mount in sources:
+            owner = sources.get(expected_mount, "").strip()
+            if owner and owner != path:
+                reasons.append(
+                    f"the expected mount point {expected_mount} is occupied by "
+                    f"{owner} instead of the discovered disk {path}"
+                )
+        # The UUID of the filesystem is the persistent identity of the
+        # mount. A required UUID that the disk does not carry is a
+        # mismatch as well, so a disk without a filesystem identity is
+        # never mounted in the place of the managed one.
         if expected_id:
             actual_id = str(device.get("uuid") or "").strip()
-            if actual_id and actual_id != expected_id:
+            if not actual_id:
+                reasons.append(
+                    "the discovered disk carries no UUID, while the managed "
+                    f"UUID {expected_id} is required"
+                )
+            elif actual_id != expected_id:
                 reasons.append(
                     f"the discovered disk carries the UUID {actual_id} instead "
                     f"of the managed UUID {expected_id}"
@@ -1077,6 +1150,8 @@ def model_disk_identity(
         "device": device,
         "path": path,
         "mountpoints": mountpoints,
+        "mounted": sorted(mounted),
+        "mount_sources": sources,
     }
 
 
@@ -1254,6 +1329,7 @@ class FilterModule:
             "disk_mountpoints": disk_mountpoints,
             "model_disk_candidates": model_disk_candidates,
             "model_disk_identity": model_disk_identity,
+            "model_disk_mount_sources": model_disk_mount_sources,
             "model_disk_blank_state": model_disk_blank_state,
             "model_disk_mount_source": model_disk_mount_source,
             "model_storage_state": model_storage_state,

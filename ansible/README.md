@@ -55,11 +55,23 @@ The `model_storage` role is fail-closed:
   device identity is an error rather than a guess;
 * it refuses the root disk;
 * it refuses a disk that is mounted anywhere other than the managed mount
-  point `/srv/polystrata-data`, and it refuses a disk whose filesystem UUID
-  differs from the UUID that `/etc/fstab` declares. The mount points are
-  read from `lsblk`, whose column is `MOUNTPOINTS` in the plural; a check
-  that reads the singular `mountpoint` never sees a mount and would
-  silently accept a disk that is already in use;
+  point `/srv/polystrata-data`. The mount points are read from `lsblk`,
+  whose column is `MOUNTPOINTS` in the plural; a check that reads the
+  singular `mountpoint` never sees a mount and would silently accept a
+  disk that is already in use;
+* it refuses a disk whose filesystem UUID differs from the UUID that
+  `/etc/fstab` declares, and it refuses a disk that carries no UUID at all
+  while a UUID is required, because the mount source is persisted by the
+  filesystem UUID;
+* it refuses the managed mount point when another device owns it, so that
+  the role never mounts the model disk over the data of another device.
+  The owner of a mount target is observed with
+  `findmnt --output SOURCE,TARGET`;
+* it accepts a disk that is **not mounted yet**, because the identity check
+  runs before the role creates the filesystem and mounts it. A blank disk
+  is formatted for the first time, and a disk that already holds the
+  managed ext4 filesystem is mounted again. A disk that is not mounted is
+  never refused on its own;
 * it refuses a disk that carries a partition table, a filesystem signature
   or a UUID, so existing data is never overwritten — the independent blank
   check exists because `community.general.filesystem` cannot detect every
@@ -92,6 +104,35 @@ df -h /srv/polystrata-data
 The `polystrata.yml` playbook runs the same role first, so a full
 deployment cannot proceed without the model filesystem. The role is also
 selected by the `storage` tag.
+
+### The service depends on the model mount
+
+The model shards live on the dedicated model filesystem, so the systemd
+unit declares that dependency explicitly:
+
+```ini
+[Unit]
+RequiresMountsFor=/srv/polystrata-data
+AssertPathIsMountPoint=/srv/polystrata-data
+```
+
+`RequiresMountsFor=` pulls in the `srv-polystrata\x2ddata.mount` unit and
+orders the service after it, so the service never starts before the model
+filesystem is mounted. `AssertPathIsMountPoint=` refuses the start when the
+path is an ordinary directory, so a missing mount is a visible startup
+failure instead of a silent fallback to the root filesystem.
+
+`ReadWritePaths=/srv/polystrata-data` alone is not enough: it grants the
+write access but establishes no ordering against the mount. The effective
+dependencies are observable on the guest:
+
+```sh
+systemctl show polystrata.service \
+  -p RequiresMountsFor -p Requires -p After
+```
+
+The mount keeps its `nofail` option, so the guest still boots when the
+data disk is unavailable; only PolyStrata refuses to start.
 
 The upstream `setup.sh` downloads the two model shards (about 58 GB) and
 then builds the MTP draft layer (about 8 GB) on the same filesystem. On the

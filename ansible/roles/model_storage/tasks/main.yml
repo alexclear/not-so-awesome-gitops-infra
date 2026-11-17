@@ -21,7 +21,7 @@
 
 - name: Read the mounted filesystems of the guest
   ansible.builtin.command:
-    cmd: findmnt --noheadings --output TARGET --list
+    cmd: findmnt --noheadings --output SOURCE,TARGET --list
   changed_when: false
   register: model_storage_mounts
   tags: [storage]
@@ -81,6 +81,14 @@
          | default('', true) }}
   tags: [storage]
 
+- name: Determine the mount targets of the guest
+  ansible.builtin.set_fact:
+    model_storage_mount_targets: >-
+      {{ model_storage_mounts.stdout_lines
+         | map('regex_replace', '^\S+\s+(?P<target>.*)$', '\g<target>')
+         | list }}
+  tags: [storage]
+
 # The observations of the identity check are collected in a mapping, so that
 # the filter receives them as one object. Ansible binds a mapping that is
 # passed to a filter to the first positional parameter, so the mapping is
@@ -89,7 +97,8 @@
   ansible.builtin.set_fact:
     model_storage_identity_options:
       root_device: "{{ model_storage_root_source.stdout | trim }}"
-      mounted_paths: "{{ model_storage_mounts.stdout_lines }}"
+      mounted_paths: "{{ model_storage_mount_targets }}"
+      mounted_sources: "{{ model_storage_mounts.stdout_lines }}"
       expected_mount_point: "{{ model_storage_disk_mount_point }}"
       expected_uuid: "{{ model_storage_declared_uuid }}"
   tags: [storage]
