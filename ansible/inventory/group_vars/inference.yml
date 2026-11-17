@@ -3,6 +3,12 @@ polystrata_service_user: polystrata
 polystrata_service_group: polystrata
 polystrata_install_dir: /opt/polystrata
 polystrata_data_dir: /srv/polystrata-data
+# The permissions of the model data directory. The storage role creates the
+# mount point and the PolyStrata role manages the contents of the same
+# directory, so both read one declaration here. Without it the two roles
+# would set a different mode on every run and the deployment would never
+# converge.
+polystrata_data_dir_mode: "0750"
 # The dedicated model/data disk of OpenTofu VM 200. The disk is declared in
 # pve-opentofu-ubuntu/main.tf as scsi1 with a stable serial; the guest
 # discovers it by that serial and never by its device name. The values live

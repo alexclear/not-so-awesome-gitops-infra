@@ -918,6 +918,32 @@ def disk_size_bytes(value: str | None) -> int:
     return int(number * (1024 ** exponents[unit]))
 
 
+def disk_mountpoints(device: dict[str, Any]) -> list[str]:
+    """Return the mount points of a block device as a list of paths.
+
+    ``lsblk`` reports the column ``MOUNTPOINTS`` in the plural, and the
+    parser normalises the column names to lower case, so the parsed key is
+    ``mountpoints``. The value is a space separated list of paths, because
+    a device can be mounted at more than one place.
+
+    The singular ``mountpoint`` key is accepted as well, so that a caller
+    that assembles a device by hand keeps working. The singular key was
+    the original defect: the parser never produces it, so a check that
+    reads only the singular key silently observes an empty mount and
+    accepts a disk that is already mounted.
+    """
+    raw = device.get("mountpoints")
+    if raw is None:
+        raw = device.get("mountpoint")
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple, set)):
+        entries = [str(item) for item in raw]
+    else:
+        entries = str(raw).split()
+    return [entry.strip() for entry in entries if entry.strip()]
+
+
 def model_disk_candidates(
     devices: Any,
     serial: str,
@@ -931,6 +957,10 @@ def model_disk_candidates(
     capacity within the tolerated range. A device that is mounted, holds a
     filesystem or carries a partition table is still returned, but it is
     reported with its state so that the caller can refuse to use it.
+
+    The mount points of the device are reported under ``mountpoints``,
+    which is the name that :func:`parse_lsblk_disk` produces, and under
+    the singular ``mountpoint`` for the first of them.
     """
     wanted = (serial or "").strip()
     if not wanted:
@@ -948,6 +978,7 @@ def model_disk_candidates(
             continue
         if maximum and size > maximum:
             continue
+        mountpoints = disk_mountpoints(device)
         candidates.append(
             {
                 "name": device.get("name", ""),
@@ -957,7 +988,8 @@ def model_disk_candidates(
                 "size_bytes": size,
                 "fstype": (device.get("fstype") or "").strip(),
                 "uuid": (device.get("uuid") or "").strip(),
-                "mountpoint": (device.get("mountpoint") or "").strip(),
+                "mountpoints": mountpoints,
+                "mountpoint": mountpoints[0] if mountpoints else "",
             }
         )
     return candidates
@@ -965,18 +997,40 @@ def model_disk_candidates(
 
 def model_disk_identity(
     candidates: Any,
-    root_device: str | None = None,
-    mounted_paths: Any = None,
+    settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assess whether exactly one unambiguous model disk was discovered.
 
     The contract is fail-closed: zero candidates and more than one
-    candidate are both errors, and a candidate that is the root disk or
-    that is already mounted somewhere is never accepted.
+    candidate are both errors, and a candidate that is the root disk is
+    never accepted.
+
+    A mount is only acceptable when it is the mount point that this role
+    manages. A disk that is mounted somewhere else is refused, because
+    formatting it or mounting it again would corrupt data that another
+    mount point is using. The mount point that this role manages is
+    accepted, so that a repeat run over an already provisioned disk
+    converges instead of failing.
+
+    The UUID of the mounted filesystem is compared when one is given, so
+    that a disk that is mounted at the expected place but carries a
+    different filesystem identity is still refused.
+
+    The observations are passed as a mapping in ``settings`` and not as
+    keyword arguments. Ansible binds a mapping that is passed to a filter
+    to the first positional parameter, so the mapping has to be the first
+    parameter for the observations to arrive.
     """
+    options: dict[str, Any] = dict(settings or {})
+    root = str(options.get("root_device") or "").strip()
+    expected_mount = str(options.get("expected_mount_point") or "").strip()
+    expected_id = str(options.get("expected_uuid") or "").strip()
+    mounted = {
+        str(path).strip()
+        for path in disk_mountpoints({"mountpoints": options.get("mounted_paths")})
+        if str(path).strip()
+    }
     found = list(candidates or [])
-    mounted = {str(path).strip() for path in (mounted_paths or []) if str(path).strip()}
-    root = str(root_device or "").strip()
     reasons: list[str] = []
     if not found:
         reasons.append("no disk carries the configured serial")
@@ -987,21 +1041,42 @@ def model_disk_identity(
         )
     device = found[0] if len(found) == 1 else {}
     path = str(device.get("path", "")).strip()
+    mountpoints = disk_mountpoints(device) if device else []
     if device:
         if root and path == root:
             reasons.append("the discovered disk is the root disk")
-        if device.get("mountpoint"):
+        for mountpoint in mountpoints:
+            if expected_mount and mountpoint == expected_mount:
+                continue
             reasons.append(
-                f"the discovered disk is mounted at {device.get('mountpoint')}"
+                f"the discovered disk is mounted at {mountpoint}"
+                + (
+                    f" instead of {expected_mount}"
+                    if expected_mount
+                    else ""
+                )
             )
-        if path in mounted:
-            reasons.append(f"the discovered disk is mounted at {path}")
+        # The mounted paths are the mount targets of the guest, so the
+        # expected mount point is looked up among them and not among the
+        # device paths.
+        if expected_mount and expected_mount not in mounted:
+            reasons.append(
+                f"the expected mount point {expected_mount} is not mounted"
+            )
+        if expected_id:
+            actual_id = str(device.get("uuid") or "").strip()
+            if actual_id and actual_id != expected_id:
+                reasons.append(
+                    f"the discovered disk carries the UUID {actual_id} instead "
+                    f"of the managed UUID {expected_id}"
+                )
     return {
         "ok": not reasons,
         "reasons": reasons,
         "count": len(found),
         "device": device,
         "path": path,
+        "mountpoints": mountpoints,
     }
 
 
@@ -1176,6 +1251,7 @@ class FilterModule:
             "polystrata_environment_path": environment_path,
             "parse_lsblk_disk": parse_lsblk_disk,
             "disk_size_bytes": disk_size_bytes,
+            "disk_mountpoints": disk_mountpoints,
             "model_disk_candidates": model_disk_candidates,
             "model_disk_identity": model_disk_identity,
             "model_disk_blank_state": model_disk_blank_state,

@@ -26,6 +26,18 @@
   register: model_storage_mounts
   tags: [storage]
 
+# The persistent mount configuration of the model filesystem. The declared
+# UUID is the identity that the guest is supposed to mount, and it is the
+# only acceptable UUID for an already provisioned disk.
+- name: Read the persistent mount configuration of the model filesystem
+  ansible.builtin.command:
+    cmd: "grep -F ' {{ model_storage_disk_mount_point }} ' /etc/fstab"
+  changed_when: false
+  # A disk that is not provisioned yet has no entry in /etc/fstab.
+  failed_when: false
+  register: model_storage_fstab
+  tags: [storage]
+
 - name: Parse the block devices of the guest
   ansible.builtin.set_fact:
     model_storage_devices: >-
@@ -57,13 +69,36 @@
           + model_storage_tolerance_bytes | int) }}
   tags: [storage]
 
+- name: Determine the declared UUID of the model filesystem
+  ansible.builtin.set_fact:
+    model_storage_declared_uuid: >-
+      {{ model_storage_fstab_result }}
+  vars:
+    model_storage_fstab_result: >-
+      {{ model_storage_fstab.stdout
+         | regex_findall('UUID=(?P<uuid>[0-9a-fA-F-]+)')
+         | first
+         | default('', true) }}
+  tags: [storage]
+
+# The observations of the identity check are collected in a mapping, so that
+# the filter receives them as one object. Ansible binds a mapping that is
+# passed to a filter to the first positional parameter, so the mapping is
+# built here and passed first.
+- name: Collect the observations of the model disk identity
+  ansible.builtin.set_fact:
+    model_storage_identity_options:
+      root_device: "{{ model_storage_root_source.stdout | trim }}"
+      mounted_paths: "{{ model_storage_mounts.stdout_lines }}"
+      expected_mount_point: "{{ model_storage_disk_mount_point }}"
+      expected_uuid: "{{ model_storage_declared_uuid }}"
+  tags: [storage]
+
 - name: Assess the identity of the model disk
   ansible.builtin.set_fact:
     model_storage_identity: >-
       {{ model_storage_candidates
-         | model_disk_identity(
-             root_device=model_storage_root_source.stdout | trim,
-             mounted_paths=model_storage_mounts.stdout_lines) }}
+         | model_disk_identity(model_storage_identity_options) }}
   tags: [storage]
 
 - name: Require exactly one unambiguous model disk
@@ -192,7 +227,7 @@
   ansible.builtin.file:
     path: "{{ model_storage_disk_mount_point }}"
     state: directory
-    mode: "0755"
+    mode: "{{ polystrata_data_dir_mode }}"
   tags: [storage]
 
 - name: Mount the model filesystem persistently by its filesystem UUID

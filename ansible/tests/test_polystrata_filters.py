@@ -73,6 +73,7 @@ JINJA_KEYWORDS = {
     "items",
     "dict2items",
     "regex_search",
+    "regex_findall",
     "b64decode",
     "to_json",
     "to_nice_json",
@@ -2581,15 +2582,171 @@ class ModelStorageDiscoveryTests(unittest.TestCase):
 
     def test_the_root_disk_fails_closed(self) -> None:
         candidates = [{"path": "/dev/sda", "serial": self.SERIAL, "mountpoint": "/"}]
-        identity = filters.model_disk_identity(candidates, root_device="/dev/sda")
+        identity = filters.model_disk_identity(
+            candidates, {"root_device": "/dev/sda"}
+        )
         self.assertFalse(identity["ok"])
         self.assertTrue(any("root disk" in reason for reason in identity["reasons"]))
 
     def test_a_mounted_disk_fails_closed(self) -> None:
+        """A disk that is mounted somewhere else is never accepted."""
         candidates = [{"path": "/dev/sdb", "serial": self.SERIAL, "mountpoint": "/data"}]
         identity = filters.model_disk_identity(candidates)
         self.assertFalse(identity["ok"])
         self.assertTrue(any("mounted" in reason for reason in identity["reasons"]))
+
+    def test_the_parser_exposes_the_mount_points_under_the_plural_key(self) -> None:
+        """The parser normalises MOUNTPOINTS to the plural key.
+
+        The parser lower cases the column names, so the key of the
+        MOUNTPOINTS column is ``mountpoints``. A check that reads the
+        singular ``mountpoint`` observes an empty mount and silently
+        accepts a disk that is already mounted.
+        """
+        devices = filters.parse_lsblk_disk(self._lsblk(), columns=self.COLUMNS)
+        self.assertIn("mountpoints", devices[0])
+        self.assertNotIn("mountpoint", devices[0])
+
+    def test_a_mounted_disk_is_detected_through_the_parser(self) -> None:
+        """The mount of the candidate is never lost between parser and check."""
+        devices = filters.parse_lsblk_disk(
+            [
+                'NAME="sdb" PATH="/dev/sdb" SIZE="322122547200" TYPE="disk" '
+                'FSTYPE="ext4" UUID="f871cf0f-b241-4181-a28d-ab987726e2d3" '
+                'SERIAL="polystrata-models" MOUNTPOINTS="/srv/polystrata-data"',
+            ],
+            columns=self.COLUMNS,
+        )
+        candidates = filters.model_disk_candidates(devices, self.SERIAL)
+        self.assertEqual(candidates[0]["mountpoints"], ["/srv/polystrata-data"])
+        # The mount is only accepted at the managed mount point. A check that
+        # never sees the mount would accept the disk anywhere.
+        identity = filters.model_disk_identity(
+            candidates,
+            {
+                "mounted_paths": ["/", "/srv/polystrata-data"],
+                "expected_mount_point": "/srv/polystrata-data",
+            },
+        )
+        self.assertTrue(identity["ok"], identity["reasons"])
+        self.assertEqual(identity["mountpoints"], ["/srv/polystrata-data"])
+        unexpected = filters.model_disk_identity(
+            candidates,
+            {
+                "mounted_paths": ["/", "/srv/polystrata-data"],
+                "expected_mount_point": "/srv/other-data",
+            },
+        )
+        self.assertFalse(unexpected["ok"])
+        self.assertTrue(any("mounted" in reason for reason in unexpected["reasons"]))
+
+    def test_a_disk_mounted_at_the_expected_place_is_accepted(self) -> None:
+        """A repeat run over a provisioned disk must converge."""
+        devices = filters.parse_lsblk_disk(
+            [
+                'NAME="sdb" PATH="/dev/sdb" SIZE="322122547200" TYPE="disk" '
+                'FSTYPE="ext4" UUID="f871cf0f-b241-4181-a28d-ab987726e2d3" '
+                'SERIAL="polystrata-models" MOUNTPOINTS="/srv/polystrata-data"',
+            ],
+            columns=self.COLUMNS,
+        )
+        candidates = filters.model_disk_candidates(devices, self.SERIAL)
+        identity = filters.model_disk_identity(
+            candidates,
+            {
+                "root_device": "/dev/sda1",
+                "mounted_paths": ["/", "/srv/polystrata-data"],
+                "expected_mount_point": "/srv/polystrata-data",
+                "expected_uuid": "f871cf0f-b241-4181-a28d-ab987726e2d3",
+            },
+        )
+        self.assertTrue(identity["ok"], identity["reasons"])
+        self.assertEqual(identity["reasons"], [])
+
+    def test_the_expected_uuid_must_match(self) -> None:
+        """A disk with a foreign UUID is refused even at the right place."""
+        devices = filters.parse_lsblk_disk(
+            [
+                'NAME="sdb" PATH="/dev/sdb" SIZE="322122547200" TYPE="disk" '
+                'FSTYPE="ext4" UUID="deadbeef-0000-0000-0000-000000000000" '
+                'SERIAL="polystrata-models" MOUNTPOINTS="/srv/polystrata-data"',
+            ],
+            columns=self.COLUMNS,
+        )
+        candidates = filters.model_disk_candidates(devices, self.SERIAL)
+        identity = filters.model_disk_identity(
+            candidates,
+            {
+                "mounted_paths": ["/", "/srv/polystrata-data"],
+                "expected_mount_point": "/srv/polystrata-data",
+                "expected_uuid": "f871cf0f-b241-4181-a28d-ab987726e2d3",
+            },
+        )
+        self.assertFalse(identity["ok"])
+        self.assertTrue(any("UUID" in reason for reason in identity["reasons"]))
+
+    def test_an_additional_mount_is_refused(self) -> None:
+        """A disk that is mounted twice is not managed by this role."""
+        devices = filters.parse_lsblk_disk(
+            [
+                'NAME="sdb" PATH="/dev/sdb" SIZE="322122547200" TYPE="disk" '
+                'FSTYPE="ext4" UUID="f871cf0f-b241-4181-a28d-ab987726e2d3" '
+                'SERIAL="polystrata-models" '
+                'MOUNTPOINTS="/srv/polystrata-data /mnt/other"',
+            ],
+            columns=self.COLUMNS,
+        )
+        candidates = filters.model_disk_candidates(devices, self.SERIAL)
+        identity = filters.model_disk_identity(
+            candidates,
+            {
+                "mounted_paths": ["/", "/srv/polystrata-data", "/mnt/other"],
+                "expected_mount_point": "/srv/polystrata-data",
+            },
+        )
+        self.assertFalse(identity["ok"])
+        self.assertTrue(any("/mnt/other" in reason for reason in identity["reasons"]))
+
+    def test_the_missing_mount_point_is_refused(self) -> None:
+        """The expected mount point has to be mounted in the guest."""
+        candidates = [{"path": "/dev/sdb", "serial": self.SERIAL, "mountpoints": []}]
+        identity = filters.model_disk_identity(
+            candidates,
+            {
+                "mounted_paths": ["/", "/boot"],
+                "expected_mount_point": "/srv/polystrata-data",
+            },
+        )
+        self.assertFalse(identity["ok"])
+        self.assertTrue(
+            any("not mounted" in reason for reason in identity["reasons"])
+        )
+
+    def test_the_mounted_paths_are_accepted_as_a_list_or_a_string(self) -> None:
+        """The mount targets arrive as lines or as one string."""
+        candidates = [
+            {
+                "path": "/dev/sdb",
+                "serial": self.SERIAL,
+                "mountpoints": ["/srv/polystrata-data"],
+            }
+        ]
+        as_list = filters.model_disk_identity(
+            candidates,
+            {
+                "mounted_paths": ["/", "/srv/polystrata-data"],
+                "expected_mount_point": "/srv/polystrata-data",
+            },
+        )
+        as_string = filters.model_disk_identity(
+            candidates,
+            {
+                "mounted_paths": "/\n/srv/polystrata-data",
+                "expected_mount_point": "/srv/polystrata-data",
+            },
+        )
+        self.assertTrue(as_list["ok"], as_list["reasons"])
+        self.assertTrue(as_string["ok"], as_string["reasons"])
 
 
 class ModelStorageBlankTests(unittest.TestCase):
@@ -2741,6 +2898,38 @@ class ModelStorageRoleTests(unittest.TestCase):
         task = self._task("Require exactly one unambiguous model disk")
         self.assertIn(
             "model_storage_identity.ok", task["ansible.builtin.assert"]["that"]
+        )
+
+    def test_the_role_passes_the_expected_mount_point_to_the_identity_check(self) -> None:
+        """The identity check has to know the managed mount point."""
+        task = self._task("Collect the observations of the model disk identity")
+        options = task["ansible.builtin.set_fact"]["model_storage_identity_options"]
+        self.assertEqual(
+            options["expected_mount_point"], "{{ model_storage_disk_mount_point }}"
+        )
+
+    def test_the_role_passes_the_declared_uuid_to_the_identity_check(self) -> None:
+        """The identity check has to know the managed UUID."""
+        task = self._task("Collect the observations of the model disk identity")
+        options = task["ansible.builtin.set_fact"]["model_storage_identity_options"]
+        self.assertEqual(options["expected_uuid"], "{{ model_storage_declared_uuid }}")
+
+    def test_the_role_reads_the_declared_uuid_from_the_fstab(self) -> None:
+        """The declared UUID is the one that the guest is supposed to mount."""
+        task = self._task(
+            "Read the persistent mount configuration of the model filesystem"
+        )
+        self.assertIn("fstab", task["ansible.builtin.command"]["cmd"])
+        self.assertIn(
+            "model_storage_disk_mount_point", task["ansible.builtin.command"]["cmd"]
+        )
+
+    def test_the_role_passes_the_observations_as_the_first_argument(self) -> None:
+        """Ansible binds a mapping to the first positional filter argument."""
+        task = self._task("Assess the identity of the model disk")
+        expression = task["ansible.builtin.set_fact"]["model_storage_identity"]
+        self.assertIn(
+            "model_disk_identity(model_storage_identity_options)", expression
         )
 
     def test_the_role_requires_the_mounted_filesystem(self) -> None:

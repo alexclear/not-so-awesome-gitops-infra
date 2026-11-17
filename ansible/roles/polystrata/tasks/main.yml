@@ -23,7 +23,7 @@
     state: directory
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
-    mode: "0750"
+    mode: "{{ polystrata_data_dir_mode }}"
   loop:
     - "{{ polystrata_install_dir }}"
     - "{{ polystrata_data_dir }}"

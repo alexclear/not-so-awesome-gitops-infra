@@ -53,7 +53,13 @@ The `model_storage` role is fail-closed:
   serial with the measured size;
 * it refuses zero candidates and more than one candidate, so an ambiguous
   device identity is an error rather than a guess;
-* it refuses the root disk and a disk that is already mounted;
+* it refuses the root disk;
+* it refuses a disk that is mounted anywhere other than the managed mount
+  point `/srv/polystrata-data`, and it refuses a disk whose filesystem UUID
+  differs from the UUID that `/etc/fstab` declares. The mount points are
+  read from `lsblk`, whose column is `MOUNTPOINTS` in the plural; a check
+  that reads the singular `mountpoint` never sees a mount and would
+  silently accept a disk that is already in use;
 * it refuses a disk that carries a partition table, a filesystem signature
   or a UUID, so existing data is never overwritten — the independent blank
   check exists because `community.general.filesystem` cannot detect every
