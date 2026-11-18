@@ -19,11 +19,6 @@ variable "vcpus" {
   default = 8
 }
 
-variable "memory_mb" {
-  type    = number
-  default = 32768
-}
-
 variable "disk_gb" {
   type    = number
   default = 100

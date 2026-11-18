@@ -76,9 +76,19 @@ resource "proxmox_virtual_environment_vm" "inference" {
     type    = "host"
   }
 
+  # The guest RAM of the inference service. The value is fixed in the
+  # declarative definition instead of being read from a variable, so that the
+  # allocation has exactly one source of truth in Git. The Ansible group scope
+  # mirrors it as polystrata_configured_ram_gib for the memory preflight.
   memory {
-    dedicated = var.memory_mb
+    dedicated = 49152
   }
+
+  # The provider must never reboot or power off the VM on its own during an
+  # update. The memory change is applied to the running guest as a hotplug
+  # operation; if the guest does not pick the new size up on its own, the
+  # reboot stays a deliberate, manual operator decision.
+  reboot_after_update = false
 
   efi_disk {
     datastore_id      = var.vm_datastore

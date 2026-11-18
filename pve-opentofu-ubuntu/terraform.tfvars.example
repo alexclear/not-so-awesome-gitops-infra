@@ -4,7 +4,6 @@ node_name           = "pve"
 vm_id               = 200
 vm_name             = "ubuntu-inference-01"
 vcpus               = 8
-memory_mb           = 32768
 disk_gb             = 100
 vm_datastore        = "tank"
 network_bridge      = "vmbr0"

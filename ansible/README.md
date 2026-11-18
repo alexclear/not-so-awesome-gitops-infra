@@ -706,17 +706,17 @@ repository that belongs to another user.
 
 
 Preflight keeps three memory quantities apart. The *configured* capacity is
-the declarative VM memory of OpenTofu VM 200 (`memory_mb = 32768`, that is
-32 GiB); the guest exposes no standard DMI attribute for the configured size,
+the declarative VM memory of OpenTofu VM 200 (`memory.dedicated = 49152`, that
+is 48 GiB); the guest exposes no standard DMI attribute for the configured size,
 so the known declarative allocation is the source of that capacity. The
 *usable* memory is the guest's `MemTotal` after the kernel's own
 reservations, and the *workload* budget is the selected model's runtime
 requirement, which is not a capacity threshold.
 
 PolyStrata documents 32 GB of system RAM for IQ1_M. A guest that is
-configured with 32 GiB and reports a slightly smaller `MemTotal` because the
-kernel reserved memory satisfies that requirement and must not fail the
-deployment. A guest that is materially smaller, or that cannot expose the
+configured with at least 32 GiB and reports a slightly smaller `MemTotal`
+because the kernel reserved memory satisfies that requirement and must not fail
+the deployment. A guest that is materially smaller, or that cannot expose the
 configured capacity, fails the preflight with the measured deficit. Fix a
 deficit in a separately approved OpenTofu change (VM memory, disk expansion,
 or an additional disk); this playbook never repartitions a disk.

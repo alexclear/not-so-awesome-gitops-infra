@@ -240,10 +240,10 @@ polystrata_coder_model_sha256:
   Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00002-of-00002.gguf: 316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113
 polystrata_min_ram_gib: 32
 # Configured VM memory of OpenTofu VM 200, from the declarative definition
-# (pve-opentofu-ubuntu/terraform.tfvars: memory_mb = 32768). The guest exposes
+# (pve-opentofu-ubuntu/main.tf: memory.dedicated = 49152). The guest exposes
 # no standard DMI attribute for the configured size, so the known declarative
 # allocation is the source of the configured capacity.
-polystrata_configured_ram_gib: 32
+polystrata_configured_ram_gib: 48
 # The workload's own runtime memory budget, distinct from the minimum
 # physical capacity the model documentation asks for.
 polystrata_workload_ram_gib: 8
