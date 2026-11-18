@@ -785,10 +785,10 @@
           "prompt_tokens": {{ polystrata_service_long_prompt_response.json.usage.prompt_tokens | default(0) }},
           "completion_tokens": {{ polystrata_service_long_prompt_response.json.usage.completion_tokens | default(0) }}
         },
-        "polystrata_service_gpu_before_inference": "{{ polystrata_service_gpu_before_inference.stdout }}",
-        "polystrata_service_gpu_after_inference": "{{ polystrata_service_gpu_after_inference.stdout }}",
-        "host_memory_after_inference": "{{ polystrata_service_host_memory.stdout }}",
-        "host_load_after_inference": "{{ polystrata_service_host_load.stdout }}"
+        "polystrata_service_gpu_before_inference": {{ polystrata_service_gpu_before_inference.stdout | to_nice_json }},
+        "polystrata_service_gpu_after_inference": {{ polystrata_service_gpu_after_inference.stdout | to_nice_json }},
+        "host_memory_after_inference": {{ polystrata_service_host_memory.stdout | to_nice_json }},
+        "host_load_after_inference": {{ polystrata_service_host_load.stdout | to_nice_json }}
       }
   tags: [verification]
 

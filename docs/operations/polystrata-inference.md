@@ -132,6 +132,59 @@ authentication still refuses the requests that carry no key. To return to
 Flint, reverse the substitution and restart the service again, or run the
 deployment, which writes the wrapper from the template.
 
+## The automatic rollback
+
+The deployment records the model that runs and the unit that starts it
+before it touches the service. If the activation fails, the rescue of the
+service role writes that unit back, restarts the service and proves the
+authenticated inference on the restored model. The failure of the
+activation and the result of the rollback are reported separately.
+
+The unit is the thing that carries the rollback. Its `ConditionPathExists`
+names the run configuration of the model, so a service that is pointed at a
+configuration that does not exist refuses to start instead of serving
+another model. That refusal is what the rescue reacts to.
+
+## The measurements
+
+The measurements below were taken on the guest with the deployed engine
+and the deployed model. Every case was sent once as a warm-up and then
+three times, and the median of the three is reported.
+
+| Case | Prompt tokens | Decode | Prompt read | MTP accepted | Correct |
+| --- | --- | --- | --- | --- | --- |
+| Short chat, 256 token target | 23 | 16.4 tokens/s | 10.0 tokens/s | 5/5 | 3/3 |
+| Structured tool call | 300 | 14.4 tokens/s | 9.9 tokens/s | 28/29 | 3/3 |
+| 4K prompt | 3,973 | 15.5 tokens/s | 9.9 tokens/s | 6/6 | 3/3 |
+| 16K prompt | 16,060 | 15.0 tokens/s | 9.6 tokens/s | 7/7 | 3/3 |
+| 24K agent-style context | 24,167 | 14.7 tokens/s | 9.5 tokens/s | 7/7 | 3/3 |
+
+The expert cache reported a hit rate of 100 %. The GPU held 14,561 MiB of
+23,040 MiB at 36–37 °C and 49.8–55.2 W, and the host had 29 GiB of the
+32 GiB of its memory available.
+
+### The comparison with Flint
+
+The Flint figures are the ones that the migration document recorded, so
+they are historical and not matched: they were taken with the thinking of
+the model enabled, and the Qwen3.6 figures above were taken with it
+disabled.
+
+| | Flint 40B-A2.5B UD-Q3_K_XL | Qwen3.6-35B-A3B UD-Q2_K_XL |
+| --- | --- | --- |
+| Decode | 12.1 tokens/s | 14.7–16.4 tokens/s |
+| Prompt read | 14.1 tokens/s | 9.5–10.0 tokens/s |
+| Expert cache | 100 % | 100 % |
+| VRAM used | 19,449–19,643 MiB | 14,561 MiB |
+| Temperature | 35–37 °C | 36–37 °C |
+
+The decode rate of Qwen3.6 is the higher one, and it is the higher one
+without the thinking, so the two figures are not the same measurement. The
+prompt path is the comparable one, and Qwen3.6 reads the prompt more
+slowly than Flint did. The new model needs less of the card and less of
+the host's memory, so it leaves more room for the expert cache and for
+the workload beside the service.
+
 ## Application uninstall (preserve model storage)
 
 1. Stop and disable the service: `sudo systemctl disable --now polystrata.service`.

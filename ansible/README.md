@@ -207,13 +207,30 @@ The `strata-poly` engine is built into `engine-poly/`, next to the working
 building the Pascal engine cannot disturb the running Qwen engine. The
 CMake build directory of the CUDA 12 poly build is `build-poly-cuda12/`.
 
+The engine is compiled from the pinned upstream revision
+`f66f19b9244cd30da5b30a41834d46896e808c7d` ("Merge PR 87: build
+strata-poly for Pascal sm_60 again"). The revision that was deployed
+before, `f096adb0c2739b6348a5c69f94dfb09737c4b044`, carries the model
+families but calls `__dp4a` and asks cuBLAS for a tensor-core algorithm
+that the Tesla P40 does not have; the pinned revision replaces the first
+with a wrapper that has a bit-exact fallback and the second with the
+default that every card supports.
+
+`engine-poly/BUILD.json` records the fingerprint of the source that the
+engine was compiled from. The deployment computes the fingerprint of the
+checkout with the upstream's own function and compares the two, so an
+engine that was compiled from an older revision is never taken for a
+ready one. The service is stopped before the engine is replaced, because
+the engine that runs is an open file of the running process.
+
 ### The proof that the P40 has code to run
 
 A successful compilation for another CUDA architecture is not a validation
 of the Tesla P40. The deployment therefore requires three things:
 
 1. the engine's own `BUILD.json` reports a **local** build, the **CUDA 12**
-   toolkit and the architecture **sm_61** and nothing else;
+   toolkit, the architecture **sm_61** and the fingerprint of the pinned
+   source;
 2. the engine binary exists and is executable; and
 3. `cuobjdump --list-elf` on the binary reports device code for **sm_61**,
    so the Pascal kernels are actually in the binary and not merely
@@ -221,29 +238,54 @@ of the Tesla P40. The deployment therefore requires three things:
 
 ### The model
 
-| | |
-| --- | --- |
-| Family | `flint` (Flint 40B-A2.5B) |
-| Size | `UD-Q3_K_XL` |
-| File | `flint-UD-Q3_K_XL.gguf`, about 18.5 GB |
-| Repository | `unsloth/flint-GGUF` |
-| Revision | `20468edfc38ab43d6914cc88b08cbecb05d0fc62` (2026-10-21) |
-| SHA-256 | `91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c` |
-| Context | 32,768 |
+The model is selected declaratively. The registry in
+`inventory/group_vars/inference.yml` carries the metadata of every known
+model, and `polystrata_model_select` names the entry that the deployment
+activates. The default is `qwen36`; `flint` is the rollback target.
+
+| | `qwen36` | `flint` |
+| --- | --- | --- |
+| Family | `qwen36` (Qwen3.6-35B-A3B) | `flint` (Flint 40B-A2.5B) |
+| Size | `UD-Q2_K_XL` | `UD-Q3_K_XL` |
+| File | `Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf`, about 12.6 GB | `flint-UD-Q3_K_XL.gguf`, about 18.5 GB |
+| Repository | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` | `unsloth/flint-GGUF` |
+| Revision | `5bc3e238d916f48a861bac2f8a1990a0e9b7e98d` | `20468edfc38ab43d6914cc88b08cbecb05d0fc62` |
+| SHA-256 | `ed7cda7e38985b4fcff76475865135039641d2bfbac3c169df15ca770f37fb0c` | `91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c` |
+| Context | 32,768 | 32,768 |
+
+Each model has its own directory, its own pack folder and its own run
+configuration, so the artifacts of one model never overwrite the artifacts
+of another.
+
+The artifact of Qwen3.6 comes from the MTP repository rather than from
+`unsloth/Qwen3.6-35B-A3B-GGUF`: the headers of the plain file carry no
+`qwen35moe.nextn_predict_layers` and no `nextn.*` tensor, so it has no
+embedded MTP block, while the file of the MTP repository carries one layer
+and four tensors. The MTP repository is also the artifact that the pinned
+PolyStrata revision names for the `qwen36` family, and the revision, the
+size and the digest above are the ones that revision carries.
 
 The model file lives on the dedicated model filesystem, in
-`/srv/polystrata-data/models/flint-UD-Q3_K_XL/`. Its checksum is verified
+`/srv/polystrata-data/models/qwen36-UD-Q2_K_XL/`. Its checksum is verified
 against the pinned digest **before** the service is switched over to it, and
 the tokenizer of the pack folder must be in place, because the server reads
-the tokenizer from the run configuration.
+the tokenizer from the run configuration. The download is resumable and it
+writes into a staging file that is published by a rename only after the
+digest matches, so an interrupted run never leaves a half-written artifact.
 
 ### The run configuration
 
-The run configuration is `strata-flint-ud_q3_k_xl.json`. It names the
+The run configuration is `strata-qwen36-ud_q2_k_xl.json`. It names the
 `strata-poly` engine, the model file, the tokenizer and the CUDA 12
 toolkit. It carries **no** `api_key`: the key belongs in the systemd
 credential, and the deployment asserts that the configuration does not
 carry one.
+
+The activation is proved and it rolls back. The model that runs before the
+change is recorded with its unit, and a failure of the activation restores
+that unit, restarts the service and verifies the authenticated inference
+on the restored model. The failure and the result of the rollback are
+reported separately.
 
 ## The Coder installation is the rollback target
 
