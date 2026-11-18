@@ -78,7 +78,7 @@ authentication still refuses the requests that carry no key. To return to
 Flint, reverse the substitution and restart the service again, or run the
 deployment, which writes the wrapper from the template.
 
-## The rollback of the deployment itself
+## Application uninstall (preserve model storage)
 
 1. Stop and disable the service: `sudo systemctl disable --now polystrata.service`.
 2. Remove `/etc/systemd/system/polystrata.service` and run
@@ -86,13 +86,10 @@ deployment, which writes the wrapper from the template.
 3. Remove the credential directory:
    `sudo rm -rf /etc/polystrata-credentials` and the wrapper
    `sudo rm -f /usr/local/sbin/polystrata-start`.
-4. Remove the service account and the managed guest directories only after
-   backing up the model if it must be retained:
-   `sudo userdel polystrata` and `sudo rm -rf /opt/polystrata /srv/polystrata-data`.
-   The dedicated model disk itself is not removed by this rollback: unmount
-   it with `sudo umount /srv/polystrata-data` and remove its `/etc/fstab`
-   entry, but keep the filesystem and its data unless the disk is
-   deliberately decommissioned.
+4. Remove the service account and the application directory:
+   `sudo userdel polystrata` and `sudo rm -rf /opt/polystrata`.
+   Leave `/srv/polystrata-data` and its mounted 300 GB filesystem untouched;
+   they contain the Flint and Coder model data.
 5. Remove the CUDA repository keyring and the versioned CUDA 12.9 packages,
    then the NVIDIA 580 server driver packages, using an explicit reviewed
    package removal. Do not purge unrelated packages or the branch

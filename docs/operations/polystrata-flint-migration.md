@@ -10,7 +10,7 @@ deployed and of what was measured.
 | | |
 | --- | --- |
 | Repository entry | `act/pve-polystrata-flint-auth-06` |
-| Final HEAD | `28658acc6ead22a7e5bc1564476a6a0457b9b99d` |
+| ACT-06 deployment HEAD | `3dd30a3ad6400ed8c18ec153c8c3bfaaafae5dea` |
 | Pushed | no; `origin/main` is unchanged at `3032428` |
 | Upstream commit | `f096adb0c2739b6348a5c69f94dfb09737c4b044` (`v0.1.45-poly.3`) |
 | Model | `flint-UD-Q3_K_XL.gguf`, `unsloth/flint-GGUF` at `20468edfc38ab43d6914cc88b08cbecb05d0fc62` |
