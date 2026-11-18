@@ -1,0 +1,351 @@
+---
+# The original Qwen3.8-Flash-Next in the ISTA-DASLab GSQ-RCO Q2_0
+# quantization, on the `strata` engine.
+#
+# The role is additive and model-specific. The engine itself is built and
+# proved by the shared `polystrata` role, because the `qwen` family runs on
+# the `strata` engine of `engine-cuda12/`, which is the engine the Coder
+# installation already uses. This role validates the two model shards
+# against their pinned SHA-256 digests, requires the tokenizer and the MTP
+# draft layer, and writes the run configuration of its own.
+#
+# The Qwen3.6 artifacts, the Flint artifacts, the Coder artifacts and the
+# Coder run configuration are never touched.
+#
+# The service is not started or stopped here. The model is prepared and
+# proved while the service still runs its previous model; the service is
+# switched over by the service role, which restarts it only when the
+# selected model or the managed unit actually changed.
+
+- name: Create the Qwen3.8 Q2_0 model directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0750"
+  loop:
+    - "{{ polystrata_model_dir }}"
+    - "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}"
+    - "{{ polystrata_qwen38q2_download_staging_dir }}"
+  tags: [qwen38q2]
+
+# The state of the pinned artifacts. The checksums are only computed when
+# the files are there, so the first run does not hash a file that does not
+# exist yet.
+- name: Read the state of the pinned Qwen3.8 Q2_0 artifacts
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: polystrata_qwen38q2_artifact_stats
+  loop: "{{ polystrata_model_files }}"
+  tags: [qwen38q2]
+
+# The state of a partial download. A partial file is kept: the next run
+# resumes it instead of fetching the artifact again.
+- name: Read the state of the partial Qwen3.8 Q2_0 downloads
+  ansible.builtin.stat:
+    path: "{{ polystrata_qwen38q2_download_staging_dir }}/{{ item }}.part"
+  register: polystrata_qwen38q2_partial_stats
+  loop: "{{ polystrata_model_files }}"
+  tags: [qwen38q2]
+
+# The decision is made per shard: a shard that is present and carries its
+# pinned digest is not fetched again, and a shard that is missing or that
+# does not match is. The identity of a valid shard is never changed.
+- name: Decide which Qwen3.8 Q2_0 shards must be fetched
+  ansible.builtin.set_fact:
+    polystrata_qwen38q2_download_decision: >-
+      {{
+        (polystrata_qwen38q2_artifact_stats.results | model_shard_maps)['states']
+        | model_download_decision(
+            (polystrata_qwen38q2_artifact_stats.results | model_shard_maps)['checksums'],
+            polystrata_model_sha256
+          )
+      }}
+  tags: [qwen38q2]
+
+# The artifacts are fetched from the pinned revision of the pinned
+# repository. The download is resumable: it asks for the bytes that are
+# missing and writes them into the `.part` file. The final name is
+# published by an atomic rename only after the digest of the complete file
+# matches the pinned digest.
+- name: Download the pinned Qwen3.8 Q2_0 artifacts
+  ansible.builtin.command:
+    cmd: >-
+      curl --fail --location --retry 5 --retry-delay 10 --retry-connrefused
+      --continue-at -
+      --output {{ polystrata_qwen38q2_download_staging_dir }}/{{ item }}.part
+      {{ polystrata_qwen38q2_hf_endpoint }}/{{ polystrata_model_repository }}/resolve/{{ polystrata_model_revision }}/{{ item }}
+    chdir: "{{ polystrata_model_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  register: polystrata_qwen38q2_download
+  changed_when: true
+  timeout: "{{ polystrata_qwen38q2_download_timeout }}"
+  loop: "{{ polystrata_qwen38q2_download_decision.missing_shards }}"
+  when: polystrata_qwen38q2_download_decision.missing_shards | length > 0
+  tags: [qwen38q2]
+
+# The digest is checked on the staged file, before anything is published.
+# A partial or corrupted download never becomes the final artifact.
+- name: Verify the digest of the staged Qwen3.8 Q2_0 artifacts
+  ansible.builtin.command:
+    cmd: >-
+      sha256sum
+      {{ polystrata_qwen38q2_download_staging_dir }}/{{ item }}.part
+    chdir: "{{ polystrata_model_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen38q2_staged_digest
+  failed_when: >-
+    polystrata_qwen38q2_staged_digest.stdout.split()[0]
+    != polystrata_model_sha256[item]
+  loop: "{{ polystrata_qwen38q2_download_decision.missing_shards }}"
+  tags: [qwen38q2]
+
+# The staged file is published under its final name by a rename within
+# the same filesystem. The rename is atomic, so a reader never sees a
+# half-written artifact.
+- name: Publish the verified Qwen3.8 Q2_0 artifacts
+  ansible.builtin.command:
+    cmd: >-
+      mv {{ polystrata_qwen38q2_download_staging_dir }}/{{ item }}.part
+      {{ polystrata_model_dir }}/{{ item }}
+    chdir: "{{ polystrata_model_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: true
+  loop: "{{ polystrata_qwen38q2_download_decision.missing_shards }}"
+  tags: [qwen38q2]
+
+# The final artifacts are verified again, against the pinned digests, so
+# that an artifact that was already present is proved on every run and not
+# only on the run that downloaded it.
+- name: Verify the published Qwen3.8 Q2_0 artifacts
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: polystrata_qwen38q2_published_stats
+  loop: "{{ polystrata_model_files }}"
+  tags: [qwen38q2]
+
+- name: Require the published Qwen3.8 Q2_0 artifacts to match their pinned digests
+  ansible.builtin.assert:
+    that:
+      - polystrata_qwen38q2_published_stats.results | model_artifacts_valid(
+          (polystrata_qwen38q2_published_stats.results | model_shard_maps)['checksums'],
+          polystrata_model_sha256
+        )
+    fail_msg: >-
+      The Qwen3.8 Q2_0 artifacts do not match their pinned SHA-256 digests.
+      The deployment does not activate a model that it cannot verify.
+    quiet: true
+  tags: [qwen38q2]
+
+# The architecture, the quantization and the expert set are the metadata
+# the GGUF itself declares. They are read from the file, not assumed from
+# its name. The helper reads the header with the upstream GGUF reader of
+# the pinned PolyStrata revision.
+- name: Install the GGUF metadata helper
+  ansible.builtin.copy:
+    src: inspect_gguf.py
+    dest: "{{ polystrata_install_dir }}/tools/inspect_gguf.py"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0755"
+  tags: [qwen38q2]
+
+- name: Read the metadata of the Qwen3.8 Q2_0 artifact
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/inspect_gguf.py
+      {{ polystrata_model_dir }}/{{ polystrata_model_files | first }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen38q2_metadata
+  failed_when: false
+  tags: [qwen38q2]
+
+- name: Require the Qwen3.8 Q2_0 artifact to declare the expected architecture and quantization
+  ansible.builtin.assert:
+    that:
+      - polystrata_qwen38q2_metadata.rc == 0
+      # The keys of the metadata carry dots, so they are read by their exact
+      # name. A path expression would read `general` as a nested mapping.
+      - (polystrata_qwen38q2_metadata.stdout | from_json)['general.architecture'] == polystrata_model_architecture
+      # 41 is the GSQ-RCO 2-bit file type. It is not 10 (MOSTLY_Q2_K) and
+      # not 2 (IQ2_XS): the deployment refuses a quantization that it did
+      # not ask for.
+      - (polystrata_qwen38q2_metadata.stdout | from_json)['general.file_type'] | int == 41
+      # The label names the full expert set of the original model, so the
+      # half-expert Coder release cannot pass as this one.
+      - (polystrata_qwen38q2_metadata.stdout | from_json)['general.size_label'] == '512x56B'
+      # The file carries no MTP block of its own, so the draft layer is a
+      # separate artifact and the deployment requires it.
+      - (polystrata_qwen38q2_metadata.stdout | from_json)['nextn_tensor_count'] | int == 0
+    fail_msg: >-
+      The Qwen3.8 Q2_0 artifact does not declare the expected metadata. It
+      must be a {{ polystrata_model_architecture }} file of the ISTA-DASLab
+      GSQ-RCO Q2_0 quantization of the original full-expert
+      Qwen3.8-Flash-Next, with no embedded MTP block. The metadata that was
+      read was
+      {{ polystrata_qwen38q2_metadata.stdout | default('') }}
+      {{ polystrata_qwen38q2_metadata.stderr | default('') }}
+    quiet: true
+  tags: [qwen38q2]
+
+# The tokenizer is extracted from the GGUF into a pack directory of its
+# own. The server reads the tokenizer from the run configuration.
+- name: Prepare the Qwen3.8 Q2_0 tokenizer
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/strata_tokenizer.py
+      --gguf {{ polystrata_model_dir }}/{{ polystrata_model_files | first }}
+      --out {{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  environment:
+    STRATA_GGUF_PY: "{{ polystrata_install_dir }}/third_party/llama.cpp/gguf-py"
+  register: polystrata_qwen38q2_tokenizer
+  changed_when: true
+  timeout: "{{ polystrata_qwen38q2_tokenizer_timeout }}"
+  tags: [qwen38q2]
+
+- name: Read the state of the Qwen3.8 Q2_0 tokenizer
+  ansible.builtin.stat:
+    path: "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}/tokenizer/vocab.json"
+  register: polystrata_qwen38q2_tokenizer_stat
+  tags: [qwen38q2]
+
+- name: Require the Qwen3.8 Q2_0 tokenizer
+  ansible.builtin.assert:
+    that:
+      - polystrata_qwen38q2_tokenizer_stat.stat.exists
+    fail_msg: >-
+      The Qwen3.8 Q2_0 tokenizer is missing from the pack directory of the
+      model on the dedicated model filesystem. Without it the server cannot
+      tokenize a prompt.
+    quiet: true
+  tags: [qwen38q2]
+
+# The MTP draft layer is a separate artifact here, because the GGUF
+# carries no MTP block of its own. The upstream builds it from the
+# original BF16 checkpoint, and the guest already carried it for the
+# Coder installation: the draft block belongs to the model, not to the
+# quantization. The deployment proves that it is there.
+- name: Read the state of the MTP draft layer
+  ansible.builtin.stat:
+    path: "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}/experts.bin"
+  register: polystrata_qwen38q2_mtp_stat
+  tags: [qwen38q2]
+
+- name: Require the MTP draft layer of the Qwen3.8 Q2_0 model
+  ansible.builtin.assert:
+    that:
+      - polystrata_qwen38q2_mtp_stat.stat.exists
+      - polystrata_qwen38q2_mtp_stat.stat.size == polystrata_mtp_size_bytes
+    fail_msg: >-
+      The MTP draft layer of the Qwen3.8 Q2_0 model is missing or has the
+      wrong size. The file carries no MTP block of its own, so the draft
+      layer is a separate artifact and the server cannot speculate without
+      it. The upstream procedure builds it with tools/mtp_fetch.py,
+      tools/mtp_pack.py and tools/mtp_rt.py.
+    quiet: true
+  tags: [qwen38q2]
+
+# The run configuration of the Qwen3.8 Q2_0 model. It names the `strata`
+# engine, the model shards, the tokenizer and the MTP draft layer.
+#
+# The argument list is the one that the upstream procedure writes for the
+# `qwen` family: the pack, the native shard, the n-gram table's shard,
+# the expert profile, the expert cache, the prefill mode, the speculative
+# decoding parameters, the draft layer and the context. The API key is
+# deliberately absent: it is delivered through the systemd credential,
+# never through this file.
+- name: Install the Qwen3.8 Q2_0 run configuration
+  ansible.builtin.copy:
+    dest: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0644"
+    content: |
+      {
+        "exe": "{{ polystrata_selected_engine_executable }}",
+        "args": [
+          "--pack",
+          "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}",
+          "--native",
+          "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}",
+          "--ple-gguf",
+          "{{ polystrata_model_dir }}/{{ polystrata_model_files | last }}",
+          "--expert-profile",
+          "{{ polystrata_install_dir }}/data/expert-profile.bin",
+          "--expert-cache",
+          "auto",
+          "--prefill",
+          "auto",
+          "--spec",
+          "4",
+          "--spec-min-p",
+          "0.5",
+          "--mtp",
+          "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}",
+          "--max-context",
+          "{{ polystrata_model_context | string }}"
+        ],
+        "cwd": "{{ polystrata_install_dir }}",
+        "tokenizer": "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}/tokenizer",
+        "model_name": "qwen3.8-flash-next-q2_0",
+        "display_name": "{{ polystrata_model_display_name }}",
+        "arch": "{{ polystrata_model_architecture }}",
+        "log": "{{ polystrata_install_dir }}/strata-{{ polystrata_model_pack }}.log",
+        "lib_dirs": [
+          "{{ polystrata_cuda_home }}/bin",
+          "{{ polystrata_cuda_home }}/lib64"
+        ],
+        "host": "{{ polystrata_api_host }}",
+        "port": {{ polystrata_api_port }},
+        "cuda": 12,
+        "gpu": 0,
+        "gpus_asked": true
+      }
+  register: polystrata_qwen38q2_config
+  tags: [qwen38q2]
+
+- name: Read the installed Qwen3.8 Q2_0 run configuration
+  ansible.builtin.slurp:
+    src: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+  register: polystrata_qwen38q2_config_raw
+  tags: [qwen38q2]
+
+- name: Validate the installed Qwen3.8 Q2_0 run configuration
+  ansible.builtin.assert:
+    that:
+      - qwen38q2_config.exe == polystrata_selected_engine_executable
+      - qwen38q2_config.cuda | int == 12
+      - qwen38q2_config.port | int == polystrata_api_port | int
+      - qwen38q2_config.host == polystrata_api_host
+      - qwen38q2_config.arch == polystrata_model_architecture
+      - "'api_key' not in qwen38q2_config"
+      # The engine that runs this model is the `strata` engine, because
+      # the upstream names it for the `qwen4exp` architecture. The
+      # `strata-poly` engine does not carry that architecture.
+      - "'engine-poly' not in qwen38q2_config.exe"
+    fail_msg: >-
+      The Qwen3.8 Q2_0 run configuration does not name the `strata` engine,
+      the CUDA 12 toolkit, the managed address and port, or it carries an
+      API key. The API key belongs in the systemd credential, never in the
+      run configuration.
+    quiet: true
+  vars:
+    qwen38q2_config: "{{ polystrata_qwen38q2_config_raw.content | b64decode | from_json }}"
+  tags: [qwen38q2]

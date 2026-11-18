@@ -26,5 +26,7 @@
       when: polystrata_model_select == 'qwen36'
     - role: polystrata_flint
       when: polystrata_model_select == 'flint'
+    - role: polystrata_qwen38q2
+      when: polystrata_model_select == 'qwen38q2'
     - role: inference_firewall
     - role: polystrata_service

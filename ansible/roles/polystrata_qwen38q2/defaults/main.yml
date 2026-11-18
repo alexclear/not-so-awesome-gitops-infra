@@ -1,0 +1,27 @@
+---
+# The original Qwen3.8-Flash-Next in the ISTA-DASLab GSQ-RCO Q2_0
+# quantization, on the `strata` engine.
+#
+# The engine directory and the executable are declared by the shared
+# `polystrata` role and resolved from the model's own `engine` entry in
+# the registry. The `strata` engine of `engine-cuda12/` is shared with the
+# Coder installation on purpose: the upstream `docs/BACKENDS.md` puts the
+# `qwen4exp` architecture on that engine, and the engine is rebuilt only
+# when the pinned upstream source changes. The run configuration, the
+# model directory and the pack directory are distinct per model, so the
+# Qwen3.6, the Flint and the Coder artifacts are never overwritten.
+#
+# The Hugging Face endpoint the pinned artifacts are fetched from. The
+# revision is part of the URL, so a moved branch cannot change the bytes
+# that are fetched.
+polystrata_qwen38q2_hf_endpoint: https://huggingface.co
+# The directory that a partial download occupies. It is a sibling of the
+# final artifacts, so the download is resumed into it and the final
+# artifact is published by an atomic rename only after the digest
+# matches.
+polystrata_qwen38q2_download_staging_dir: "{{ polystrata_data_dir }}/.download"
+# The timeout of one download attempt. The two shards are 66.4 GB.
+polystrata_qwen38q2_download_timeout: 21600
+# The timeout of the token extraction. The tool reads the GGUF header and
+# writes the tokenizer directory.
+polystrata_qwen38q2_tokenizer_timeout: 3600

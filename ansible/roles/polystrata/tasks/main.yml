@@ -301,15 +301,21 @@
       CUDA 12 Pascal support: {{ polystrata_pascal_support.stdout }}
   tags: [polystrata]
 
-# The pinned source must carry the selected model family on the
-# strata-poly engine. The upstream project marks these families
-# experimental, so the marker is the family itself together with the
-# engine that runs it.
+# The pinned source must carry the selected model family on the engine
+# that the registry names for it. The upstream project marks the
+# strata-poly families experimental, so the marker is the family itself
+# together with the engine that runs it.
+#
+# The two engines are marked differently in the upstream source: the
+# `strata` engine by the constant `EXE` and the `strata-poly` engine by
+# `POLY_EXE` and `ENGINE_POLY_DIR`. The `qwen` family of the original
+# Qwen3.8-Flash-Next runs on the `strata` engine, because the upstream
+# `docs/BACKENDS.md` puts the `qwen4exp` architecture there.
 - name: Read the upstream model family markers
   ansible.builtin.command:
     cmd: >-
       git grep -n -e '"{{ polystrata_model_family }}"'
-      -e 'POLY_EXE' -e 'ENGINE_POLY_DIR' -- setup.py
+      -e 'POLY_EXE' -e 'ENGINE_POLY_DIR' -e '^EXE = ' -- setup.py
     chdir: "{{ polystrata_install_dir }}"
   become: true
   become_user: "{{ polystrata_service_user }}"
@@ -317,18 +323,26 @@
   register: polystrata_selected_family_support
   tags: [polystrata]
 
-- name: Require the selected model family and the strata-poly engine in the pinned source
+- name: Require the selected model family and its engine in the pinned source
   ansible.builtin.assert:
     that:
       - polystrata_selected_family_support.rc == 0
       - "'\"' ~ polystrata_model_family ~ '\"' in polystrata_selected_family_support.stdout"
-      - "'POLY_EXE' in polystrata_selected_family_support.stdout"
-      - "'ENGINE_POLY_DIR' in polystrata_selected_family_support.stdout"
+      # The engine markers of the engine that the registry names for the
+      # selected model. The `strata` engine and the `strata-poly` engine
+      # are marked differently in the upstream source, and the model
+      # families of the two engines are disjoint.
+      - >-
+        ('POLY_EXE' in polystrata_selected_family_support.stdout
+         and 'ENGINE_POLY_DIR' in polystrata_selected_family_support.stdout)
+        if polystrata_model_engine == 'strata-poly'
+        else '^EXE = ' in polystrata_selected_family_support.stdout
     fail_msg: >-
       The pinned PolyStrata source does not carry the
-      {{ polystrata_model_family }} model family on the strata-poly engine.
-      The deployment refuses to proceed with a revision that cannot run the
-      model: {{ polystrata_selected_family_support.stdout }}
+      {{ polystrata_model_family }} model family on the
+      {{ polystrata_model_engine }} engine. The deployment refuses to
+      proceed with a revision that cannot run the model:
+      {{ polystrata_selected_family_support.stdout }}
   tags: [polystrata]
 
 # The engine of the selected model. The `strata-poly` engine is built

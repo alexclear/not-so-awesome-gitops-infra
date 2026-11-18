@@ -3547,8 +3547,78 @@ class ModelSelectionDeploymentTests(unittest.TestCase):
         self.assertEqual(self.group_vars["polystrata_model_select"], "qwen36")
 
     def test_the_registry_carries_both_models(self) -> None:
-        """Qwen3.6 and Flint are both known, with their own metadata."""
-        self.assertEqual(sorted(self.models), ["flint", "qwen36"])
+        """Qwen3.6, Flint and Qwen3.8 Q2_0 are all known."""
+        self.assertEqual(
+            sorted(self.models), ["flint", "qwen36", "qwen38q2"]
+        )
+
+    def test_the_qwen38_q2_0_mapping_is_exact(self) -> None:
+        """The family, the quantization, the engine and the context.
+
+        The upstream `setup.py` of the pinned revision registers `Q2_0`
+        for the `qwen` family only, and the upstream `docs/BACKENDS.md`
+        puts the `qwen4exp` architecture on the `strata` engine and not
+        on the `strata-poly` one.
+        """
+        q2 = self.models["qwen38q2"]
+        self.assertEqual(q2["family"], "qwen")
+        self.assertEqual(q2["name"], "Q2_0")
+        self.assertEqual(q2["architecture"], "qwen4exp")
+        self.assertEqual(q2["engine"], "strata")
+        self.assertEqual(q2["context"], 32768)
+        self.assertEqual(q2["vision"], "no")
+
+    def test_the_qwen38_q2_0_artifact_is_pinned(self) -> None:
+        """The revision, the sizes and the digests of the two shards.
+
+        The digests are the ones that the Hub's LFS pointers carry at the
+        pinned revision `ed59f92082b1e93c0e96d60a8b11aab089b52f09`. The
+        second shard is the FP8 n-gram table, and it is byte-identical
+        across the quantizations of the same model: the guest carried it
+        already as the second shard of the Coder installation.
+        """
+        q2 = self.models["qwen38q2"]
+        self.assertEqual(
+            q2["repository"], "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"
+        )
+        self.assertEqual(
+            q2["revision"], "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+        )
+        self.assertEqual(
+            q2["files"],
+            [
+                "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+                "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf",
+            ],
+        )
+        self.assertEqual(
+            q2["sizes"]["Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf"],
+            37623740192,
+        )
+        self.assertEqual(
+            q2["sizes"]["Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf"],
+            28800138432,
+        )
+        self.assertEqual(
+            q2["sha256"]["Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf"],
+            "69820c02ec7d0b45ef2ebb19d6620299db749fe2aded7f39f93c6b88b199b720",
+        )
+        self.assertEqual(
+            q2["sha256"]["Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf"],
+            "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+        )
+
+    def test_the_qwen38_q2_0_draft_layer_is_a_separate_artifact(self) -> None:
+        """The GGUF carries no MTP block, so the draft layer is separate.
+
+        The header of the first shard declares no `nextn.*` tensor, and
+        the upstream builds the draft layer from the original BF16
+        checkpoint. The guest already carried that layer for the Coder
+        installation, and the deployment proves that it is there.
+        """
+        q2 = self.models["qwen38q2"]
+        self.assertEqual(q2["mtp_artifact"], "rt")
+        self.assertGreater(q2["mtp_size_bytes"], 0)
 
     def test_the_qwen36_mapping_is_exact(self) -> None:
         """The family, the quantization, the engine and the context."""
@@ -3849,6 +3919,121 @@ class Qwen36DeploymentTests(unittest.TestCase):
         self.assertNotIn("polystrata_coder_model", tasks)
         self.assertNotIn("polystrata_engine_dir", tasks)
         self.assertNotIn("engine-cuda12", tasks)
+
+
+class Qwen38Q2DeploymentTests(unittest.TestCase):
+    """The Qwen3.8 Q2_0 model is staged, proved and activated safely."""
+
+    TASKS = ROOT / "roles" / "polystrata_qwen38q2" / "tasks" / "main.yml"
+    DEFAULTS = ROOT / "roles" / "polystrata_qwen38q2" / "defaults" / "main.yml"
+
+    def test_the_download_is_resumable_and_staged(self) -> None:
+        """The artifacts are fetched into a staging file and published."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("--continue-at -", tasks)
+        self.assertIn(".part", tasks)
+        self.assertIn("polystrata_qwen38q2_download_staging_dir", tasks)
+
+    def test_the_digest_is_verified_before_the_publication(self) -> None:
+        """A partial or corrupted download is never published."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        digest = tasks.index("Verify the digest of the staged Qwen3.8 Q2_0")
+        publish = tasks.index("Publish the verified Qwen3.8 Q2_0")
+        self.assertLess(digest, publish)
+
+    def test_a_valid_shard_is_not_fetched_again(self) -> None:
+        """The download decision is made per shard.
+
+        The second shard of the Q2_0 model is the FP8 n-gram table, and it
+        is byte-identical across the quantizations of the same model: the
+        guest carried it already as the second shard of the Coder
+        installation. A shard that is present with its pinned digest must
+        not be fetched again, and its identity must not change.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("model_download_decision", tasks)
+        self.assertIn("missing_shards", tasks)
+
+    def test_the_architecture_and_the_quantization_are_required(self) -> None:
+        """The file must declare qwen4exp and the GSQ-RCO 2-bit type.
+
+        The deployment refuses a quantization that it did not ask for: 41
+        is the GSQ-RCO 2-bit type, not 10 (MOSTLY_Q2_K) and not 2
+        (IQ2_XS). The `512x56B` label is the full expert set of the
+        original model, so the half-expert Coder release cannot pass as
+        this one.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("general.architecture", tasks)
+        self.assertIn("general.file_type", tasks)
+        self.assertIn("general.size_label", tasks)
+        self.assertIn("512x56B", tasks)
+
+    def test_the_metadata_keys_are_read_by_their_exact_name(self) -> None:
+        """The keys carry dots, so a path expression would miss them.
+
+        A path expression reads `general.architecture` as the key `general`
+        with a nested `architecture`, which the metadata of a GGUF file does
+        not have. The key is read by its exact name instead.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertNotIn("json_query('general.architecture')", tasks)
+        self.assertIn(
+            "['general.architecture'] == polystrata_model_architecture", tasks
+        )
+        self.assertIn("['general.file_type']", tasks)
+        self.assertIn("['nextn_tensor_count']", tasks)
+
+    def test_the_separate_draft_layer_is_required(self) -> None:
+        """The GGUF carries no MTP block, so the draft layer is separate.
+
+        The deployment proves that the draft layer is on the guest before
+        it activates the model, because the server cannot speculate without
+        it.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("polystrata_mtp_artifact", tasks)
+        self.assertIn("Require the MTP draft layer", tasks)
+
+    def test_the_run_configuration_names_the_strata_engine(self) -> None:
+        """The `qwen4exp` architecture runs on the `strata` engine.
+
+        The upstream `docs/BACKENDS.md` of the pinned revision puts the
+        `qwen4exp` architecture on the `strata` engine; `strata-poly`
+        carries the other six architectures and not this one.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("polystrata_selected_engine_executable", tasks)
+        self.assertIn("'engine-poly' not in qwen38q2_config.exe", tasks)
+
+    def test_the_run_configuration_carries_no_api_key(self) -> None:
+        """The key belongs in the systemd credential only."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("'api_key' not in qwen38q2_config", tasks)
+
+    def test_the_role_never_touches_the_rollback_targets(self) -> None:
+        """The role writes only into its own model and pack paths.
+
+        The rollback targets are the Qwen3.6 model, the Flint model and the
+        Coder installation with its own engine and run configuration. The
+        role must not name any of them, and it must not name the engine
+        directory of the Coder installation: the engine of the selected
+        model is resolved from the registry, not from a literal path.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertNotIn("polystrata_coder_model", tasks)
+        self.assertNotIn("polystrata_engine_dir", tasks)
+        self.assertNotIn("strata-coder-iq1_m", tasks)
+        # The engine of the selected model comes from the registry. A
+        # literal engine directory in a task would be a path that the role
+        # writes into, and the engine directory is the Coder rollback
+        # target's own directory.
+        task_bodies = [
+            line
+            for line in tasks.splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        self.assertNotIn("engine-cuda12", "\n".join(task_bodies))
 
 
 class ServiceActivationTests(unittest.TestCase):

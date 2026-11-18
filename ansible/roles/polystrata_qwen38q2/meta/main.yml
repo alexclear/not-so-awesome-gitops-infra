@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: polystrata_qwen38q2
+  author: Alex Chistyakov
+  description: >-
+    Deploy the original Qwen3.8-Flash-Next in the ISTA-DASLab GSQ-RCO Q2_0
+    quantization on the `strata` engine of the Tesla P40.
+  license: MIT
+  min_ansible_version: "2.15"
+  galaxy_tags:
+    - inference
+    - polystrata
+    - qwen
+dependencies: []

@@ -29,6 +29,9 @@ model_storage_disk_mount_by_uuid: true
 # the immediate rollback target. coder is the Qwen3.8 Coder installation
 # on the older `strata` engine; it is never selected by this deployment,
 # it is only the second rollback target and its artifacts are preserved.
+# qwen38q2 deploys the original Qwen3.8-Flash-Next in the ISTA-DASLab
+# GSQ-RCO Q2_0 quantization, on the `strata` engine that the upstream
+# `docs/BACKENDS.md` names for the `qwen4exp` architecture.
 polystrata_model_select: qwen36
 # The model registry. Each entry carries only the model-specific
 # metadata: the upstream family, the quantization, the engine, the
@@ -109,6 +112,68 @@ polystrata_models:
     revision: 20468edfc38ab43d6914cc88b08cbecb05d0fc62
     mtp_artifact: flint-mtp-draft-layer
     mtp_size_bytes: 0
+  qwen38q2:
+    # The upstream family of the original Qwen3.8-Flash-Next, and the
+    # size that the upstream registers for it:
+    #
+    #   "Q2_0": {"download_gb": 66.4, "ram_gb": 48, "arena_gb": 34.0,
+    #            "families": ("qwen",)}
+    #
+    # The `qwen` family is the ISTA-DASLab GSQ-RCO release, not the
+    # Unsloth one and not the Coder release. The header of the first
+    # shard was read with the upstream GGUF reader on the guest:
+    #
+    #   general.architecture            qwen4exp
+    #   general.file_type               41 (GSQ-RCO 2-bit)
+    #   general.size_label              512x56B (the full expert set)
+    #   general.name                    Qwen3.8-Flash-Next GSQ-RCO
+    #   general.quantized_by            ISTA DASLab
+    #   nextn.* tensors                 0
+    #
+    # `nextn.* tensors = 0` is the reason the draft layer is a separate
+    # artifact here: the file carries no MTP block of its own, so the
+    # speculative decoding draft comes from the MTP draft layer that the
+    # upstream builds from the original BF16 checkpoint. The guest already
+    # carries that layer, and the deployment proves it.
+    family: qwen
+    name: Q2_0
+    architecture: qwen4exp
+    # The upstream `docs/BACKENDS.md` of the pinned revision puts the
+    # `qwen4exp` architecture on the `strata` engine; `strata-poly`
+    # carries the other six architectures and not this one. The `strata`
+    # engine is the CUDA 12 build in `engine-cuda12/`, which is the one
+    # the Coder installation already uses.
+    engine: strata
+    context: 32768
+    vision: "no"
+    display_name: Qwen3.8-Flash-Next GSQ-RCO Q2_0
+    config: strata-q2_0.json
+    pack: q2_0
+    dir: "{{ polystrata_data_dir }}/models/Q2_0"
+    files:
+      - Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf
+      - Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf
+    sizes:
+      Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf: 37623740192
+      Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf: 28800138432
+    sha256:
+      Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf: 69820c02ec7d0b45ef2ebb19d6620299db749fe2aded7f39f93c6b88b199b720
+      Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf: 316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113
+    # The repository and the revision that the pinned PolyStrata revision
+    # pins for the `qwen` family. The second shard is the FP8 n-gram
+    # table, and it is byte-identical across the quantizations of the
+    # same model: the guest already carried it as the second shard of
+    # the Coder installation, and its digest was verified there.
+    repository: ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF
+    revision: ed59f92082b1e93c0e96d60a8b11aab089b52f09
+    # The draft layer is a separate artifact: the GGUF carries no MTP
+    # block. The upstream builds it from the original BF16 checkpoint
+    # with tools/mtp_fetch.py, tools/mtp_pack.py and tools/mtp_rt.py.
+    # The guest already carried it for the Coder installation, and the
+    # upstream reuses it for the `qwen` family: the draft block belongs
+    # to the model, not to the quantization.
+    mtp_artifact: rt
+    mtp_size_bytes: 824314919
 # The selected model's metadata, resolved from the registry. The role
 # tasks below read these, so the shared roles never name a model.
 polystrata_model_family: "{{ polystrata_models[polystrata_model_select].family }}"
