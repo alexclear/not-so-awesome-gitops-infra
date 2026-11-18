@@ -304,7 +304,7 @@
         ],
         "cwd": "{{ polystrata_install_dir }}",
         "tokenizer": "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}/tokenizer",
-        "model_name": "qwen3.8-flash-next-q2_0",
+        "model_name": "{{ polystrata_model_name }}",
         "display_name": "{{ polystrata_model_display_name }}",
         "arch": "{{ polystrata_model_architecture }}",
         "log": "{{ polystrata_install_dir }}/strata-{{ polystrata_model_pack }}.log",
@@ -335,6 +335,10 @@
       - qwen38q2_config.port | int == polystrata_api_port | int
       - qwen38q2_config.host == polystrata_api_host
       - qwen38q2_config.arch == polystrata_model_architecture
+      # The identity that the service reports has to be the registry's
+      # name: the service role asserts on it when it proves that the
+      # activation took effect.
+      - qwen38q2_config.model_name == polystrata_model_name | lower
       - "'api_key' not in qwen38q2_config"
       # The engine that runs this model is the `strata` engine, because
       # the upstream names it for the `qwen4exp` architecture. The

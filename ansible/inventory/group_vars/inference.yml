@@ -136,7 +136,17 @@ polystrata_models:
     # upstream builds from the original BF16 checkpoint. The guest already
     # carries that layer, and the deployment proves it.
     family: qwen
-    name: Q2_0
+    # The name that the upstream procedure writes into the run
+    # configuration of the `qwen` family:
+    #
+    #   "model_name": f"{fam['name']}-{model.lower()}"
+    #
+    # with `fam["name"]` = "qwen3.8-flash-next" and `model` = "Q2_0". The
+    # deployment's `name` is the identity that the service reports, and the
+    # service role asserts on it, so it is the full name and not only the
+    # size. The upstream's own test fixture of the server carries the same
+    # value: `serve/test_runconfig.py`.
+    name: qwen3.8-flash-next-q2_0
     architecture: qwen4exp
     # The upstream `docs/BACKENDS.md` of the pinned revision puts the
     # `qwen4exp` architecture on the `strata` engine; `strata-poly`

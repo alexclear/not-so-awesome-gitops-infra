@@ -3562,7 +3562,7 @@ class ModelSelectionDeploymentTests(unittest.TestCase):
         """
         q2 = self.models["qwen38q2"]
         self.assertEqual(q2["family"], "qwen")
-        self.assertEqual(q2["name"], "Q2_0")
+        self.assertEqual(q2["name"], "qwen3.8-flash-next-q2_0")
         self.assertEqual(q2["architecture"], "qwen4exp")
         self.assertEqual(q2["engine"], "strata")
         self.assertEqual(q2["context"], 32768)
@@ -4005,6 +4005,19 @@ class Qwen38Q2DeploymentTests(unittest.TestCase):
         tasks = self.TASKS.read_text(encoding="utf-8")
         self.assertIn("polystrata_selected_engine_executable", tasks)
         self.assertIn("'engine-poly' not in qwen38q2_config.exe", tasks)
+
+    def test_the_run_configuration_carries_the_registry_name(self) -> None:
+        """The identity that the service reports is the registry's name.
+
+        The service role asserts that the health endpoint reports
+        `polystrata_model_name | lower`, so the run configuration's
+        `model_name` has to be that name and not a literal of its own.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn('"model_name": "{{ polystrata_model_name }}"', tasks)
+        self.assertIn(
+            "qwen38q2_config.model_name == polystrata_model_name | lower", tasks
+        )
 
     def test_the_run_configuration_carries_no_api_key(self) -> None:
         """The key belongs in the systemd credential only."""

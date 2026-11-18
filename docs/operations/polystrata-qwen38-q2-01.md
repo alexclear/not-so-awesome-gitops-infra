@@ -168,3 +168,88 @@ The `ansible.cfg` of the deployment already points the SSH plugin at the
 agent (`identity_agent = $SSH_AUTH_SOCK`), so the deployment mechanism works
 unchanged once the socket is exported. This is a control-host access fact and
 not a property of the guest.
+
+## The staging
+
+The staging used the upstream procedure of the pinned revision, exactly as the
+`polystrata` role does it:
+
+```sh
+cd /opt/polystrata
+STRATA_CUDA=12 STRATA_EXPERIMENTAL_SM60=1 CUDA_HOME=/usr/local/cuda-12.9 \
+./setup.sh --yes --family qwen --model Q2_0 --cuda 12 --context 32768 \
+  --vision no --data-dir /srv/polystrata-data --no-start
+```
+
+The arguments are the ones that the ACT named, and the pinned revision's
+`setup.py --help` confirms every one of them on the guest:
+
+```
+[--family {qwen,swift,coder,unsloth,nvfp4,glm,deepseek,lfm25,flint,qwen36,
+           ornith,gemma4,tiel,minicpmv,qwen36-strata}]
+[--model {Q2_0,IQ2_XS,IQ3_XXS,IQ3_S,IQ1_M,...}]
+[--context CONTEXT] [--vision {yes,no,none,gpu,cpu}] [--data-dir DATA_DIR]
+[--yes] [--no-start] [--cuda {12,13,auto}]
+```
+
+The run reported, in order:
+
+| Step | Result |
+| --- | --- |
+| context | `[ok] context: 32768 tokens` |
+| KV cache | `[ok] KV cache: 8-bit` |
+| images | `[ok] images: off` |
+| speed projection | `[ok] experimental speed projection: off` |
+| Python packages | `[ok] numpy, jinja2, regex, pyyaml, tqdm, requests, cmake, ninja, pillow, psutil` |
+| llama.cpp | `[ok] llama.cpp 3cf0325 (gguf-py, ggml, mtmd)` |
+| build tools | `[ok] build tools present (CUDA 12.9)` |
+| engine | `[ok] engine compiled: /opt/polystrata/engine-cuda12/strata` |
+| model | `Step 5: downloading Qwen3.8-Flash-Next Q2_0` |
+
+The build wrote into `build-cuda12/` and into `engine-cuda12/`, which is the
+engine of the **Coder** installation and **not** the engine that runs: the
+running process held `engine-poly/strata-poly` open, and the service answered
+`"loaded": true` with the model `ud-q2_k_xl` throughout the build. The
+compiler flags carry the card's compute capability:
+
+```
+-DSTRATA_EXPERIMENTAL_SM60=1 --generate-code=arch=compute_61,code=[compute_61,sm_61]
+```
+
+### The metadata that the artifact declares
+
+The header of the first shard was read on the guest with the upstream GGUF
+reader of the pinned revision, and it is what the deployment asserts on:
+
+| Key | Value |
+| --- | --- |
+| `general.architecture` | `qwen4exp` |
+| `general.file_type` | `41` (GSQ-RCO 2-bit) |
+| `general.size_label` | `512x56B` (the full expert set) |
+| `general.name` | `Qwen3.8-Flash-Next GSQ-RCO` |
+| `general.quantized_by` | `ISTA DASLab` |
+| `general.license` | `apache-2.0` |
+| `general.quantization_version` | `2` |
+| `nextn.*` tensors | `0` |
+
+`general.file_type` is **not** `10` (`MOSTLY_Q2_K`, the Qwen3.6 file) and
+**not** `2` (`IQ2_XS`), and `general.size_label` is the full expert set and
+not the half-expert set of the Coder release. The deployment refuses a
+quantization that it did not ask for.
+
+`nextn.* tensors = 0` is the reason the draft layer is a **separate**
+artifact for this model: the file carries no MTP block of its own. The
+upstream builds that layer from the original BF16 checkpoint with
+`tools/mtp_fetch.py`, `tools/mtp_pack.py` and `tools/mtp_rt.py`, and the
+guest already carried it for the Coder installation, because the draft
+block belongs to the model and not to the quantization:
+
+```
+/srv/polystrata-data/mtp/rt/experts.bin   707,788,800 bytes
+/srv/polystrata-data/mtp/rt/dense.bin     116,099,072 bytes
+/srv/polystrata-data/mtp/rt/draft_vocab.bin    425,196 bytes
+/srv/polystrata-data/mtp/mtp-q2_0.gguf    889,017,216 bytes
+```
+
+The inventory that the upstream wrote beside it records the source of the
+block: **31 tensors, 5.214 GB, in 28 shards** of the BF16 checkpoint.
