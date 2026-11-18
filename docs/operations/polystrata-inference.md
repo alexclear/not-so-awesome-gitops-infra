@@ -140,10 +140,30 @@ service role writes that unit back, restarts the service and proves the
 authenticated inference on the restored model. The failure of the
 activation and the result of the rollback are reported separately.
 
+The rollback covers the **whole** activation. The model listing, the
+three authentication cases, the structured tool call, the coding
+completion and the long prompt are inside the same transaction as the
+health check, so a model that comes up and answers the health endpoint
+but refuses the authenticated requests, or that answers the wrong model,
+is rolled back like any other failed activation. The verification
+evidence is written after the transaction, so a rollback leaves a record
+of what was measured and of what was restored.
+
 The unit is the thing that carries the rollback. Its `ConditionPathExists`
 names the run configuration of the model, so a service that is pointed at a
 configuration that does not exist refuses to start instead of serving
 another model. That refusal is what the rescue reacts to.
+
+### The engine build rolls back too
+
+The engine that runs is an open file of the running process, so the
+upstream procedure cannot copy over it. The deployment therefore moves
+the engine directory aside before the build and restores it when the
+build or its proof fails. A move does not change the inode, so the
+running process keeps the engine it already has and the service is never
+stopped by a build. A failed build leaves the guest with a working
+inference service on the model that ran before, and the deployment stops
+with the reason of the failure.
 
 ## The measurements
 
@@ -151,7 +171,34 @@ The measurements below were taken on the guest with the deployed engine
 and the deployed model. Every case was sent once as a warm-up and then
 three times, and the median of the three is reported.
 
-| Case | Prompt tokens | Decode | Prompt read | MTP accepted | Correct |
+### What the figures do and do not show
+
+The table reports two different things, and they must not be read as one.
+
+The **decode** column is the rate at which the model wrote the answer.
+It is the engine's own counter and it is comparable.
+
+The **prompt read** column was the rate that the server computed, and it
+is **not** comparable, because it is not a rate of the whole prompt. The
+server computes it as `prompt_n / prompt_ms`, where `prompt_n` is the
+number of prompt tokens the engine actually *read* and `prompt_ms` is
+the engine's own clock for the read. When the conversation cache already
+held the prefix of the prompt, `prompt_n` is small while `prompt_ms`
+still covers the whole read, and the rate collapses. The deployment
+therefore records `prompt_n`, `prompt_ms`, `cache_n` and `cached_tokens`
+of every request beside the wall time, so that a slow prefill can be
+told apart from a prompt that was mostly served from the cache.
+
+The **correct** column counts the cases whose answer was *checked*. The
+benchmark used for these figures only checked that a reply carried an
+answer and was not cut short, so it measured availability and not
+accuracy: the figures are a throughput smoke test. The benchmark now
+checks the answer itself (the long-context cases against the number of
+the last paragraph of the prompt, the short chat against the exact
+expected text) and exits non-zero when a case fails, so that a wrong
+answer can no longer be reported as a pass.
+
+| Case | Prompt tokens | Decode | Prompt read | MTP accepted | Answered |
 | --- | --- | --- | --- | --- | --- |
 | Short chat, 256 token target | 23 | 16.4 tokens/s | 10.0 tokens/s | 5/5 | 3/3 |
 | Structured tool call | 300 | 14.4 tokens/s | 9.9 tokens/s | 28/29 | 3/3 |
@@ -162,6 +209,21 @@ three times, and the median of the three is reported.
 The expert cache reported a hit rate of 100 %. The GPU held 14,561 MiB of
 23,040 MiB at 36–37 °C and 49.8–55.2 W, and the host had 29 GiB of the
 32 GiB of its memory available.
+
+### The prompt rate needs reconciling
+
+The dashboard reported about 992 tokens/s for a prompt of 20,320 tokens
+that produced 261 tokens in 42.3 seconds. Those numbers are internally
+consistent: a prefill of about 20.5 seconds and a decode of about 21.8
+seconds at 12 tokens/s add up to the 42.3 seconds.
+
+The benchmark reports 9.5 to 10 tokens/s for the prompt path instead,
+which is a hundredfold away from 992. The two figures were taken under
+different cache conditions, and the raw counters above are what decides
+between them. The deployment does not conclude that Qwen3.6 reads a
+prompt more slowly than Flint: the comparison is not a matched
+measurement and the prompt rate of the benchmark is not the rate of a
+whole prompt.
 
 ### The comparison with Flint
 
@@ -180,10 +242,32 @@ disabled.
 
 The decode rate of Qwen3.6 is the higher one, and it is the higher one
 without the thinking, so the two figures are not the same measurement. The
-prompt path is the comparable one, and Qwen3.6 reads the prompt more
-slowly than Flint did. The new model needs less of the card and less of
-the host's memory, so it leaves more room for the expert cache and for
-the workload beside the service.
+prompt path is not comparable until the raw counters reconcile it. The
+new model needs less of the card and less of the host's memory, so it
+leaves more room for the expert cache and for the workload beside the
+service.
+
+### The tail skip of the engine
+
+The run configuration asks the engine for `--tail-skip 6`, which leaves
+the experts that are not in VRAM out of the answer. The upstream
+documentation says that the optimisation is **not applied when every
+expert is resident in VRAM**, because then nothing is missed, and that
+the upstream's own comparison against llama.cpp was performed without
+omitted experts.
+
+The deployment observes this instead of assuming it: the engine's request
+log carries the line `route tail skip: N missed experts skipped` while
+the optimisation is active. The verification reads that counter and
+records it in `/var/lib/polystrata/verification.json` under
+`tail_skip`, so that the state of the optimisation is a measured fact
+and not a belief.
+
+The configuration is **not** changed on theoretical grounds. A
+controlled comparison would run the same weights, the same prompts and
+the same sampling with `--tail-skip 0` and with `--tail-skip 6`, and
+compare the answers; that is a separate measurement, not a deployment
+change.
 
 ## Application uninstall (preserve model storage)
 

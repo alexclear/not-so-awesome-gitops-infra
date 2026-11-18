@@ -12,12 +12,36 @@ report.
 
     python benchmark.py --key-file /etc/polystrata-credentials/api-key \
         --output /var/lib/polystrata/benchmark.json
+
+Two rules govern what the script reports.
+
+The first is that a case is either *answered* or *correct*, and the report
+never calls an answered reply a correct one. The long-context cases ask
+the model for the number of the last paragraph of the prompt, and the
+checker compares the answer against that number: a reply that carries an
+answer but names the wrong paragraph is a failure, not a pass. The short
+chat is checked against the exact expected text, and the tool call is
+checked against the documented schema. The script exits non-zero when any
+case fails its check, so that a wrong answer cannot be reported as a
+successful benchmark.
+
+The second is that the prompt path is reported from the raw counters of
+the engine and not only from the rate the server computes. The server's
+`timings.prompt_per_second` is `prompt_n / prompt_ms`, where `prompt_n`
+is the number of prompt tokens the engine actually read and `prompt_ms`
+is its own clock. When the conversation cache already held the prefix of
+the prompt, `prompt_n` is small while `prompt_ms` still covers the whole
+read, and the reported rate collapses. The script therefore records
+`prompt_n`, `prompt_ms`, `cache_n`, `cached_tokens` and `prompt_read`
+beside the wall time of every request, so that the reader can tell a
+slow prefill from a prompt that was mostly served from the cache.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import sys
 import time
@@ -60,7 +84,12 @@ def chat_body(model: str, prompt: str, max_tokens: int, tools=None) -> dict:
 
 
 def long_prompt(paragraphs: int) -> str:
-    """A prompt of the requested number of paragraphs."""
+    """A prompt of the requested number of paragraphs.
+
+    The paragraphs are numbered from zero, and the question asks for the
+    number of the last one, so that the checker of the case knows the
+    answer that the prompt asks for.
+    """
     body = "\n".join(
         f"Paragraph {index} of the long prompt. The PolyStrata inference "
         "server answers an OpenAI-compatible chat completion. The request "
@@ -70,7 +99,10 @@ def long_prompt(paragraphs: int) -> str:
         "token by token."
         for index in range(paragraphs)
     )
-    return f"{body}\n\nIn one sentence, what is the last paragraph number?"
+    return (
+        f"{body}\n\nIn one sentence, what is the last paragraph number? "
+        f"Reply with the number only."
+    )
 
 
 WEATHER_TOOL = [
@@ -93,17 +125,52 @@ WEATHER_TOOL = [
 
 
 
+def raw_timings(response: dict) -> dict:
+    """The raw counters of one request.
+
+    The server's own fields are recorded beside the ones of the usage
+    object, because the two count different things: `usage.prompt_tokens`
+    is the whole prompt, `timings.prompt_n` is the part of it that the
+    engine read, and `timings.cache_n` is the part that the conversation
+    cache already held. A reader can only reconcile a prompt rate when all
+    three of them are there.
+    """
+    timings = response.get("timings") or {}
+    usage = response.get("usage") or {}
+    details = usage.get("prompt_tokens_details") or {}
+    prompt_n = timings.get("prompt_n")
+    prompt_ms = timings.get("prompt_ms")
+    effective = None
+    if prompt_n and prompt_ms:
+        effective = round(prompt_n / (prompt_ms / 1000), 1)
+    return {
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "cached_tokens": details.get("cached_tokens"),
+        "cache_n": timings.get("cache_n"),
+        "prompt_n": prompt_n,
+        "prompt_ms": prompt_ms,
+        "prompt_read": timings.get("prompt_read"),
+        "prompt_per_second": timings.get("prompt_per_second"),
+        "prompt_per_second_from_raw": effective,
+        "predicted_n": timings.get("predicted_n"),
+        "predicted_ms": timings.get("predicted_ms"),
+        "predicted_per_second": timings.get("predicted_per_second"),
+        "draft_n": timings.get("draft_n"),
+        "draft_n_accepted": timings.get("draft_n_accepted"),
+    }
+
+
 def summarise(case: str, runs: list[dict], correct: list[bool]) -> dict:
     """The median and the individual results of one case."""
     wall = [run["wall_seconds"] for run in runs]
-    decode = [
-        run["response"].get("timings", {}).get("predicted_per_second", 0.0)
-        for run in runs
-    ]
-    prompt = [
-        run["response"].get("timings", {}).get("prompt_per_second", 0.0)
-        for run in runs
-    ]
+    raw = [raw_timings(run["response"]) for run in runs]
+    decode = [item["predicted_per_second"] or 0.0 for item in raw]
+    prompt = [item["prompt_per_second"] or 0.0 for item in raw]
+    # The prompt rate recomputed from the raw counters. It is the rate of
+    # the tokens that the engine really read, so it is the figure that a
+    # comparison against another engine has to use.
+    prompt_from_raw = [item["prompt_per_second_from_raw"] or 0.0 for item in raw]
     return {
         "case": case,
         "runs": len(runs),
@@ -115,22 +182,21 @@ def summarise(case: str, runs: list[dict], correct: list[bool]) -> dict:
         "decode_per_second_each": decode,
         "prompt_per_second_median": statistics.median(prompt),
         "prompt_per_second_each": prompt,
-        "prompt_tokens": [
-            run["response"].get("usage", {}).get("prompt_tokens", 0) for run in runs
-        ],
-        "completion_tokens": [
-            run["response"].get("usage", {}).get("completion_tokens", 0)
-            for run in runs
-        ],
-        "draft_accepted": [
-            run["response"].get("timings", {}).get("draft_n_accepted", 0)
-            for run in runs
-        ],
-        "draft_total": [
-            run["response"].get("timings", {}).get("draft_n", 0) for run in runs
-        ],
+        "prompt_per_second_from_raw_median": statistics.median(prompt_from_raw),
+        "prompt_per_second_from_raw_each": prompt_from_raw,
+        "raw_timings": raw,
+        "prompt_tokens": [item["prompt_tokens"] for item in raw],
+        "completion_tokens": [item["completion_tokens"] for item in raw],
+        "cached_tokens": [item["cached_tokens"] for item in raw],
+        "cache_n": [item["cache_n"] for item in raw],
+        "prompt_n": [item["prompt_n"] for item in raw],
+        "prompt_ms": [item["prompt_ms"] for item in raw],
+        "prompt_read": [item["prompt_read"] for item in raw],
+        "draft_accepted": [item["draft_n_accepted"] for item in raw],
+        "draft_total": [item["draft_n"] for item in raw],
         "finish_reasons": [
-            run["response"]["choices"][0].get("finish_reason") for run in runs
+            (run["response"].get("choices") or [{}])[0].get("finish_reason")
+            for run in runs
         ],
     }
 
@@ -152,12 +218,62 @@ def tool_call_correct(response: dict) -> bool:
     return isinstance(arguments["city"], str) and isinstance(arguments["unit"], str)
 
 
+def content_of(response: dict) -> str:
+    """The text of the first choice of a reply."""
+    choices = response.get("choices") or []
+    if not choices:
+        return ""
+    return (choices[0].get("message") or {}).get("content") or ""
+
+
 def answered(response: dict) -> bool:
-    """The reply carries an answer and was not cut short."""
-    choice = response["choices"][0]
-    return choice.get("finish_reason") == "stop" and bool(
-        (choice["message"].get("content") or "").strip()
-    )
+    """The reply carries an answer and was not cut short.
+
+    This is the availability of the service, not the correctness of the
+    model. It is reported under its own name, and it never stands in for a
+    correctness check.
+    """
+    choices = response.get("choices") or []
+    if not choices:
+        return False
+    if choices[0].get("finish_reason") != "stop":
+        return False
+    return bool(content_of(response).strip())
+
+
+def exact_reply(expected: str):
+    """The checker of a reply that has to carry the expected text.
+
+    The comparison is exact: the reply is stripped of its surrounding
+    whitespace and has to equal the expected text. A reply that carries
+    the expected text among other words is not an exact reply, so it does
+    not pass.
+    """
+
+    def check(response: dict) -> bool:
+        if not answered(response):
+            return False
+        return content_of(response).strip() == expected.strip()
+
+    return check
+
+
+def names_number(expected: int):
+    """The checker of a reply that has to name one number.
+
+    The reply has to carry the expected number and no other number, so a
+    reply that names a paragraph of the prompt instead of the last one
+    fails. The numbers are read out of the reply as whole numbers and
+    compared as a set.
+    """
+
+    def check(response: dict) -> bool:
+        if not answered(response):
+            return False
+        numbers = {int(match) for match in re.findall(r"-?\d+", content_of(response))}
+        return numbers == {expected}
+
+    return check
 
 
 def main() -> int:
@@ -178,12 +294,15 @@ def main() -> int:
         return 2
 
     url = f"http://{args.host}:{args.port}/v1/chat/completions"
+    # The long-context cases ask for the number of the last paragraph, and
+    # the checker compares the answer against that number. The paragraphs
+    # are numbered from zero, so the last paragraph of a prompt of N
+    # paragraphs is N - 1.
     cases = [
         (
             "short_chat_256",
             chat_body(args.model, "Reply with exactly: PolyStrata P40 OK", 256),
-            lambda r: "PolyStrata P40 OK"
-            in (r["choices"][0]["message"].get("content") or ""),
+            exact_reply("PolyStrata P40 OK"),
         ),
         (
             "tool_call",
@@ -196,17 +315,29 @@ def main() -> int:
             ),
             tool_call_correct,
         ),
-        ("prompt_4k", chat_body(args.model, long_prompt(60), 32), answered),
-        ("prompt_16k", chat_body(args.model, long_prompt(241), 32), answered),
-        ("agent_context_24k", chat_body(args.model, long_prompt(362), 32), answered),
+        ("prompt_4k", chat_body(args.model, long_prompt(60), 32), names_number(59)),
+        ("prompt_16k", chat_body(args.model, long_prompt(241), 32), names_number(240)),
+        (
+            "agent_context_24k",
+            chat_body(args.model, long_prompt(362), 32),
+            names_number(361),
+        ),
     ]
 
-    report = {"model": args.model, "repetitions": args.repetitions, "cases": []}
+    report = {
+        "model": args.model,
+        "repetitions": args.repetitions,
+        "cases": [],
+        "failed_cases": [],
+        "errored_cases": [],
+    }
     for name, body, check in cases:
         try:
             build_request(url, key, body, args.timeout)
         except (urllib.error.URLError, OSError) as error:
             report["cases"].append({"case": name, "error": str(error)})
+            report["errored_cases"].append(name)
+            print(f"{name}: the request failed: {error}", file=sys.stderr)
             continue
         runs: list[dict] = []
         correct: list[bool] = []
@@ -216,17 +347,35 @@ def main() -> int:
             correct.append(bool(check(run["response"])))
         summary = summarise(name, runs, correct)
         report["cases"].append(summary)
+        if not summary["all_correct"]:
+            report["failed_cases"].append(name)
         print(
             f"{name}: median {summary['wall_seconds_median']:.2f}s, "
             f"decode {summary['decode_per_second_median']:.2f} tok/s, "
-            f"correct {summary['correct']}/{summary['runs']}",
+            f"prompt {summary['prompt_per_second_from_raw_median']:.2f} tok/s "
+            f"(raw), correct {summary['correct']}/{summary['runs']}",
             file=sys.stderr,
         )
 
+    report["all_correct"] = not report["failed_cases"] and not report["errored_cases"]
     with open(args.output, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=1, sort_keys=True)
         handle.write("\n")
-    return 0
+    if report["errored_cases"]:
+        print(
+            "the cases that could not be measured: "
+            + ", ".join(report["errored_cases"]),
+            file=sys.stderr,
+        )
+    if report["failed_cases"]:
+        print(
+            "the cases whose answers were wrong: " + ", ".join(report["failed_cases"]),
+            file=sys.stderr,
+        )
+    # A benchmark that reports wrong answers as a pass is not a benchmark.
+    # The script says so in its exit status, so that the caller cannot
+    # mistake a wrong answer for a measurement.
+    return 0 if report["all_correct"] else 1
 
 
 if __name__ == "__main__":

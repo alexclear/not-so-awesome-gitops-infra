@@ -3879,5 +3879,358 @@ class ServiceActivationTests(unittest.TestCase):
         )
 
 
+class ActivationTransactionTests(unittest.TestCase):
+    """The rollback covers the whole activation, not only its first check.
+
+    A model that comes up and answers the health endpoint but refuses the
+    authenticated requests, or that answers the wrong model, is a failed
+    activation. The verification of the model listing, of the
+    authentication, of the tool call and of the long prompt has to be
+    inside the same transaction as the health check, so that such a
+    failure restores the previous model instead of leaving the service on
+    a model that does not answer.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.block = next(task for task in cls.document if "block" in task)
+        cls.block_names = [task.get("name", "") for task in cls.block["block"]]
+
+    def test_the_transaction_is_one_block_with_a_rescue(self) -> None:
+        """The activation and its proof share one rollback."""
+        self.assertIn("rescue", self.block)
+        self.assertTrue(self.block["rescue"])
+
+    def test_the_model_listing_is_inside_the_transaction(self) -> None:
+        """A model that is not listed is a failed activation."""
+        self.assertIn(
+            "Require the models endpoint to list the selected model", self.block_names
+        )
+
+    def test_the_authentication_cases_are_inside_the_transaction(self) -> None:
+        """A service that refuses the authenticated requests is rolled back."""
+        self.assertIn("Reject a completion request without an API key", self.block_names)
+        self.assertIn("Reject a completion request with a wrong API key", self.block_names)
+        self.assertIn(
+            "Accept a completion request with the configured API key", self.block_names
+        )
+        self.assertIn(
+            "Require the authenticated completion to carry a nonempty answer",
+            self.block_names,
+        )
+
+    def test_the_functional_inference_is_inside_the_transaction(self) -> None:
+        """The tool call and the long prompt are part of the activation."""
+        self.assertIn("Require the tool call to match the documented schema", self.block_names)
+        self.assertIn("Require the long prompt to have been read in full", self.block_names)
+        self.assertIn(
+            "Require the coding completion to carry at least 256 generated tokens",
+            self.block_names,
+        )
+
+    def test_the_evidence_is_written_after_the_transaction(self) -> None:
+        """A rollback still leaves a record of what was measured."""
+        top_level = [task.get("name", "") for task in self.document]
+        self.assertIn("Record functional verification evidence", top_level)
+        self.assertNotIn("Record functional verification evidence", self.block_names)
+
+    def test_the_rollback_restores_the_previous_model(self) -> None:
+        """The rescue puts the previous unit back and proves it."""
+        rescue_names = [task.get("name", "") for task in self.block["rescue"]]
+        self.assertIn("Restore the unit of the previous model", rescue_names)
+        self.assertIn(
+            "Verify the authenticated inference on the restored model", rescue_names
+        )
+        self.assertIn("Stop the deployment after a failed activation", rescue_names)
+
+
+class EngineBuildTransactionTests(unittest.TestCase):
+    """A failed engine build leaves the service running.
+
+    The engine that runs is an open file of the running process, so the
+    build has to take it out of the way. The deployment moves the engine
+    directory aside rather than stopping the service, and it restores it
+    when the build or its proof fails.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata" / "tasks" / "main.yml"
+    DEFAULTS = ROOT / "roles" / "polystrata" / "defaults" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.text = cls.TASKS.read_text(encoding="utf-8")
+        cls.block = next(task for task in cls.document if "block" in task)
+        cls.block_names = [task.get("name", "") for task in cls.block["block"]]
+        cls.rescue_names = [task.get("name", "") for task in cls.block["rescue"]]
+
+    def test_the_role_never_stops_the_service(self) -> None:
+        """The build must not leave the guest without a service."""
+        self.assertNotIn(
+            "Stop the PolyStrata service before the engine is replaced", self.text
+        )
+        for task in self.document:
+            module = task.get("ansible.builtin.systemd_service", {})
+            if not isinstance(module, dict):
+                continue
+            self.assertNotEqual(
+                module.get("state"),
+                "stopped",
+                f"the role stops the service in {task.get('name')}",
+            )
+
+    def test_the_engine_is_moved_aside_and_not_overwritten(self) -> None:
+        """The engine that runs is preserved before the build."""
+        self.assertIn("Move the engine that runs now aside", self.text)
+        self.assertIn("polystrata_engine_preserve_dir", self.text)
+
+    def test_the_build_and_its_proof_are_one_transaction(self) -> None:
+        """A failed proof restores the engine as well."""
+        self.assertIn("Build the selected PolyStrata engine", self.block_names)
+        self.assertIn(
+            "Validate the compiled selected PolyStrata engine", self.block_names
+        )
+        self.assertIn(
+            "Require the sm_61 device code in the selected PolyStrata engine",
+            self.block_names,
+        )
+
+    def test_the_rescue_restores_the_engine_and_starts_the_service(self) -> None:
+        """The previous engine comes back and the service runs on it."""
+        self.assertIn("Restore the engine that runs now", self.rescue_names)
+        self.assertIn(
+            "Start the PolyStrata service on the restored engine", self.rescue_names
+        )
+        self.assertIn(
+            "Stop the deployment after a failed engine build", self.rescue_names
+        )
+
+    def test_the_preserve_directory_is_declared_outside_the_install(self) -> None:
+        """The preserved engine must survive the build's own writes."""
+        defaults = yaml.safe_load(self.DEFAULTS.read_text(encoding="utf-8"))
+        preserve = defaults["polystrata_engine_preserve_dir"]
+        self.assertTrue(preserve.startswith("/opt/.polystrata"))
+        self.assertNotIn("/opt/polystrata/", preserve)
+
+
+class BenchmarkScoringTests(unittest.TestCase):
+    """The benchmark scores the answer, not the availability.
+
+    The benchmark of the deployment reported `3/3 correct` for cases
+    whose checker only asked whether the reply carried an answer. A reply
+    that names the wrong paragraph of the prompt is a wrong answer, and
+    the benchmark has to say so.
+    """
+
+    BENCHMARK = ROOT / "roles" / "polystrata_service" / "files" / "benchmark.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_benchmark", cls.BENCHMARK
+        )
+        assert spec and spec.loader
+        cls.benchmark = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.benchmark)
+
+    @staticmethod
+    def reply(content: str, finish_reason: str = "stop") -> dict:
+        return {
+            "choices": [
+                {"message": {"content": content}, "finish_reason": finish_reason}
+            ]
+        }
+
+    def test_an_available_reply_is_not_a_correct_answer(self) -> None:
+        """The old checker passed any non-empty reply."""
+        wrong = self.reply("The last paragraph number is 42.")
+        self.assertTrue(self.benchmark.answered(wrong))
+        self.assertFalse(self.benchmark.names_number(59)(wrong))
+
+    def test_the_long_context_case_checks_the_paragraph_number(self) -> None:
+        """The right number passes and the wrong one does not."""
+        checker = self.benchmark.names_number(59)
+        self.assertTrue(checker(self.reply("59")))
+        self.assertTrue(checker(self.reply("The last paragraph number is 59.")))
+        self.assertFalse(checker(self.reply("58")))
+        self.assertFalse(checker(self.reply("The last paragraph number is 3.")))
+
+    def test_a_reply_with_two_numbers_does_not_pass(self) -> None:
+        """Naming another paragraph as well is not the expected answer."""
+        self.assertFalse(self.benchmark.names_number(59)(self.reply("59 and 3")))
+
+    def test_a_cut_short_reply_does_not_pass(self) -> None:
+        """A reply that the token limit cut short is not an answer."""
+        self.assertFalse(
+            self.benchmark.names_number(59)(self.reply("59", "length"))
+        )
+
+    def test_the_short_chat_is_checked_exactly(self) -> None:
+        """A reply that carries the text among other words does not pass."""
+        checker = self.benchmark.exact_reply("PolyStrata P40 OK")
+        self.assertTrue(checker(self.reply("PolyStrata P40 OK")))
+        self.assertTrue(checker(self.reply("  PolyStrata P40 OK  ")))
+        self.assertFalse(checker(self.reply("PolyStrata P40 OK, sure!")))
+        self.assertFalse(checker(self.reply("PolyStrata P41 OK")))
+
+    def test_the_benchmark_exits_non_zero_on_a_wrong_answer(self) -> None:
+        """A wrong answer cannot be reported as a successful benchmark."""
+        source = self.BENCHMARK.read_text(encoding="utf-8")
+        self.assertIn('return 0 if report["all_correct"] else 1', source)
+        self.assertIn("failed_cases", source)
+
+    def test_the_long_prompt_asks_for_the_number(self) -> None:
+        """The prompt and the checker have to agree on the answer."""
+        prompt = self.benchmark.long_prompt(60)
+        self.assertIn("Paragraph 59", prompt)
+        self.assertIn("last paragraph number", prompt)
+
+    def test_the_long_context_cases_are_not_checked_by_availability(self) -> None:
+        """The availability checker is not the correctness checker."""
+        source = self.BENCHMARK.read_text(encoding="utf-8")
+        self.assertNotIn("long_prompt(60), 32), answered)", source)
+        self.assertNotIn("long_prompt(241), 32), answered)", source)
+        self.assertNotIn("long_prompt(362), 32), answered)", source)
+
+
+class BenchmarkTimingTests(unittest.TestCase):
+    """The prompt path is reported from the raw counters.
+
+    The server computes `prompt_per_second` as `prompt_n / prompt_ms`,
+    where `prompt_n` is the number of prompt tokens the engine read and
+    `prompt_ms` is its own clock. When the conversation cache held the
+    prefix of the prompt, the rate collapses while the read itself did
+    not get slower. The benchmark has to record the counters that decide
+    between the two.
+    """
+
+    BENCHMARK = ROOT / "roles" / "polystrata_service" / "files" / "benchmark.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_benchmark_timings", cls.BENCHMARK
+        )
+        assert spec and spec.loader
+        cls.benchmark = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.benchmark)
+
+    @staticmethod
+    def response(
+        prompt_n: int, prompt_ms: float, cache_n: int, prompt_tokens: int
+    ) -> dict:
+        return {
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": 261,
+                "prompt_tokens_details": {"cached_tokens": cache_n},
+            },
+            "timings": {
+                "prompt_n": prompt_n,
+                "prompt_ms": prompt_ms,
+                "cache_n": cache_n,
+                "prompt_per_second": round(prompt_n / (prompt_ms / 1000), 1),
+                "predicted_n": 261,
+                "predicted_ms": 21750.0,
+                "predicted_per_second": 12.0,
+            },
+        }
+
+    def test_the_raw_counters_are_recorded(self) -> None:
+        """Every counter that explains the rate is kept."""
+        raw = self.benchmark.raw_timings(
+            self.response(20320, 20500.0, 0, 20320)
+        )
+        self.assertEqual(raw["prompt_n"], 20320)
+        self.assertEqual(raw["prompt_ms"], 20500.0)
+        self.assertEqual(raw["cache_n"], 0)
+        self.assertEqual(raw["cached_tokens"], 0)
+        self.assertEqual(raw["prompt_tokens"], 20320)
+
+    def test_the_rate_is_recomputed_from_the_raw_counters(self) -> None:
+        """The rate of the tokens that were really read."""
+        raw = self.benchmark.raw_timings(
+            self.response(20320, 20500.0, 0, 20320)
+        )
+        self.assertAlmostEqual(raw["prompt_per_second_from_raw"], 991.2, places=1)
+
+    def test_a_cached_prefix_collapses_the_reported_rate(self) -> None:
+        """The rate is not the rate of the whole prompt."""
+        raw = self.benchmark.raw_timings(
+            self.response(320, 20500.0, 20000, 20320)
+        )
+        self.assertEqual(raw["prompt_n"], 320)
+        self.assertEqual(raw["cache_n"], 20000)
+        self.assertEqual(raw["prompt_tokens"], 20320)
+        self.assertAlmostEqual(raw["prompt_per_second_from_raw"], 15.6, places=1)
+
+    def test_the_summary_carries_the_raw_counters(self) -> None:
+        """The report has to carry the counters beside the rates."""
+        runs = [
+            {
+                "wall_seconds": 42.3,
+                "response": self.response(20320, 20500.0, 0, 20320),
+            }
+        ]
+        summary = self.benchmark.summarise("case", runs, [True])
+        self.assertEqual(summary["prompt_n"], [20320])
+        self.assertEqual(summary["prompt_ms"], [20500.0])
+        self.assertEqual(summary["cache_n"], [0])
+        self.assertAlmostEqual(
+            summary["prompt_per_second_from_raw_median"], 991.2, places=1
+        )
+        self.assertTrue(summary["raw_timings"])
+
+    def test_the_usage_and_the_timings_are_both_kept(self) -> None:
+        """The whole prompt and the read part are different numbers."""
+        raw = self.benchmark.raw_timings(
+            self.response(320, 20500.0, 20000, 20320)
+        )
+        self.assertNotEqual(raw["prompt_tokens"], raw["prompt_n"])
+
+
+class TailSkipObservationTests(unittest.TestCase):
+    """The state of the tail skip is measured, not assumed.
+
+    The upstream documentation says that the optimisation is not applied
+    when every expert is resident in VRAM, and that the upstream's own
+    comparison against llama.cpp was performed without omitted experts.
+    The engine's request log carries the counter of the skipped experts
+    while the optimisation is active, so the deployment observes it.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.text = cls.TASKS.read_text(encoding="utf-8")
+        cls.block = next(task for task in cls.document if "block" in task)
+        cls.block_names = [task.get("name", "") for task in cls.block["block"]]
+
+    def test_the_tail_skip_is_observed_in_the_engine_log(self) -> None:
+        """The counter of the skipped experts is read."""
+        self.assertIn("Read the engine log for the tail-skip counter", self.block_names)
+        self.assertIn("route tail skip:", self.text)
+
+    def test_the_observation_is_reported_and_recorded(self) -> None:
+        """The state of the optimisation is a measured fact."""
+        self.assertIn(
+            "Assess whether the tail skip of the engine is active", self.block_names
+        )
+        self.assertIn(
+            "Report whether the tail skip of the engine is active", self.block_names
+        )
+        self.assertIn('"tail_skip": {', self.text)
+
+    def test_the_production_setting_is_not_changed(self) -> None:
+        """The setting stays as it is until a comparison says otherwise."""
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(group_vars["polystrata_models"]["qwen36"]["tail_skip"], 6)
+
+
 if __name__ == "__main__":
     unittest.main()

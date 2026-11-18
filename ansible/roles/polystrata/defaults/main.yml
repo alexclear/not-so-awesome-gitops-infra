@@ -15,6 +15,16 @@ polystrata_clone_dir: /opt/.polystrata-clone
 # re-checked out. It lives outside the installation directory, so that the
 # checkout can replace the directory without losing them.
 polystrata_coder_preserve_dir: /opt/.polystrata-coder-preserve
+# The directory that holds the engine that runs now while a new engine is
+# built. It lives outside the installation directory, because the upstream
+# procedure builds into the installation directory and would otherwise
+# write over the engine that the running process holds open.
+#
+# The engine that runs now is moved into this directory before the build
+# and put back when the build or its proof fails. A move does not change
+# the inode, so the running process keeps the engine it already has and
+# the service is never stopped by the build.
+polystrata_engine_preserve_dir: /opt/.polystrata-engine-preserve
 # polystrata_model_files is defined in the group scope
 # (group_vars/inference.yml) because the read-only preflight in the
 # inference_base role measures the capacity that the shards still need.

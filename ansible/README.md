@@ -220,8 +220,30 @@ default that every card supports.
 engine was compiled from. The deployment computes the fingerprint of the
 checkout with the upstream's own function and compares the two, so an
 engine that was compiled from an older revision is never taken for a
-ready one. The service is stopped before the engine is replaced, because
-the engine that runs is an open file of the running process.
+ready one.
+
+### The engine is replaced as a transaction
+
+The engine that runs is an open file of the running process, and the
+upstream procedure replaces that file with a copy of the one it has just
+built. A copy onto a file that a running process holds open fails with
+"Text file busy", so the engine has to be taken out of the way first. The
+deployment does that without ever stopping the service:
+
+1. the directory `engine-poly/` is moved aside into
+   `/opt/.polystrata-engine-preserve/`. A move does not change the inode,
+   so the running process keeps the engine it already has and keeps
+   answering;
+2. the upstream procedure builds a fresh engine into `engine-poly/`;
+3. the new engine is proved by its own metadata and by its own device
+   code, exactly as above;
+4. only then is the preserved directory removed.
+
+If the build or the proof fails, the rescue of the `polystrata` role
+removes the engine that the failed build left behind, moves the preserved
+engine back into `engine-poly/`, starts the service again on it and stops
+the deployment with the reason. A failed build therefore never leaves the
+guest without a working inference service.
 
 ### The proof that the P40 has code to run
 
@@ -286,6 +308,15 @@ change is recorded with its unit, and a failure of the activation restores
 that unit, restarts the service and verifies the authenticated inference
 on the restored model. The failure and the result of the rollback are
 reported separately.
+
+The rollback covers the **whole** activation, not only the first health
+check. The model listing, the three authentication cases, the structured
+tool call, the coding completion and the long prompt are all inside the
+same transaction, so a model that comes up and answers the health
+endpoint but refuses the authenticated requests, or that answers the wrong
+model, is rolled back like any other failed activation. The verification
+evidence is written after the transaction, so a rollback leaves a record
+of what was measured and of what was restored.
 
 ## The Coder installation is the rollback target
 
