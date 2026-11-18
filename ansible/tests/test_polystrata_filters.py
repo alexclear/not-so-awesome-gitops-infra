@@ -3646,9 +3646,9 @@ class ModelSelectionDeploymentTests(unittest.TestCase):
 
     def test_the_pascal_kernels_are_proved_not_only_configured(self) -> None:
         """The deployment checks the device code of the built engine."""
-        tasks = (ROOT / "roles" / "polystrata" / "tasks" / "main.yml").read_text(
-            encoding="utf-8"
-        )
+        tasks = (
+            ROOT / "roles" / "polystrata" / "tasks" / "engine_transaction.yml"
+        ).read_text(encoding="utf-8")
         self.assertIn("cuobjdump", tasks)
         self.assertIn(
             "'sm_61' in polystrata_selected_device_code.stdout", tasks
@@ -3710,7 +3710,9 @@ class EngineBuildIdentityTests(unittest.TestCase):
 
     def test_the_built_engine_must_match_the_pinned_source(self) -> None:
         """The engine that was built is proved to be the pinned one."""
-        tasks = self.TASKS.read_text(encoding="utf-8")
+        tasks = (
+            ROOT / "roles" / "polystrata" / "tasks" / "engine_transaction.yml"
+        ).read_text(encoding="utf-8")
         self.assertIn(
             "polystrata_selected_engine_metadata_after.src | default('')",
             tasks,
@@ -3956,7 +3958,7 @@ class EngineBuildTransactionTests(unittest.TestCase):
     when the build or its proof fails.
     """
 
-    TASKS = ROOT / "roles" / "polystrata" / "tasks" / "main.yml"
+    TASKS = ROOT / "roles" / "polystrata" / "tasks" / "engine_transaction.yml"
     DEFAULTS = ROOT / "roles" / "polystrata" / "defaults" / "main.yml"
 
     @classmethod
@@ -4016,6 +4018,389 @@ class EngineBuildTransactionTests(unittest.TestCase):
         self.assertNotIn("/opt/polystrata/", preserve)
 
 
+class EnginePreservationLifecycleTests(unittest.TestCase):
+    """The preserved engine survives until the replacement is proved.
+
+    The engine that runs is an open file of the running process, so the
+    build moves the engine directory aside instead of stopping the
+    service. The moved directory is the rollback target of the whole
+    deployment, and these tests execute the helper that owns its
+    lifecycle against a real directory tree.
+
+    The property that matters is that the recovery copy is never
+    destroyed by a failed rollback. A rollback that fails has to leave
+    the preserved engine on the guest, because it is the only copy of
+    the working engine.
+    """
+
+    HELPER = ROOT / "roles" / "polystrata" / "files" / "engine_preserve.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_engine_preserve", cls.HELPER
+        )
+        assert spec and spec.loader
+        cls.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.helper)
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="polystrata-engine-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.preserve_dir = self.root / "preserve"
+        self.engine_dir = self.root / "install" / "engine-poly"
+
+    def make_engine(self, directory: Path, name: str = "strata-poly") -> Path:
+        """Create an engine directory that holds an executable binary."""
+        directory.mkdir(parents=True, exist_ok=True)
+        binary = directory / name
+        binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        binary.chmod(0o755)
+        return binary
+
+    def test_the_move_keeps_the_engine_executable_in_the_preservation(self) -> None:
+        """The preserved engine is the rollback target and has to run."""
+        self.make_engine(self.engine_dir)
+        state = self.helper.preserve(self.preserve_dir, self.engine_dir, "engine", approve=True)
+        self.assertTrue(state["ok"])
+        self.assertTrue(state["preserved"])
+        self.assertTrue(state["preserved_executable"])
+        self.assertFalse(state["engine_exists"])
+
+    def test_the_preservation_is_idempotent(self) -> None:
+        """An interrupted run must not overwrite the recovery copy."""
+        self.make_engine(self.engine_dir)
+        first = self.helper.preserve(self.preserve_dir, self.engine_dir, "engine", approve=True)
+        self.assertEqual(first["action"], "preserved")
+
+        # A second engine appears where the first one was, and the
+        # preservation must not replace the recovery copy with it.
+        second = self.make_engine(self.engine_dir)
+        again = self.helper.preserve(self.preserve_dir, self.engine_dir, "engine", approve=True)
+        self.assertEqual(again["action"], "already_preserved")
+        self.assertTrue(again["preserved"])
+        self.assertTrue((self.preserve_dir / "engine" / second.name).is_file())
+
+    def test_the_restoration_puts_the_engine_back(self) -> None:
+        """The engine that runs now comes back and is executable."""
+        self.make_engine(self.engine_dir)
+        self.helper.preserve(self.preserve_dir, self.engine_dir, "engine", approve=True)
+
+        state = self.helper.restore(self.preserve_dir, self.engine_dir, "engine")
+        self.assertTrue(state["ok"])
+        self.assertTrue(state["engine_executable"])
+        self.assertFalse(state["preserved_exists"])
+
+    def test_a_failed_restoration_keeps_the_recovery_copy(self) -> None:
+        """A rollback that fails must not destroy the working engine."""
+        preserved = self.preserve_dir / "engine"
+        preserved.mkdir(parents=True)
+        binary = preserved / "strata-poly"
+        binary.write_text("not executable\n", encoding="utf-8")
+        binary.chmod(0o644)
+
+        state = self.helper.restore(self.preserve_dir, self.engine_dir, "engine")
+        self.assertFalse(state["ok"])
+        self.assertTrue(preserved.is_dir())
+        self.assertTrue(binary.is_file())
+
+    def test_a_restoration_without_a_preserved_engine_fails(self) -> None:
+        """There is nothing to restore, and the failure is reported."""
+        state = self.helper.restore(self.preserve_dir, self.engine_dir, "engine")
+        self.assertFalse(state["ok"])
+        self.assertIn("no preserved engine", state["error"])
+
+    def test_the_restoration_replaces_the_failed_engine(self) -> None:
+        """The engine of the failed attempt is moved aside, not deleted."""
+        self.make_engine(self.engine_dir)
+        self.helper.preserve(self.preserve_dir, self.engine_dir, "engine", approve=True)
+        self.make_engine(self.engine_dir, name="strata-poly-new")
+
+        state = self.helper.restore(self.preserve_dir, self.engine_dir, "engine")
+        self.assertTrue(state["ok"])
+        self.assertTrue(state["engine_executable"])
+        self.assertFalse(state["preserved_exists"])
+        discarded = self.preserve_dir / "engine.failed"
+        self.assertTrue(discarded.is_dir())
+
+    def test_the_removal_is_the_only_operation_that_destroys_the_copy(self) -> None:
+        """The recovery copy is destroyed only by an explicit removal.
+
+        The removal destroys the copy only when an existing,
+        identity-matching *committed* record authorizes it. A removal
+        that destroyed the copy of an uncommitted deployment would take
+        away the only rollback target of a deployment that nobody
+        verified.
+        """
+        self.make_engine(self.engine_dir)
+        self.helper.preserve(self.preserve_dir, self.engine_dir, "engine", approve=True)
+        self.make_engine(self.engine_dir)
+        self.helper.write_transaction(
+            self.preserve_dir, "built", kind="replacement"
+        )
+        self.helper.commit(self.preserve_dir, self.engine_dir, "engine")
+
+        state = self.helper.remove_preserved(
+            self.preserve_dir, self.engine_dir, "engine"
+        )
+        self.assertTrue(state["ok"])
+        self.assertFalse((self.preserve_dir / "engine").exists())
+
+    def test_the_removal_of_a_missing_copy_is_not_a_failure(self) -> None:
+        """A repeat run has nothing to remove, and that is not an error."""
+        state = self.helper.remove_preserved(
+            self.preserve_dir, self.engine_dir, "engine"
+        )
+        self.assertTrue(state["ok"])
+        self.assertEqual(state["action"], "nothing_to_remove")
+
+
+class EngineRollbackSafetyTests(unittest.TestCase):
+    """The build's rollback cannot destroy its own recovery copy.
+
+    The build of the engine is a transaction with a rescue. Two defects
+    made the rescue unsafe: the move of the engine aside happened
+    outside the transaction, and the rescue suppressed the errors of the
+    restoration and removed the preserved engine anyway. A restoration
+    that fails has to leave the recovery copy on the guest.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata" / "tasks" / "engine_transaction.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.text = cls.TASKS.read_text(encoding="utf-8")
+        cls.block = next(task for task in cls.document if "block" in task)
+        cls.block_names = [task.get("name", "") for task in cls.block["block"]]
+        cls.rescue_names = [task.get("name", "") for task in cls.block["rescue"]]
+        cls.rescue = cls.block["rescue"]
+
+    def test_the_move_is_inside_the_transaction(self) -> None:
+        """An interrupted run has to have a crash-recovery protocol."""
+        self.assertIn("Move the engine that runs now aside", self.block_names)
+
+    def test_the_preservation_is_proved_before_the_build(self) -> None:
+        """A build without a rollback target must not start."""
+        self.assertIn("Require a preserved engine that is executable", self.block_names)
+
+    def test_the_restoration_is_not_suppressed(self) -> None:
+        """A failed restoration has to stop the deployment loudly."""
+        restore = next(
+            task for task in self.rescue
+            if task.get("name") == "Restore the engine that runs now"
+        )
+        self.assertNotIn("failed_when", restore)
+
+    def test_the_restoration_is_proved_before_the_cleanup(self) -> None:
+        """The cleanup may only run after the restoration was observed."""
+        self.assertLess(
+            self.rescue_names.index("Require the engine that runs now to be restored"),
+            self.rescue_names.index("Remove the engine that the failed build left behind"),
+        )
+
+    def test_the_cleanup_does_not_depend_on_the_service_manager(self) -> None:
+        """The cleanup runs even when systemd does not answer."""
+        self.assertLess(
+            self.rescue_names.index("Remove the engine that the failed build left behind"),
+            self.rescue_names.index("Start the PolyStrata service on the restored engine"),
+        )
+
+    def test_the_rescue_never_removes_the_preserved_engine(self) -> None:
+        """The recovery copy is the rollback target and stays on the guest."""
+        for task in self.rescue:
+            module = task.get("ansible.builtin.file")
+            if not isinstance(module, dict):
+                continue
+            path = str(module.get("path", ""))
+            self.assertFalse(
+                path.endswith("/{{ polystrata_engine_preserved_name }}"),
+                f"the rescue removes the preserved engine in {task.get('name')}",
+            )
+
+    def test_the_build_does_not_remove_the_preserved_engine(self) -> None:
+        """The preserved engine outlives the build.
+
+        A build that passes its metadata check and its device-code check
+        is not a proof that the engine runs, so the previous engine has
+        to stay intact until the service has answered on the new one.
+        """
+        self.assertNotIn("Remove the preserved engine after a successful build", self.text)
+
+
+
+class ActivationEngineRollbackTests(unittest.TestCase):
+    """The activation keeps the previous engine until it is proved.
+
+    A build that passes its structural checks is not a proof that the
+    engine runs. The previous engine, its configuration and its model
+    therefore have to stay intact until the replacement has passed the
+    authenticated functional verification, and they have to come back
+    when it has not.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.text = cls.TASKS.read_text(encoding="utf-8")
+        cls.block = next(task for task in cls.document if "block" in task)
+        cls.block_names = [task.get("name", "") for task in cls.block["block"]]
+        cls.rescue_names = [task.get("name", "") for task in cls.block["rescue"]]
+
+    def test_the_preserved_engine_is_required_before_the_activation(self) -> None:
+        """A replacement without a rollback target must not start.
+
+        The requirement is conditional on a replacement transaction. A
+        fresh installation has no earlier engine and an unchanged
+        deployment replaced nothing, so neither of them may be refused.
+        """
+        names = [task.get("name", "") for task in self.document]
+        self.assertIn(
+            "Require a preserved engine as the rollback target of a replacement", names
+        )
+        self.assertLess(
+            names.index(
+                "Require a preserved engine as the rollback target of a replacement"
+            ),
+            names.index("Activate the selected model and prove that it serves"),
+        )
+
+    def test_the_rollback_requirement_is_conditional(self) -> None:
+        """The requirement applies to a replacement and to nothing else."""
+        task = next(
+            task
+            for task in self.document
+            if task.get("name")
+            == "Require a preserved engine as the rollback target of a replacement"
+        )
+        self.assertIn("when", task)
+        self.assertIn("rollback_required", str(task["when"]))
+
+    def test_the_deployment_state_is_observed_before_the_activation(self) -> None:
+        """The three states have to be told apart before anything starts."""
+        names = [task.get("name", "") for task in self.document]
+        self.assertIn("Record the state of the deployment", names)
+        self.assertIn("Require the state of the deployment to be observed", names)
+        self.assertLess(
+            names.index("Require the state of the deployment to be observed"),
+            names.index("Activate the selected model and prove that it serves"),
+        )
+
+    def test_the_preserved_engine_is_removed_only_after_the_verification(self) -> None:
+        """The removal comes after every functional check of the block.
+
+        The removal is the irreversible commit boundary, so it is outside
+        the transaction: a deletion that only partly succeeds must not
+        enter the rescue and roll back against a recovery copy that is
+        already destroyed.
+        """
+        names = [task.get("name", "") for task in self.document]
+        self.assertIn("Remove the preserved engine after the committed activation", names)
+        removal = names.index("Remove the preserved engine after the committed activation")
+        for check in (
+            "Require the PolyStrata service to run the selected model",
+            "Require the models endpoint to list the selected model",
+            "Require the authenticated completion to carry a nonempty answer",
+            "Require the coding completion to carry at least 256 generated tokens",
+            "Require the tool call to match the documented schema",
+            "Require the long prompt to have been read in full",
+        ):
+            self.assertIn(check, self.block_names)
+            # The check is inside the block and the removal is after it,
+            # so the removal comes later in the document as well.
+            self.assertLess(self.block_names.index(check), len(self.block_names))
+            self.assertLess(
+                names.index("Activate the selected model and prove that it serves"),
+                removal,
+            )
+
+    def test_the_removal_is_not_inside_the_transaction(self) -> None:
+        """The rollback artifact is not deleted inside the reversible block."""
+        self.assertNotIn(
+            "Remove the preserved engine after the committed activation",
+            self.block_names,
+        )
+        self.assertNotIn(
+            "Remove the preserved engine after the verified activation",
+            self.block_names,
+        )
+
+    def test_the_cleanup_failure_does_not_roll_the_activation_back(self) -> None:
+        """A failed cleanup keeps the healthy new service in place."""
+        names = [task.get("name", "") for task in self.document]
+        self.assertIn("Report an incomplete cleanup of the preserved engine", names)
+        report = next(
+            task
+            for task in self.document
+            if task.get("name") == "Report an incomplete cleanup of the preserved engine"
+        )
+        self.assertIn("when", report)
+        self.assertIn("cleanup_complete", str(report["when"]))
+
+    def test_the_rollback_restores_the_engine(self) -> None:
+        """The previous unit alone would start the wrong engine."""
+        self.assertIn("Restore the engine that ran before the deployment", self.rescue_names)
+
+    def test_the_rollback_reports_whether_the_engine_was_restored(self) -> None:
+        """A rollback that did not restore the engine must say so."""
+        self.assertIn("Record whether the engine was restored", self.rescue_names)
+        self.assertIn("engine_restored", self.text)
+
+    def test_the_rollback_restores_the_engine_before_the_service_restarts(self) -> None:
+        """The engine has to be in place before the service is started."""
+        self.assertLess(
+            self.rescue_names.index("Restore the engine that ran before the deployment"),
+            self.rescue_names.index(
+                "Restart the PolyStrata service on the previous model"
+            ),
+        )
+
+
+class FailedActivationEvidenceTests(unittest.TestCase):
+    """A failed activation leaves a record of what happened.
+
+    The rescue ends with an explicit failure, so the tasks that follow
+    the block are never reached when the activation fails. An evidence
+    that is written after the block would therefore never be written for
+    a failed activation.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.text = cls.TASKS.read_text(encoding="utf-8")
+        cls.block = next(task for task in cls.document if "block" in task)
+        cls.rescue_names = [task.get("name", "") for task in cls.block["rescue"]]
+
+    def test_the_evidence_is_written_inside_the_rescue(self) -> None:
+        """The record of a failed activation is written before the failure."""
+        self.assertIn("Record the evidence of the failed activation", self.rescue_names)
+
+    def test_the_evidence_is_written_before_the_final_failure(self) -> None:
+        """The failure ends the play, so the evidence comes first."""
+        self.assertLess(
+            self.rescue_names.index("Record the evidence of the failed activation"),
+            self.rescue_names.index("Stop the deployment after a failed activation"),
+        )
+
+    def test_the_evidence_records_the_rollback_and_the_engine(self) -> None:
+        """The record says what was restored and what was not."""
+        self.assertIn("Assemble the evidence of the failed activation", self.rescue_names)
+        self.assertIn('"outcome": "failed"', self.text)
+        self.assertIn('"rollback_engine"', self.text)
+        self.assertIn("engine_restored", self.text)
+
+    def test_the_success_evidence_is_still_written_after_the_block(self) -> None:
+        """A successful activation keeps its own evidence path."""
+        names = [task.get("name", "") for task in self.document]
+        self.assertIn("Record functional verification evidence", names)
+        self.assertNotIn("Record functional verification evidence", self.rescue_names)
+
+
 class BenchmarkScoringTests(unittest.TestCase):
     """The benchmark scores the answer, not the availability.
 
@@ -4061,6 +4446,20 @@ class BenchmarkScoringTests(unittest.TestCase):
     def test_a_reply_with_two_numbers_does_not_pass(self) -> None:
         """Naming another paragraph as well is not the expected answer."""
         self.assertFalse(self.benchmark.names_number(59)(self.reply("59 and 3")))
+
+    def test_a_negated_answer_does_not_pass(self) -> None:
+        """A reply that negates the number does not name it.
+
+        The checker used to accept any reply that carried the expected
+        integer, so "Not 361" passed the check of the case that asks for
+        the paragraph 361. The answer that was asked for has to be
+        named, not denied.
+        """
+        checker = self.benchmark.names_number(361)
+        self.assertFalse(checker(self.reply("Not 361")))
+        self.assertFalse(checker(self.reply("It is not 361.")))
+        self.assertFalse(checker(self.reply("-361")))
+        self.assertTrue(checker(self.reply("361")))
 
     def test_a_cut_short_reply_does_not_pass(self) -> None:
         """A reply that the token limit cut short is not an answer."""
@@ -4200,9 +4599,15 @@ class TailSkipObservationTests(unittest.TestCase):
     comparison against llama.cpp was performed without omitted experts.
     The engine's request log carries the counter of the skipped experts
     while the optimisation is active, so the deployment observes it.
+
+    The counter of the upstream is *cumulative* since the start of the
+    engine process, so the deployment reads it before and after the
+    measured requests and records the difference. Counting the lines of
+    the log would say nothing about the requests of the verification.
     """
 
     TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+    COUNTER = ROOT / "roles" / "polystrata_service" / "files" / "tail_skip_counter.py"
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -4210,11 +4615,112 @@ class TailSkipObservationTests(unittest.TestCase):
         cls.text = cls.TASKS.read_text(encoding="utf-8")
         cls.block = next(task for task in cls.document if "block" in task)
         cls.block_names = [task.get("name", "") for task in cls.block["block"]]
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_tail_skip_counter", cls.COUNTER
+        )
+        assert spec and spec.loader
+        cls.counter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.counter)
+
+    def write_log(self, lines: list[str]) -> Path:
+        """Write an engine log that carries the given lines."""
+        directory = Path(tempfile.mkdtemp(prefix="polystrata-tail-skip-"))
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        path = directory / "strata-qwen36-ud_q2_k_xl.log"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
 
     def test_the_tail_skip_is_observed_in_the_engine_log(self) -> None:
         """The counter of the skipped experts is read."""
         self.assertIn("Read the engine log for the tail-skip counter", self.block_names)
-        self.assertIn("route tail skip:", self.text)
+        self.assertIn("route tail skip:", self.COUNTER.read_text(encoding="utf-8"))
+
+    def test_the_counter_is_not_read_with_a_shell_pipeline(self) -> None:
+        """A command module does not interpret a shell operator.
+
+        `grep -c 'route tail skip:' LOG || true` passes `||` and `true`
+        to `grep` as arguments. `grep` then fails with exit code 2 and
+        prefixes its count with the name of the file, and the module
+        reads the file name as if it were the count.
+        """
+        commands = []
+
+        def collect(tasks) -> None:
+            for task in tasks:
+                module = task.get("ansible.builtin.command")
+                if isinstance(module, dict):
+                    commands.append(str(module.get("cmd", "")))
+                for key in ("block", "rescue", "always"):
+                    nested = task.get(key)
+                    if isinstance(nested, list):
+                        collect(nested)
+
+        collect(self.document)
+        for command in commands:
+            self.assertNotIn("||", command)
+            self.assertNotIn("grep -c", command)
+        self.assertTrue(
+            any("tail_skip_counter.py" in command for command in commands),
+            "the tail-skip counter is not read with its helper",
+        )
+
+    def test_the_numeric_counter_is_parsed(self) -> None:
+        """The number of the skipped experts is read out of the line."""
+        path = self.write_log(
+            [
+                "strata serve: route tail skip: 12 missed experts skipped (34 entries) since the start",
+            ]
+        )
+        result = self.counter.read_counters(path)
+        self.assertTrue(result["observed"])
+        self.assertEqual(result["experts"], 12)
+        self.assertEqual(result["entries"], 34)
+        self.assertEqual(result["lines"], 1)
+
+    def test_the_last_reading_is_the_cumulative_one(self) -> None:
+        """The upstream counter is cumulative since the start."""
+        path = self.write_log(
+            [
+                "strata serve: route tail skip: 12 missed experts skipped (34 entries) since the start",
+                "strata serve: route tail skip: 19 missed experts skipped (51 entries) since the start",
+            ]
+        )
+        result = self.counter.read_counters(path)
+        self.assertEqual(result["lines"], 2)
+        self.assertEqual(result["experts"], 19)
+        self.assertEqual(result["entries"], 51)
+
+    def test_a_log_without_the_line_is_not_a_failure(self) -> None:
+        """Every expert resident in VRAM is a legitimate observation."""
+        path = self.write_log(["strata serve: decode expert cache hit rate: 100.0%"])
+        result = self.counter.read_counters(path)
+        self.assertFalse(result["observed"])
+        self.assertEqual(result["experts"], 0)
+        self.assertEqual(result["entries"], 0)
+
+    def test_a_missing_log_is_reported(self) -> None:
+        """A missing log is an observation and not a silent zero."""
+        directory = Path(tempfile.mkdtemp(prefix="polystrata-tail-skip-"))
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        result = self.counter.read_counters(directory / "absent.log")
+        self.assertFalse(result["exists"])
+        self.assertFalse(result["observed"])
+        self.assertIn("does not exist", result["error"])
+
+    def test_the_counter_is_read_before_and_after_the_measured_requests(self) -> None:
+        """The difference of the two readings is what was measured."""
+        self.assertIn(
+            "Read the tail-skip counter before the measured requests", self.block_names
+        )
+        names = self.block_names
+        self.assertLess(
+            names.index("Read the tail-skip counter before the measured requests"),
+            names.index("Run a deterministic bounded chat completion"),
+        )
+        self.assertLess(
+            names.index("Run a completion with a prompt of at least 8K tokens"),
+            names.index("Read the engine log for the tail-skip counter"),
+        )
 
     def test_the_observation_is_reported_and_recorded(self) -> None:
         """The state of the optimisation is a measured fact."""
@@ -4226,10 +4732,2140 @@ class TailSkipObservationTests(unittest.TestCase):
         )
         self.assertIn('"tail_skip": {', self.text)
 
+    def test_the_evidence_carries_the_measured_delta(self) -> None:
+        """The evidence says what the counter did during the requests."""
+        for key in (
+            '"experts_delta"',
+            '"entries_delta"',
+            '"experts_before"',
+            '"experts_after"',
+            '"counter_cumulative": true',
+        ):
+            self.assertIn(key, self.text)
+
     def test_the_production_setting_is_not_changed(self) -> None:
         """The setting stays as it is until a comparison says otherwise."""
         group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
         self.assertEqual(group_vars["polystrata_models"]["qwen36"]["tail_skip"], 6)
+
+
+class TailSkipExpressionTests(unittest.TestCase):
+    """The expressions of the tail skip are rendered with Ansible itself.
+
+    A syntax check does not evaluate a template, and the difference
+    between the two matters here: the expressions of the role decide
+    whether the optimisation was active, and a broken expression is a
+    deployment that fails in the middle of its own verification.
+
+    The expressions are taken out of the *real* task file of the role, so
+    that the tests exercise the expressions that the deployment runs and
+    not a copy of them.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.block = next(task for task in cls.document if "block" in task)
+        cls.readings = next(
+            task
+            for task in cls.block["block"]
+            if task.get("name") == "Read the tail-skip counters of the two observations"
+        )
+        cls.readability = next(
+            task
+            for task in cls.block["block"]
+            if task.get("name") == "Assess whether the tail-skip log was read"
+        )
+        cls.comparability = next(
+            task
+            for task in cls.block["block"]
+            if task.get("name")
+            == "Assess whether the two tail-skip readings are comparable"
+        )
+        cls.delta = next(
+            task
+            for task in cls.block["block"]
+            if task.get("name") == "Record the measured delta of the tail-skip counter"
+        )
+        cls.assessment = next(
+            task
+            for task in cls.block["block"]
+            if task.get("name") == "Assess whether the tail skip of the engine is active"
+        )
+        # The renderer is stored in a `staticmethod`, because a plain
+        # function that is assigned to a class attribute becomes a
+        # descriptor and would be bound to the instance when it is read.
+        cls.render = staticmethod(template_renderer())
+
+    def setUp(self) -> None:
+        if self.render is None:
+            self.skipTest("no usable Ansible installation")
+
+    def _observation(self, **counters: object) -> dict:
+        """Return the registered result of one reading of the counter.
+
+        The payload is the *exact* output of the real helper, including
+        the flags that it reports about the log. A test that simulated a
+        missing log with an empty output did not exercise the path that
+        the deployment really takes, because the helper prints a JSON
+        object even for a log that does not exist.
+        """
+        payload = {
+            "path": "/opt/polystrata/strata-newpack.log",
+            "exists": True,
+            "lines": 1,
+            "experts": 0,
+            "entries": 0,
+            "observed": True,
+            "error": "",
+        }
+        payload.update(counters)
+        return {"stdout": json.dumps(payload), "stderr": "", "rc": 0}
+
+    def _missing_log(self) -> dict:
+        """Return the registered result of a reading of a missing log.
+
+        This is the exact output of the real helper for a log that does
+        not exist: a JSON object, an empty error-free payload, and a
+        non-zero exit status.
+        """
+        payload = {
+            "path": "/opt/polystrata/strata-newpack.log",
+            "exists": False,
+            "lines": 0,
+            "experts": 0,
+            "entries": 0,
+            "observed": False,
+            "error": "the engine log does not exist",
+        }
+        return {"stdout": json.dumps(payload), "stderr": "", "rc": 1}
+
+    def _render_task(self, task: dict, variables: dict) -> object:
+        """Render the expression of a `set_fact` task with Ansible.
+
+        The module of a `set_fact` task is a mapping of the name of the
+        fact to the expression that computes it. The task sets one
+        fact, so the mapping has one entry.
+        """
+        module = task["ansible.builtin.set_fact"]
+        self.assertEqual(len(module), 1, "the task sets more than one fact")
+        expression = next(iter(module.values()))
+        rendered = self.render(expression, variables)
+        if isinstance(rendered, str):
+            return json.loads(rendered)
+        return rendered
+
+    def _assess(self, before: dict, after: dict) -> dict:
+        """Render the tasks of the assessment with Ansible."""
+        variables = {
+            "polystrata_service_tail_skip_before": before,
+            "polystrata_service_tail_skip_after": after,
+            "polystrata_service_tail_skip": {},
+        }
+        # The validity of the measurement and the comparability of the
+        # two readings are computed before the readings themselves, and
+        # they are the facts that the readings carry.
+        variables["polystrata_service_tail_skip_readable"] = self._render_task(
+            self.readability, variables
+        )
+        variables["polystrata_service_tail_skip_comparable"] = self._render_task(
+            self.comparability, variables
+        )
+        readings = self._render_task(self.readings, variables)
+        variables["polystrata_service_tail_skip_readings"] = readings
+        delta = self._render_task(self.delta, variables)
+        variables["polystrata_service_tail_skip"] = delta
+        return self._render_task(self.assessment, variables)
+
+    def test_a_nonzero_counter_growth_is_active(self) -> None:
+        """The entries that were skipped are the activity of the optimisation."""
+        result = self._assess(
+            self._observation(experts=12, entries=34, lines=1),
+            self._observation(experts=19, entries=51, lines=2),
+        )
+        self.assertEqual(result["state"], "active")
+        self.assertTrue(result["active"])
+        self.assertEqual(result["entries_delta"], 17)
+        self.assertEqual(result["experts_delta"], 7)
+
+    def test_a_zero_counter_growth_is_not_active(self) -> None:
+        """Every expert was resident in VRAM, so nothing was skipped.
+
+        The two readings are comparable: both of them carry a tail-skip
+        line, and the second one saw a line that the first one did not.
+        The counter did not move between them, so the optimisation was
+        inactive for the measured requests.
+        """
+        result = self._assess(
+            self._observation(experts=12, entries=34, lines=1),
+            self._observation(experts=12, entries=34, lines=2),
+        )
+        self.assertEqual(result["state"], "not_active")
+        self.assertFalse(result["active"])
+        self.assertEqual(result["entries_delta"], 0)
+        self.assertTrue(result["comparable"])
+
+    def test_a_missing_log_is_unknown(self) -> None:
+        """An absent observation is not an observation of an inactive optimisation.
+
+        The helper prints a JSON object even for a log that does not
+        exist, so the length of its output says nothing about whether the
+        log was read. The validity of the measurement comes from the
+        flags of the helper, its exit status and its error message.
+        """
+        missing = self._missing_log()
+        result = self._assess(missing, missing)
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["active"])
+        self.assertFalse(result["readable"])
+
+    def test_an_unreadable_log_is_unknown(self) -> None:
+        """A log that could not be read is not a measurement either."""
+        unreadable = {
+            "stdout": json.dumps(
+                {
+                    "path": "/opt/polystrata/strata-newpack.log",
+                    "exists": True,
+                    "lines": 0,
+                    "experts": 0,
+                    "entries": 0,
+                    "observed": False,
+                    "error": "the engine log could not be read: Permission denied",
+                }
+            ),
+            "stderr": "",
+            "rc": 0,
+        }
+        result = self._assess(unreadable, unreadable)
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["active"])
+        self.assertFalse(result["readable"])
+
+    def test_an_unchanged_log_is_unknown(self) -> None:
+        """A log that did not grow cannot prove that nothing was skipped.
+
+        The two readings are of the same historical log, and the second
+        one saw no line that the first one did not. There is no
+        observation of the measured requests in it, so the activity was
+        not measured.
+        """
+        result = self._assess(
+            self._observation(experts=12, entries=34, lines=3),
+            self._observation(experts=12, entries=34, lines=3),
+        )
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["active"])
+        self.assertFalse(result["comparable"])
+
+    def test_a_reset_counter_is_unknown(self) -> None:
+        """A counter that went down is not a measurement of anything."""
+        result = self._assess(
+            self._observation(experts=19, entries=51, lines=1),
+            self._observation(experts=3, entries=4, lines=2),
+        )
+        self.assertEqual(result["state"], "unknown")
+        self.assertIsNone(result["active"])
+        self.assertTrue(result["counter_reset"])
+
+    def test_the_experts_counter_alone_does_not_decide(self) -> None:
+        """The distinct experts do not measure every repeat skip.
+
+        The optimisation skipped entries of the same expert, so the
+        counter of the distinct experts did not move while the counter
+        of the entries did. The activity is the one of the entries.
+        """
+        result = self._assess(
+            self._observation(experts=12, entries=34, lines=1),
+            self._observation(experts=12, entries=90, lines=2),
+        )
+        self.assertEqual(result["state"], "active")
+        self.assertEqual(result["experts_delta"], 0)
+        self.assertEqual(result["entries_delta"], 56)
+
+    def test_the_expressions_do_not_use_a_task_local_variable(self) -> None:
+        """A task-local variable does not survive into the next task.
+
+        The delta of the counter is read by the task that follows the
+        task that computes it, so it has to be a host fact and not a
+        task-local variable.
+        """
+        for task in (self.readings, self.delta, self.assessment):
+            self.assertNotIn("vars", task, f"{task.get('name')} has task-local vars")
+        self.assertNotIn(
+            "polystrata_service_tail_skip_experts_delta",
+            self.TASKS.read_text(encoding="utf-8"),
+        )
+
+
+class EnginePreservationTests(unittest.TestCase):
+    """The lifecycle of the preserved engine is owned by one helper.
+
+    The helper decides what a preservation and a restoration are, and the
+    two roles of the deployment call it. The contract that it has to
+    keep is the one that the acceptance of the transactions exercises
+    against a real filesystem.
+    """
+
+    HELPER = ROOT / "roles" / "polystrata" / "files" / "engine_preserve.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_engine_preserve", cls.HELPER
+        )
+        assert spec and spec.loader
+        cls.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.helper)
+
+    def setUp(self) -> None:
+        self.directory = Path(tempfile.mkdtemp(prefix="polystrata-engine-"))
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.preserve = self.directory / "preserve"
+        self.engine = self.directory / "install" / "engine-poly"
+
+    def write_engine(self, directory: Path, body: str) -> Path:
+        """Write an executable engine into a directory."""
+        directory.mkdir(parents=True, exist_ok=True)
+        executable = directory / "strata-poly"
+        executable.write_text(f"#!/bin/sh\necho {body}\n", encoding="utf-8")
+        executable.chmod(0o755)
+        return executable
+
+    def test_a_fresh_installation_is_classified_as_such(self) -> None:
+        """A guest without an engine has no earlier working engine."""
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "fresh_installation")
+        self.assertFalse(state["rollback_required"])
+        self.assertFalse(state["rollback_available"])
+
+    def test_an_unchanged_deployment_is_classified_as_such(self) -> None:
+        """The engine that runs is the engine that was built.
+
+        The transaction record is the authority on the state of the
+        deployment. A guest that carries a committed transaction and an
+        engine in place is an unchanged deployment, and the second run
+        of a successful deployment has to be recognised as such.
+
+        The committed record carries the identity of the engine that the
+        deployment left in place, and the identity is enforced: the
+        engine in place has to be the engine that was committed.
+        """
+        self.write_engine(self.engine, "old")
+        identity = self.helper.engine_identity(self.engine)["identity"]
+        self.helper.write_transaction(self.preserve, "activated", identity)
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unchanged")
+        self.assertFalse(state["rollback_required"])
+        self.assertFalse(state["rollback_available"])
+
+    def test_an_executable_without_a_transaction_is_an_unknown_state(self) -> None:
+        """An executable does not establish that nothing was replaced.
+
+        An interrupted upgrade leaves an executable at the expected path,
+        no preserved engine and no transaction record. That is
+        indistinguishable from an unchanged deployment by the filesystem
+        alone, so the state is *unknown* and the deployment has to halt
+        instead of bypassing the rollback requirement on a guess.
+        """
+        self.write_engine(self.engine, "new")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unknown")
+        self.assertFalse(state["transaction_present"])
+        self.assertFalse(state["rollback_required"])
+
+    def test_a_replacement_requires_a_rollback_target(self) -> None:
+        """The engine that was moved aside is the rollback target."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "replacement")
+        self.assertTrue(state["rollback_required"])
+        self.assertTrue(state["rollback_available"])
+
+    def test_a_built_but_not_activated_replacement_is_still_a_replacement(self) -> None:
+        """A built replacement that was not activated yet needs a rollback."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "replacement")
+        self.assertTrue(state["rollback_required"])
+
+    def test_a_contradicting_transaction_record_is_an_unknown_state(self) -> None:
+        """A record that the filesystem contradicts is not trusted."""
+        self.write_engine(self.engine, "new")
+        # The record says that a replacement is in progress, but the
+        # rollback target is gone.
+        self.helper.write_transaction(self.preserve, "preserving")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unknown")
+        self.assertFalse(state["rollback_required"])
+
+    def test_an_unusable_rollback_target_is_still_a_replacement(self) -> None:
+        """The engine was moved aside, so there has to be a rollback target."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        broken = self.preserve / "engine" / "strata-poly"
+        broken.chmod(0o644)
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "replacement")
+        self.assertTrue(state["rollback_required"])
+        self.assertFalse(state["rollback_available"])
+
+    def test_the_preservation_records_the_identity(self) -> None:
+        """The identity is what tells the restored engine from another one."""
+        self.write_engine(self.engine, "old")
+        preserved = self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.assertTrue(preserved["preserved_identity"])
+        self.assertEqual(
+            self.helper.read_preserved_identity(self.preserve),
+            preserved["preserved_identity"],
+        )
+
+    def test_the_preservation_records_the_phase_of_the_transaction(self) -> None:
+        """The record says that a replacement was in progress."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["phase"], "preserving")
+        self.assertTrue(record["prior_identity"])
+
+    def test_a_fresh_installation_records_the_fresh_phase(self) -> None:
+        """The record says that there was no engine to preserve."""
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["phase"], "fresh")
+
+    def test_the_restoration_verifies_the_identity(self) -> None:
+        """A restoration of the correct engine is proved."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        self.assertTrue(restored["ok"])
+        self.assertTrue(restored["identity_verified"])
+        self.assertEqual(restored["restored_identity"], restored["expected_identity"])
+
+    def test_the_restoration_records_the_restored_phase(self) -> None:
+        """A rollback is a committed transaction."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.helper.restore(self.preserve, self.engine, "engine")
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["phase"], "restored")
+
+    def test_a_restoration_of_another_engine_is_refused(self) -> None:
+        """An executable in place is not a rollback on its own."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        # The preserved engine is replaced by another one behind the
+        # back of the deployment.
+        impostor = self.preserve / "engine" / "strata-poly"
+        impostor.write_text("#!/bin/sh\necho impostor\n", encoding="utf-8")
+        impostor.chmod(0o755)
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        self.assertFalse(restored["ok"])
+        self.assertFalse(restored["identity_verified"])
+        self.assertIn("not the engine that was preserved", restored["error"])
+
+    def test_a_refused_restoration_leaves_the_filesystem_untouched(self) -> None:
+        """The identity is checked before anything is moved.
+
+        The preserved engine is an impostor of the engine that ran. The
+        helper detects the mismatch while the filesystem is still
+        untouched, so that neither the recovery copy nor the engine in
+        place is disturbed by a rollback that cannot work.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        impostor = self.preserve / "engine" / "strata-poly"
+        impostor.write_text("#!/bin/sh\necho impostor\n", encoding="utf-8")
+        impostor.chmod(0o755)
+        before = sorted(
+            str(path.relative_to(self.directory))
+            for path in self.directory.rglob("*")
+            if path.is_file()
+        )
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        after = sorted(
+            str(path.relative_to(self.directory))
+            for path in self.directory.rglob("*")
+            if path.is_file()
+        )
+        self.assertFalse(restored["ok"])
+        self.assertTrue(restored.get("filesystem_untouched"))
+        self.assertEqual(before, after)
+        # The recovery copy is still in the preservation directory, and
+        # the failed candidate was not moved aside.
+        self.assertTrue((self.preserve / "engine" / "strata-poly").is_file())
+        self.assertFalse((self.preserve / "engine.failed").exists())
+        self.assertEqual(
+            (self.engine / "strata-poly").read_text(encoding="utf-8"),
+            "#!/bin/sh\necho new\n",
+        )
+
+    def test_the_removal_reports_whether_the_copy_is_gone(self) -> None:
+        """A removal that only partly succeeded is a failure.
+
+        The removal is authorized by an existing, identity-matching
+        committed record. A removal that destroyed the copy of an
+        uncommitted deployment would take away the only rollback target
+        of a deployment that nobody verified, and it would record an
+        engine that nobody proved.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        removed = self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        self.assertTrue(removed["ok"])
+        self.assertFalse(removed["preserved_exists"])
+        self.assertFalse((self.preserve / "engine").exists())
+
+    def test_the_removed_copy_is_not_restored_afterwards(self) -> None:
+        """A removal leaves nothing to restore."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        self.assertFalse(restored["ok"])
+        self.assertEqual(restored["action"], "nothing_to_restore")
+
+    def test_a_fresh_build_reaches_the_activation(self) -> None:
+        """A first engine is not an ambiguous state.
+
+        A fresh installation has no engine to preserve, so it has no
+        preserved engine either. The ``built`` phase of such a
+        transaction used to be read as an unknown state, because the
+        phase alone could not tell a fresh installation from a
+        replacement, and the activation of the first engine was refused
+        by the deployment-state assertion of the service role.
+        """
+        # The plan is made on a guest that has no engine yet, so it is
+        # the plan of a fresh installation.
+        self.engine.mkdir(parents=True, exist_ok=True)
+        plan = self.helper.plan_build(self.preserve, self.engine, "engine")
+        self.assertEqual(plan["build_state"], "fresh_installation")
+        self.assertEqual(plan["transaction_kind"], "fresh")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(
+            self.preserve, "built", kind=plan["transaction_kind"]
+        )
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "fresh_installation")
+        self.assertFalse(state["rollback_required"])
+
+    def test_a_fresh_build_keeps_its_kind_without_an_explicit_one(self) -> None:
+        """The kind of the record is carried forward by the next phase.
+
+        The record of the preservation says that the guest had no
+        engine, and the record of the build inherits that kind when it
+        does not name one itself.
+        """
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built")
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["kind"], "fresh")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "fresh_installation")
+
+    def test_a_replacement_still_needs_its_rollback_target(self) -> None:
+        """The kind does not weaken the requirement of a replacement."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "replacement")
+        self.assertTrue(state["rollback_required"])
+
+    def test_a_built_replacement_without_a_rollback_target_is_unknown(self) -> None:
+        """A replacement that lost its rollback target is ambiguous."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        shutil.rmtree(self.preserve / "engine")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unknown")
+
+    def test_the_cleanup_keeps_the_record_of_the_committed_deployment(self) -> None:
+        """The cleanup does not delete the only record of a deployment.
+
+        Without the record, the next run finds an executable at the
+        expected path, no preserved engine and no record, which is
+        exactly what an interrupted upgrade leaves behind, and the state
+        of the deployment cannot be established any more.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        removed = self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        self.assertTrue(removed["ok"])
+        self.assertTrue((self.preserve / "transaction.json").is_file())
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unchanged")
+        self.assertFalse(state["rollback_required"])
+
+    def test_the_committed_record_carries_the_identity_of_the_new_engine(self) -> None:
+        """The commit records the engine that it left in place.
+
+        The record is written by the explicit commit and not by the
+        removal of the recovery copy: the removal may only destroy a
+        copy whose deployment an existing, committed record authorizes.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        expected = self.helper.engine_identity(self.engine)["identity"]
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["phase"], "activated")
+        self.assertEqual(record["prior_identity"], expected)
+
+    def test_a_restoration_without_a_recorded_identity_is_refused(self) -> None:
+        """A missing identity stops the restoration before it moves.
+
+        ``preserve`` moves the engine aside *before* it writes the
+        identity, so an interruption between the two operations leaves
+        exactly this state. A restoration that cannot prove what it
+        restored must not change the filesystem at all.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        (self.preserve / "identity.json").unlink()
+        before = sorted(
+            str(path.relative_to(self.directory))
+            for path in self.directory.rglob("*")
+            if path.is_file()
+        )
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        after = sorted(
+            str(path.relative_to(self.directory))
+            for path in self.directory.rglob("*")
+            if path.is_file()
+        )
+        self.assertFalse(restored["ok"])
+        self.assertFalse(restored["identity_verified"])
+        self.assertTrue(restored.get("filesystem_untouched"))
+        self.assertEqual(before, after)
+        # The recovery copy is still in place and the engine in place is
+        # still the one of the failed attempt.
+        self.assertTrue((self.preserve / "engine" / "strata-poly").is_file())
+        self.assertFalse((self.preserve / "engine.failed").exists())
+        self.assertEqual(
+            (self.engine / "strata-poly").read_text(encoding="utf-8"),
+            "#!/bin/sh\necho new\n",
+        )
+
+    def test_the_phase_operation_accepts_an_empty_identity(self) -> None:
+        """A first installation has no prior engine to name.
+
+        The identity is optional, and it is accepted without a value as
+        well, so that an empty expansion cannot stop the deployment at
+        the task that records the phase.
+        """
+        record = self.helper.write_transaction(self.preserve, "built", "", "fresh")
+        self.assertEqual(record["prior_identity"], "")
+        self.assertEqual(record["kind"], "fresh")
+
+    def test_an_unknown_transaction_kind_is_refused(self) -> None:
+        """A record that names a kind that does not exist is not written."""
+        with self.assertRaises(ValueError):
+            self.helper.write_transaction(self.preserve, "built", "", "invented")
+
+    def test_the_phase_operation_accepts_an_identity_without_a_value(self) -> None:
+        """An empty expansion cannot stop the deployment.
+
+        The deployment passes the identity of the prior engine to the
+        phase operation, and a first installation has none. An empty
+        value that is passed as an argument collapses into a bare
+        ``--identity`` flag, and the operation has to accept it instead
+        of failing with the exit status 2 of a parse error.
+        """
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(self.HELPER),
+                "phase",
+                "--preserve-dir",
+                str(self.preserve),
+                "--engine-dir",
+                str(self.engine),
+                "--phase",
+                "built",
+                "--identity",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        record = json.loads(completed.stdout.strip() or "{}")
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["phase"], "built")
+        self.assertEqual(record["prior_identity"], "")
+
+
+class EngineStateContractTests(unittest.TestCase):
+    """The build, the activation and the commit share one state contract.
+
+    The three of them each used to decide on their own what the state
+    of the guest was, and they disagreed: the build labelled a guest
+    whose state could not be established as a replacement and wrote a
+    record for it, the commit recorded an identity that nothing
+    enforced, and a fresh activation never committed at all. The
+    contract that these tests exercise is the one that closed those
+    gaps: one authoritative resolution of the state, an explicit
+    commit, an enforced committed identity, a build precondition that
+    fails closed, and an explicit adoption for the installations that
+    predate the records.
+    """
+
+    HELPER = ROOT / "roles" / "polystrata" / "files" / "engine_preserve.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_engine_preserve", cls.HELPER
+        )
+        assert spec and spec.loader
+        cls.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.helper)
+
+    def setUp(self) -> None:
+        self.directory = Path(tempfile.mkdtemp(prefix="polystrata-contract-"))
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.preserve = self.directory / "preserve"
+        self.engine = self.directory / "install" / "engine-poly"
+
+    def write_engine(self, directory: Path, body: str) -> Path:
+        """Write an executable engine into a directory."""
+        directory.mkdir(parents=True, exist_ok=True)
+        executable = directory / "strata-poly"
+        executable.write_text(f"#!/bin/sh\necho {body}\n", encoding="utf-8")
+        executable.chmod(0o755)
+        return executable
+
+
+    def test_a_successful_fresh_activation_is_committed(self) -> None:
+        """A first engine is committed like any other engine.
+
+        The commit used to be a side effect of the removal of the
+        recovery copy, and a fresh installation has no recovery copy to
+        remove: its record therefore stayed in the ``built`` phase
+        forever, and the next run read the guest as a fresh
+        installation that was never committed.
+        """
+        self.helper.preserve(self.preserve, self.engine, "engine")
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="fresh")
+        # Before the commit the guest is a fresh installation that is
+        # still in progress.
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "fresh_installation",
+        )
+        committed = self.helper.commit(self.preserve, self.engine, "engine")
+        self.assertTrue(committed["ok"])
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["phase"], "activated")
+        self.assertEqual(record["kind"], "fresh")
+        # The commit records the identity of the engine that it left in
+        # place, and the identity is enforced from then on.
+        self.assertTrue(record["prior_identity"])
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "unchanged",
+        )
+
+    def test_a_committed_engine_that_changed_is_an_unknown_state(self) -> None:
+        """The committed identity is enforced, not merely recorded.
+
+        A committed record that carries a digest that the engine in place
+        does not match proves nothing: the engine was replaced behind
+        the back of the record, and the deployment has to halt instead of
+        treating it as an unchanged deployment.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "unchanged",
+        )
+        # The bytes of the engine change behind the back of the record.
+        self.write_engine(self.engine, "tampered")
+        self.assertNotEqual(
+            self.helper.engine_identity(self.engine)["identity"],
+            record["prior_identity"],
+        )
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unknown")
+        self.assertFalse(state["identity_matches"])
+
+    def test_a_committed_record_without_a_digest_is_an_unknown_state(self) -> None:
+        """A commit that carries no identity cannot be enforced."""
+        self.write_engine(self.engine, "old")
+        self.helper.write_transaction(self.preserve, "activated", "")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unknown")
+        self.assertFalse(state["identity_matches"])
+
+    def test_an_activated_record_without_an_active_engine_is_unknown(self) -> None:
+        """A committed deployment requires the engine that it committed.
+
+        A leftover recovery directory does not stand in for the active
+        engine: a deployment whose engine is gone has lost its engine,
+        and it is not an unchanged deployment.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The active engine is gone and the recovery copy is still there.
+        shutil.rmtree(self.engine)
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unknown")
+
+    def test_the_build_refuses_an_unknown_state(self) -> None:
+        """The build cannot launder an unknown state into a replacement.
+
+        An executable at the expected path that no transaction record
+        explains is what an interrupted upgrade leaves behind. The plan
+        used to label it as a replacement, and the build then wrote a
+        record for it: the ambiguity that the activation is supposed to
+        halt on was thereby erased.
+        """
+        self.write_engine(self.engine, "new")
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "unknown",
+        )
+        plan = self.helper.plan_build(self.preserve, self.engine, "engine")
+        self.assertEqual(plan["build_state"], "unknown")
+        self.assertFalse(plan["build_allowed"])
+        self.assertTrue(plan["build_requires_approval"])
+        self.assertIn("build_refusal", plan)
+
+    def test_the_preservation_refuses_an_unknown_state(self) -> None:
+        """The preservation does not write a record for an unknown state."""
+        self.write_engine(self.engine, "new")
+        preserved = self.helper.preserve(self.preserve, self.engine, "engine")
+        self.assertFalse(preserved["ok"])
+        self.assertEqual(preserved["action"], "refused")
+        # Nothing was moved and no record was written.
+        self.assertTrue((self.engine / "strata-poly").is_file())
+        self.assertFalse((self.preserve / "transaction.json").exists())
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "unknown",
+        )
+
+    def test_an_approved_preservation_replaces_the_unknown_state(self) -> None:
+        """The approval makes the replacement of an unknown state explicit."""
+        self.write_engine(self.engine, "new")
+        preserved = self.helper.preserve(
+            self.preserve, self.engine, "engine", approve=True
+        )
+        self.assertTrue(preserved["ok"])
+        self.assertEqual(preserved["action"], "preserved")
+        self.assertTrue((self.preserve / "engine" / "strata-poly").is_file())
+
+    def test_the_adoption_resolves_an_installation_without_a_record(self) -> None:
+        """The adoption is the explicit protocol for an old installation."""
+        self.write_engine(self.engine, "old")
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "unknown",
+        )
+        adopted = self.helper.adopt(self.preserve, self.engine, "engine")
+        self.assertTrue(adopted["ok"])
+        self.assertEqual(adopted["action"], "adopted")
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["phase"], "activated")
+        self.assertTrue(record["prior_identity"])
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "unchanged",
+        )
+
+
+    def test_the_adoption_refuses_a_guest_that_carries_a_record(self) -> None:
+        """A guest with a record is not an old installation."""
+        self.write_engine(self.engine, "old")
+        self.helper.write_transaction(self.preserve, "built", kind="fresh")
+        adopted = self.helper.adopt(self.preserve, self.engine, "engine")
+        self.assertFalse(adopted["ok"])
+        self.assertEqual(adopted["action"], "refused")
+        self.assertEqual(
+            self.helper.read_transaction(self.preserve)["phase"], "built"
+        )
+
+    def test_the_adoption_refuses_a_guest_with_a_preserved_engine(self) -> None:
+        """A lost record of a replacement is not an old installation."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        (self.preserve / "transaction.json").unlink()
+        adopted = self.helper.adopt(self.preserve, self.engine, "engine")
+        self.assertFalse(adopted["ok"])
+        self.assertEqual(adopted["action"], "refused")
+
+    def test_the_state_resolution_is_shared_by_every_operation(self) -> None:
+        """One authority decides what the state of the guest is.
+
+        The operations that read the state of the deployment used to
+        each decide on their own, and they could disagree: the
+        classification said ``unknown`` while the plan of the build said
+        ``replacement``. They all read the same resolution now.
+        """
+        self.write_engine(self.engine, "new")
+        resolved = self.helper.resolve_state(self.preserve, self.engine, "engine")
+        classified = self.helper.classify(self.preserve, self.engine, "engine")
+        planned = self.helper.plan_build(self.preserve, self.engine, "engine")
+        self.assertEqual(resolved["deployment_state"], "unknown")
+        self.assertEqual(classified["deployment_state"], "unknown")
+        self.assertEqual(planned["build_state"], "unknown")
+        self.assertEqual(classified["deployment_state"], planned["build_state"])
+
+    def test_the_commit_refuses_an_unknown_state(self) -> None:
+        """A commit of an unknown state records nothing."""
+        self.write_engine(self.engine, "new")
+        committed = self.helper.commit(self.preserve, self.engine, "engine")
+        self.assertFalse(committed["ok"])
+        self.assertEqual(committed["action"], "refused")
+        self.assertFalse((self.preserve / "transaction.json").exists())
+
+    def test_the_removal_keeps_the_identity_of_the_commit(self) -> None:
+        """The cleanup does not rewrite the identity of the commit."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        committed = self.helper.read_transaction(self.preserve)["prior_identity"]
+        self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        record = self.helper.read_transaction(self.preserve)
+        self.assertEqual(record["phase"], "activated")
+        self.assertEqual(record["prior_identity"], committed)
+
+    def test_the_commit_operation_is_available_on_the_command_line(self) -> None:
+        """The commit is an operation of the helper, not a side effect."""
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(self.HELPER),
+                "commit",
+                "--preserve-dir",
+                str(self.preserve),
+                "--engine-dir",
+                str(self.engine),
+                "--preserved-name",
+                "engine",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        # There is no engine, so the commit is refused with the exit
+        # status of a failure and nothing is recorded.
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        payload = json.loads(completed.stdout.strip() or "{}")
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["action"], "refused")
+
+    def test_the_adoption_is_available_on_the_command_line(self) -> None:
+        """The adoption is an operation of the helper, not a side effect."""
+        self.write_engine(self.engine, "old")
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(self.HELPER),
+                "adopt",
+                "--preserve-dir",
+                str(self.preserve),
+                "--engine-dir",
+                str(self.engine),
+                "--preserved-name",
+                "engine",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = json.loads(completed.stdout.strip() or "{}")
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["action"], "adopted")
+        self.assertEqual(
+            self.helper.read_transaction(self.preserve)["phase"], "activated"
+        )
+
+    def test_the_plan_refuses_an_unknown_state_without_the_approval(self) -> None:
+        """The plan reports the refusal of an unknown state."""
+        self.write_engine(self.engine, "new")
+        plan = self.helper.plan_build(self.preserve, self.engine, "engine")
+        self.assertFalse(plan["build_allowed"])
+        self.assertTrue(plan["build_requires_approval"])
+        # The approval is what makes the build go ahead.
+        approved = self.helper.plan_build(
+            self.preserve, self.engine, "engine", approve=True
+        )
+        self.assertTrue(approved["build_allowed"])
+        # The build of an approved unknown state is a replacement, and it
+        # needs its rollback target.
+        self.assertEqual(approved["transaction_kind"], "replacement")
+        self.assertTrue(approved["rollback_required"])
+
+
+class RecoveryArtifactAuthorizationTests(unittest.TestCase):
+    """No operation destroys, replaces or certifies a recovery artifact
+    without the authorization of the persisted transaction state and of
+    the artifact's own identity.
+
+    Four counterexamples of the transaction lifecycle broke that
+    invariant, and the tests of this class are their reproductions:
+
+    * an interrupted cleanup left a stale rollback engine behind, and
+      the next deployment used it as its rollback target, so a failed
+      activation restored an engine that was already superseded;
+    * the removal of the recovery copy manufactured a successful commit
+      out of an unverified deployment;
+    * an orphan recovery directory was accepted as a rollback target
+      that the restoration was guaranteed to refuse;
+    * the adoption overwrote a corrupted transaction record, and the
+      evidence of the interrupted write was lost.
+    """
+
+    HELPER = ROOT / "roles" / "polystrata" / "files" / "engine_preserve.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_engine_preserve", cls.HELPER
+        )
+        assert spec and spec.loader
+        cls.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.helper)
+
+    def setUp(self) -> None:
+        self.directory = Path(tempfile.mkdtemp(prefix="polystrata-authorization-"))
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.preserve = self.directory / "preserve"
+        self.engine = self.directory / "install" / "engine-poly"
+        self.preserve.mkdir(parents=True, exist_ok=True)
+        self.engine.mkdir(parents=True, exist_ok=True)
+
+    def write_engine(self, directory: Path, body: str) -> Path:
+        """Write an executable engine into a directory."""
+        directory.mkdir(parents=True, exist_ok=True)
+        executable = directory / "strata-poly"
+        executable.write_text(f"#!/bin/sh\necho {body}\n", encoding="utf-8")
+        executable.chmod(0o755)
+        return executable
+
+    def engine_body(self, directory: Path) -> str:
+        """Return the body that the engine of a directory carries."""
+        return (directory / "strata-poly").read_text(encoding="utf-8").strip()
+
+    def deploy(self, body: str) -> None:
+        """Deploy an engine the way a successful deployment does."""
+        self.write_engine(self.engine, body)
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+
+    def test_an_interrupted_cleanup_is_reported_as_a_pending_cleanup(self) -> None:
+        """A committed deployment that still carries a recovery copy.
+
+        The commit of a deployment and the removal of its recovery copy
+        are two separate operations. An interruption between them leaves
+        a committed deployment that still carries the copy of the engine
+        that it replaced, and the leftover has to be reported as such.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The cleanup is interrupted: the recovery copy is still there.
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertTrue(state["cleanup_pending"])
+        self.assertTrue(state["preserved_exists"])
+        self.assertEqual(state["deployment_state"], "unchanged")
+
+    def test_the_reconciliation_makes_the_committed_engine_the_rollback_target(
+        self,
+    ) -> None:
+        """The leftover of an interrupted cleanup is reconciled.
+
+        The recovery copy that the leftover holds is the engine of the
+        *previous* generation. The rollback target of the next
+        replacement is the engine that the record committed, because that
+        is the engine that the next replacement replaces.
+        """
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "v2")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The cleanup is interrupted.
+        self.assertEqual(self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v1")
+
+        reconciled = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(reconciled["ok"])
+        self.assertTrue(reconciled["changed"])
+        self.assertEqual(reconciled["action"], "reconciled")
+        # The recovery copy is now the committed engine, and the engine
+        # that runs was not touched.
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v2"
+        )
+        self.assertEqual(self.engine_body(self.engine), "#!/bin/sh\necho v2")
+        self.assertEqual(
+            reconciled["preserved_identity"], reconciled["committed_identity"]
+        )
+        self.assertFalse(reconciled["cleanup_pending"])
+
+    def test_the_rollback_after_an_interrupted_cleanup_restores_the_committed_engine(
+        self,
+    ) -> None:
+        """The whole sequence of the interrupted cleanup.
+
+        The deployment of v1, the replacement by v2, the commit of v2, the
+        interruption of the cleanup, the reconciliation and the next
+        replacement by v3 have to end with a rollback that restores v2:
+        the immediately previous committed version. A rollback that
+        restored v1 would lose the last known-good deployment.
+        """
+        # The deployment of the first engine.
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine")
+        self.write_engine(self.engine, "v1")
+        self.helper.write_transaction(self.preserve, "built", kind="fresh")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The replacement by v2.
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "v2")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The cleanup of the recovery copy is interrupted.
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v1"
+        )
+        # The next deployment starts and reconciles the leftover.
+        self.helper.reconcile(self.preserve, self.engine, "engine")
+        plan = self.helper.plan_build(self.preserve, self.engine, "engine")
+        self.assertTrue(plan["build_allowed"])
+        self.assertEqual(plan["transaction_kind"], "replacement")
+        preserved = self.helper.preserve(
+            self.preserve, self.engine, "engine", approve=True
+        )
+        self.assertTrue(preserved["ok"])
+        # The next replacement fails and the rollback runs.
+        self.write_engine(self.engine, "v3")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        self.assertTrue(restored["ok"])
+        self.assertTrue(restored["identity_verified"])
+        # The engine that comes back is the immediately previous
+        # committed version, and not the one before it.
+        self.assertEqual(
+            self.engine_body(self.engine), "#!/bin/sh\necho v2"
+        )
+
+    def test_the_reconciliation_refuses_a_guest_whose_engine_changed(self) -> None:
+        """The reconciliation does not touch a copy it cannot verify.
+
+        The engine in place has to be the engine that the record
+        committed. A guest whose engine changed behind the back of the
+        record is an unknown state, and the recovery copy is the only
+        remaining evidence of the previous deployment.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The engine changes behind the back of the record.
+        self.write_engine(self.engine, "tampered")
+
+        reconciled = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertFalse(reconciled["ok"])
+        self.assertEqual(reconciled["action"], "refused")
+        # The recovery copy is untouched.
+        self.assertTrue((self.preserve / "engine" / "strata-poly").is_file())
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho old"
+        )
+
+    def test_the_reconciliation_is_idempotent(self) -> None:
+        """A reconciliation that has nothing to do changes nothing."""
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "v2")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        first = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(first["changed"])
+        second = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(second["ok"])
+        self.assertFalse(second["changed"])
+        self.assertEqual(second["action"], "nothing_to_reconcile")
+
+    def test_the_removal_refuses_an_uncommitted_deployment(self) -> None:
+        """The removal never manufactures a commit.
+
+        The removal of the recovery copy is the irreversible boundary of
+        the deployment. A removal that wrote the ``activated`` record by
+        itself destroyed the rollback target of a deployment that nobody
+        verified, and it recorded an engine that nobody proved.
+        """
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        # No commit: the deployment was never verified.
+
+        removed = self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        self.assertFalse(removed["ok"])
+        self.assertEqual(removed["action"], "refused")
+        # The recovery copy is still there and no commit was recorded.
+        self.assertTrue((self.preserve / "engine" / "strata-poly").is_file())
+        self.assertEqual(
+            self.helper.read_transaction(self.preserve)["phase"], "built"
+        )
+        self.assertEqual(
+            self.helper.classify(self.preserve, self.engine, "engine")[
+                "deployment_state"
+            ],
+            "replacement",
+        )
+
+    def test_the_removal_refuses_a_record_that_does_not_match_the_engine(self) -> None:
+        """The removal needs an identity-matching committed record."""
+        self.write_engine(self.engine, "old")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "new")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The engine changes behind the back of the record.
+        self.write_engine(self.engine, "tampered")
+
+        removed = self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        self.assertFalse(removed["ok"])
+        self.assertEqual(removed["action"], "refused")
+        self.assertTrue((self.preserve / "engine" / "strata-poly").is_file())
+
+    def test_the_removal_of_a_missing_copy_never_writes_a_record(self) -> None:
+        """The absence of a recovery copy commits nothing."""
+        self.write_engine(self.engine, "old")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        removed = self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        self.assertTrue(removed["ok"])
+        self.assertEqual(removed["action"], "nothing_to_remove")
+        self.assertFalse(removed["changed"])
+        self.assertEqual(
+            self.helper.read_transaction(self.preserve)["phase"], "built"
+        )
+
+    def test_an_orphan_recovery_copy_is_not_a_rollback_target(self) -> None:
+        """A recovery copy without a recorded identity is not a target.
+
+        Merely having an executable in the preservation directory does
+        not establish a *verifiable* rollback target: the restoration
+        refuses a copy whose recorded identity is missing. The
+        deployment therefore cannot begin a replacement on the strength
+        of it.
+        """
+        self.write_engine(self.engine, "new")
+        self.write_engine(self.preserve / "engine", "old")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["deployment_state"], "unknown")
+        self.assertFalse(state["rollback_available"])
+        self.assertFalse(state["rollback_target_verified"])
+        self.assertEqual(state["preserved_identity"], "")
+
+    def test_the_orphan_recovery_copy_is_refused_by_the_restoration(self) -> None:
+        """The restoration of an orphan copy changes nothing."""
+        self.write_engine(self.engine, "new")
+        self.write_engine(self.preserve / "engine", "old")
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        self.assertFalse(restored["ok"])
+        self.assertTrue(restored.get("filesystem_untouched"))
+        # The engine in place is the one of the failed attempt and the
+        # recovery copy is still there.
+        self.assertEqual(
+            self.engine_body(self.engine), "#!/bin/sh\necho new"
+        )
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho old"
+        )
+
+    def test_a_recovery_copy_with_a_mismatched_identity_is_not_a_target(self) -> None:
+        """The recorded identity has to match the bytes of the copy."""
+        self.write_engine(self.engine, "new")
+        self.write_engine(self.preserve / "engine", "old")
+        self.helper.write_preserved_identity(self.preserve, "strata-poly:0000")
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertFalse(state["rollback_available"])
+        self.assertFalse(state["rollback_target_verified"])
+
+    def test_the_adoption_refuses_to_overwrite_a_corrupted_record(self) -> None:
+        """A record that cannot be parsed is evidence, not an absence.
+
+        The interrupted write of a record is the very evidence of the
+        interruption. The adoption preserves it for a forensic
+        inspection instead of overwriting it.
+        """
+        self.write_engine(self.engine, "old")
+        record = self.preserve / "transaction.json"
+        record.write_text("{TRUNCATED JSON", encoding="utf-8")
+
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["transaction_status"], "invalid")
+        self.assertTrue(state["transaction_invalid"])
+        self.assertEqual(state["deployment_state"], "unknown")
+
+        adopted = self.helper.adopt(self.preserve, self.engine, "engine")
+        self.assertFalse(adopted["ok"])
+        self.assertEqual(adopted["action"], "refused")
+        # The evidence is still there, byte for byte.
+        self.assertEqual(
+            record.read_text(encoding="utf-8"), "{TRUNCATED JSON"
+        )
+
+    def test_the_status_of_the_record_tells_absence_from_corruption(self) -> None:
+        """The three situations of a record are told apart."""
+        self.assertEqual(self.helper.transaction_status(self.preserve), "absent")
+        (self.preserve / "transaction.json").write_text(
+            "{TRUNCATED JSON", encoding="utf-8"
+        )
+        self.assertEqual(self.helper.transaction_status(self.preserve), "invalid")
+        self.helper.write_transaction(self.preserve, "built", kind="fresh")
+        self.assertEqual(self.helper.transaction_status(self.preserve), "valid")
+
+    def test_the_commit_is_idempotent(self) -> None:
+        """A repeated commit does not rewrite the record.
+
+        A clean repeat run of a successful deployment must not report a
+        change without a deployment change.
+        """
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine")
+        self.write_engine(self.engine, "v1")
+        self.helper.write_transaction(self.preserve, "built", kind="fresh")
+        first = self.helper.commit(self.preserve, self.engine, "engine")
+        self.assertEqual(first["action"], "committed")
+        self.assertTrue(first["changed"])
+
+        record = self.preserve / "transaction.json"
+        before = record.read_bytes()
+        stamp = record.stat().st_mtime_ns
+        second = self.helper.commit(self.preserve, self.engine, "engine")
+        self.assertTrue(second["ok"])
+        self.assertEqual(second["action"], "already_committed")
+        self.assertFalse(second["changed"])
+        # The record was not touched at all.
+        self.assertEqual(record.read_bytes(), before)
+        self.assertEqual(record.stat().st_mtime_ns, stamp)
+
+    def test_the_commit_of_a_new_engine_still_writes_the_record(self) -> None:
+        """The idempotency does not swallow a real commit."""
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine")
+        self.write_engine(self.engine, "v1")
+        self.helper.write_transaction(self.preserve, "built", kind="fresh")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # A replacement: the engine that runs is moved aside and a new
+        # engine is built and committed. The record is rewritten.
+        self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "v2")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        committed = self.helper.commit(self.preserve, self.engine, "engine")
+        self.assertEqual(committed["action"], "committed")
+        self.assertTrue(committed["changed"])
+        self.assertEqual(
+            self.helper.read_transaction(self.preserve)["prior_identity"],
+            self.helper.engine_identity(self.engine)["identity"],
+        )
+
+    def test_the_restoration_refuses_a_stale_generation(self) -> None:
+        """A rollback never restores an engine that was superseded.
+
+        The commit of a deployment and the removal of its recovery copy
+        are two separate operations, and an interruption between them
+        leaves a committed deployment that still carries the recovery
+        copy of the engine that it replaced. Restoring that copy would
+        bring back an engine that was already superseded, and the last
+        known-good deployment would be lost.
+
+        The restoration therefore refuses it even when the
+        reconciliation was not run: the refusal is at the point of
+        destruction, and it leaves both engine directories untouched.
+        """
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "v2")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+        # The cleanup is interrupted: the recovery copy of v1 is still
+        # there and the record says that v2 was committed.
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertTrue(state["cleanup_pending"])
+
+        before = sorted(
+            str(path.relative_to(self.directory))
+            for path in self.directory.rglob("*")
+            if path.is_file()
+        )
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        after = sorted(
+            str(path.relative_to(self.directory))
+            for path in self.directory.rglob("*")
+            if path.is_file()
+        )
+        self.assertFalse(restored["ok"])
+        self.assertFalse(restored["identity_verified"])
+        self.assertTrue(restored.get("filesystem_untouched"))
+        self.assertEqual(before, after)
+        self.assertIn("not the rollback target", restored["error"])
+        # The engine in place is the committed one and the recovery copy
+        # is the stale one: nothing was moved.
+        self.assertEqual(
+            self.engine_body(self.engine), "#!/bin/sh\necho v2"
+        )
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v1"
+        )
+
+    def test_the_reconciliation_makes_the_restoration_possible_again(self) -> None:
+        """The reconciliation resolves the stale generation.
+
+        The reconciliation replaces the stale recovery copy with a copy
+        of the committed engine, and the restoration of that copy is
+        then the restoration of the engine that the next replacement
+        replaces.
+        """
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "v2")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+
+        reconciled = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(reconciled["ok"])
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v2"
+        )
+        # The next replacement fails and the rollback restores the
+        # committed engine.
+        self.write_engine(self.engine, "v3")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        restored = self.helper.restore(self.preserve, self.engine, "engine")
+        self.assertTrue(restored["ok"])
+        self.assertEqual(
+            self.engine_body(self.engine), "#!/bin/sh\necho v2"
+        )
+
+    def test_the_reconciliation_is_available_on_the_command_line(self) -> None:
+        """The reconciliation is an operation of the helper."""
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(self.HELPER),
+                "reconcile",
+                "--preserve-dir",
+                str(self.preserve),
+                "--engine-dir",
+                str(self.engine),
+                "--preserved-name",
+                "engine",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        # There is nothing to reconcile, and that is not a failure.
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = json.loads(completed.stdout.strip() or "{}")
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["action"], "nothing_to_reconcile")
+
+
+class InterruptedReconciliationTests(unittest.TestCase):
+    """An interrupted reconciliation never destroys a recovery artifact.
+
+    Three counterexamples of the reconciliation broke that invariant, and
+    the tests of this class are their reproductions:
+
+    * a guest that carried a truncated record and no engine at all was
+      resolved as a *fresh installation* by the filesystem alone, and the
+      ordinary build path overwrote the truncated record with a valid one;
+    * a failed copy left a partially populated directory at the path of
+      the recovery copy, and the retry deleted the recovery copy of the
+      earlier generation to make room for its own attempt;
+    * a copy that carried other bytes was recorded as the committed
+      engine without its digest ever being measured.
+
+    The negative control is part of the class: a suite that stays green
+    when the helper is broken proves nothing, so the mutation of the
+    helper is exercised and has to turn the tests red.
+    """
+
+    HELPER = ROOT / "roles" / "polystrata" / "files" / "engine_preserve.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_engine_preserve", cls.HELPER
+        )
+        assert spec and spec.loader
+        cls.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.helper)
+
+    def setUp(self) -> None:
+        self.directory = Path(tempfile.mkdtemp(prefix="polystrata-reconcile-"))
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.preserve = self.directory / "preserve"
+        self.engine = self.directory / "install" / "engine-poly"
+        self.preserve.mkdir(parents=True, exist_ok=True)
+        self.engine.mkdir(parents=True, exist_ok=True)
+
+    def write_engine(self, directory: Path, body: str) -> Path:
+        """Write an executable engine into a directory."""
+        directory.mkdir(parents=True, exist_ok=True)
+        executable = directory / "strata-poly"
+        executable.write_text(f"#!/bin/sh\necho {body}\n", encoding="utf-8")
+        executable.chmod(0o755)
+        return executable
+
+    def engine_body(self, directory: Path) -> str:
+        """Return the body that the engine of a directory carries."""
+        return (directory / "strata-poly").read_text(encoding="utf-8").strip()
+
+    def deploy_v1_and_v2(self) -> None:
+        """Leave the guest in the state of an interrupted cleanup.
+
+        The engine that runs is the committed v2, and the recovery copy
+        is the intact v1 of the generation before it.
+        """
+        self.write_engine(self.engine, "v1")
+        self.helper.preserve(self.preserve, self.engine, "engine", approve=True)
+        self.write_engine(self.engine, "v2")
+        self.helper.write_transaction(self.preserve, "built", kind="replacement")
+        self.helper.commit(self.preserve, self.engine, "engine")
+
+    def test_an_invalid_record_is_never_resolved_by_the_filesystem(self) -> None:
+        """A truncated record is not a fresh installation.
+
+        The record is the authority on the state of the deployment, and a
+        record that cannot be parsed is the evidence of an interrupted
+        write. The resolution therefore has to be an *unknown* one even
+        when the filesystem says that the guest has no engine at all:
+        the fresh installation was the fallback that let the ordinary
+        build path overwrite the evidence.
+        """
+        record = self.preserve / "transaction.json"
+        record.write_text("{TRUNCATED", encoding="utf-8")
+
+        state = self.helper.classify(self.preserve, self.engine, "engine")
+        self.assertEqual(state["transaction_status"], "invalid")
+        self.assertTrue(state["transaction_invalid"])
+        self.assertEqual(state["deployment_state"], "unknown")
+
+    def test_the_build_refuses_a_guest_that_carries_an_invalid_record(self) -> None:
+        """The plan of the build does not launder an invalid record."""
+        (self.preserve / "transaction.json").write_text(
+            "{TRUNCATED", encoding="utf-8"
+        )
+        plan = self.helper.plan_build(self.preserve, self.engine, "engine")
+        self.assertEqual(plan["build_state"], "unknown")
+        self.assertFalse(plan["build_allowed"])
+        self.assertTrue(plan["build_requires_approval"])
+
+    def test_the_preservation_leaves_an_invalid_record_byte_identical(self) -> None:
+        """The ordinary build path does not overwrite the evidence.
+
+        The adoption refused to overwrite a corrupted record, and the
+        ordinary build path still did: the resolution of a guest that
+        carries a truncated record and no engine at all was a *fresh
+        installation*, and the preservation wrote a valid record over
+        the truncated one.
+        """
+        record = self.preserve / "transaction.json"
+        record.write_text("{TRUNCATED", encoding="utf-8")
+
+        preserved = self.helper.preserve(self.preserve, self.engine, "engine")
+        self.assertFalse(preserved["ok"])
+        self.assertEqual(preserved["action"], "refused")
+        # The evidence is still there, byte for byte.
+        self.assertEqual(record.read_bytes(), b"{TRUNCATED")
+
+    def test_an_approved_preservation_does_not_overwrite_an_invalid_record(
+        self,
+    ) -> None:
+        """The approval of the operator does not license the destruction.
+
+        The approval answers the question of the *replacement* of an
+        engine that no record explains. It does not answer the question
+        of the *evidence*: a truncated record has to be inspected before
+        it is replaced by a valid one.
+        """
+        record = self.preserve / "transaction.json"
+        record.write_text("{TRUNCATED", encoding="utf-8")
+
+        preserved = self.helper.preserve(
+            self.preserve, self.engine, "engine", approve=True
+        )
+        self.assertFalse(preserved["ok"])
+        self.assertEqual(preserved["action"], "refused")
+        self.assertEqual(record.read_bytes(), b"{TRUNCATED")
+
+    def test_a_failed_copy_leaves_the_recovery_copy_intact(self) -> None:
+        """A copy that fails does not cost the recovery copy.
+
+        The copy of a tree can leave a partially populated destination
+        behind when it fails. The recovery copy was therefore staged
+        into a directory of its own, so that the partial destination
+        could never be mistaken for the recovery copy.
+        """
+        self.deploy_v1_and_v2()
+        calls: list[str] = []
+        self.failing_copytree(calls)
+
+        reconciled = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertFalse(reconciled["ok"])
+        self.assertEqual(reconciled["action"], "failed")
+        # The recovery copy is the intact v1 of the earlier generation.
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v1"
+        )
+        # The engine that runs was not touched.
+        self.assertEqual(self.engine_body(self.engine), "#!/bin/sh\necho v2")
+        # The copy was staged into a directory of its own.
+        self.assertTrue(reconciled["staging_dir"])
+        self.assertNotEqual(
+            Path(reconciled["staging_dir"]), self.preserve / "engine"
+        )
+
+    def test_repeated_failures_never_destroy_the_recovery_copy(self) -> None:
+        """A retry stages into a directory of its own.
+
+        The reconciliation deleted the recovery copy of the earlier
+        generation to make room for its own attempt, and the second
+        failure therefore destroyed the only intact copy that was left.
+        """
+        self.deploy_v1_and_v2()
+        calls: list[str] = []
+        self.failing_copytree(calls)
+
+        for _ in range(3):
+            reconciled = self.helper.reconcile(
+                self.preserve, self.engine, "engine"
+            )
+            self.assertFalse(reconciled["ok"])
+            self.assertEqual(reconciled["action"], "failed")
+            # The recovery copy is the intact v1 of the earlier
+            # generation, after every attempt.
+            self.assertEqual(
+                self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v1"
+            )
+            self.assertEqual(
+                self.engine_body(self.engine), "#!/bin/sh\necho v2"
+            )
+        # Every attempt staged into a directory of its own.
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(set(calls)), 3)
+
+    def test_the_reconciliation_verifies_the_identity_of_the_copy(self) -> None:
+        """A copy that carries other bytes is not the committed engine.
+
+        The reconciliation wrote the identity that the record carried
+        and derived its success from the executability of the copy. The
+        digest of the copy was never measured, so a copy of another
+        engine was certified as the committed one.
+        """
+        self.deploy_v1_and_v2()
+        committed = self.helper.read_transaction(self.preserve)["prior_identity"]
+        real_copytree = self.helper.shutil.copytree
+
+        def wrong_copytree(source, destination, **kwargs):
+            real_copytree(source, destination, **kwargs)
+            executable = Path(destination) / "strata-poly"
+            executable.write_text("#!/bin/sh\necho wrong\n", encoding="utf-8")
+            executable.chmod(0o755)
+
+        self.helper.shutil.copytree = wrong_copytree
+        reconciled = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.helper.shutil.copytree = real_copytree
+
+        self.assertFalse(reconciled["ok"])
+        self.assertEqual(reconciled["action"], "refused")
+        # The recovery copy and its recorded identity were not touched.
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v1"
+        )
+        self.assertNotEqual(
+            self.helper.engine_identity(self.preserve / "engine")["identity"],
+            committed,
+        )
+        self.assertEqual(
+            self.helper.read_preserved_identity(self.preserve),
+            self.helper.engine_identity(self.preserve / "engine")["identity"],
+        )
+
+    def test_a_successful_reconciliation_converges(self) -> None:
+        """The reconciliation still does what it is for.
+
+        The fix has to keep the operation that resolves the stale
+        generation: the recovery copy becomes the committed engine, the
+        engine that runs is not touched, and a repeated reconciliation
+        changes nothing.
+        """
+        self.deploy_v1_and_v2()
+        committed = self.helper.read_transaction(self.preserve)["prior_identity"]
+
+        reconciled = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(reconciled["ok"])
+        self.assertEqual(reconciled["action"], "reconciled")
+        self.assertTrue(reconciled["changed"])
+        # The recovery copy is now the committed engine.
+        self.assertEqual(
+            self.engine_body(self.preserve / "engine"), "#!/bin/sh\necho v2"
+        )
+        self.assertEqual(
+            self.helper.engine_identity(self.preserve / "engine")["identity"],
+            committed,
+        )
+        # The engine that runs was not touched.
+        self.assertEqual(self.engine_body(self.engine), "#!/bin/sh\necho v2")
+        self.assertFalse(reconciled["cleanup_pending"])
+        # The next reconciliation has nothing to do.
+        second = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(second["ok"])
+        self.assertFalse(second["changed"])
+        self.assertEqual(second["action"], "nothing_to_reconcile")
+
+    def test_the_reconciliation_keeps_the_retired_generation(self) -> None:
+        """The superseded copy is retired and not destroyed.
+
+        The retired copy is the evidence of the generation before the
+        committed one. It is not the recovery copy any more, but a
+        reconciliation that failed halfway has to leave the guest with
+        every artifact that it had.
+        """
+        self.deploy_v1_and_v2()
+        reconciled = self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(reconciled["ok"])
+        retired = Path(reconciled["retired_dir"])
+        self.assertTrue(retired.is_dir())
+        self.assertEqual(self.engine_body(retired), "#!/bin/sh\necho v1")
+
+    def test_the_cleanup_removes_the_leftovers_of_the_reconciliations(self) -> None:
+        """The leftovers of the reconciliations go with the recovery copy.
+
+        A failed reconciliation leaves a staging directory behind and a
+        succeeded one leaves a retired directory behind. They are not
+        recovery copies, and the removal of the recovery copy is the
+        irreversible boundary of the deployment at which they may go.
+        """
+        self.deploy_v1_and_v2()
+        calls: list[str] = []
+        self.failing_copytree(calls)
+        self.helper.reconcile(self.preserve, self.engine, "engine")
+        self.assertTrue(list(self.preserve.glob("engine.staging-*")))
+        # The recovery copy and the committed identity are still in place.
+        removed = self.helper.remove_preserved(self.preserve, self.engine, "engine")
+        self.assertTrue(removed["ok"])
+        self.assertFalse(list(self.preserve.glob("engine.staging-*")))
+        self.assertFalse(list(self.preserve.glob("engine.retired-*")))
+
+    def test_a_negative_control_proves_that_the_test_can_fail(self) -> None:
+        """The suite is green only when the helper is correct.
+
+        A regression test that cannot fail proves nothing. The helper is
+        therefore broken on purpose, in the way that the reported
+        counterexample broke it, and the resolution of the broken helper
+        has to differ from the resolution of the correct one.
+        """
+        source = self.HELPER.read_text(encoding="utf-8")
+        broken = source.replace(
+            "    if record_invalid:\n",
+            "    if False:\n",
+            1,
+        )
+        self.assertNotEqual(source, broken)
+
+        broken_path = self.directory / "broken_engine_preserve.py"
+        broken_path.write_text(broken, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_engine_preserve_broken", broken_path
+        )
+        assert spec and spec.loader
+        broken_helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(broken_helper)
+
+        record = self.preserve / "transaction.json"
+        record.write_text("{TRUNCATED", encoding="utf-8")
+        state = broken_helper.classify(self.preserve, self.engine, "engine")
+        # The broken helper reads the guest as a fresh installation, and
+        # the test above would therefore have failed.
+        self.assertEqual(state["deployment_state"], "fresh_installation")
+
+    def failing_copytree(self, calls: list[str]) -> None:
+        """Make every copy of a tree fail and leave a partial directory.
+
+        The copy of a tree can leave a partially populated destination
+        behind when it fails, and the partial destination is what made
+        the restoration of the stale copy impossible.
+        """
+        real_copytree = self.helper.shutil.copytree
+
+        def copytree(source, destination, **kwargs):
+            calls.append(str(destination))
+            Path(destination).mkdir(parents=True, exist_ok=True)
+            (Path(destination) / "strata-poly").write_text(
+                "#!/bin/sh\necho partial\n", encoding="utf-8"
+            )
+            raise OSError("injected copy failure")
+
+        self.helper.shutil.copytree = copytree
+        self.addCleanup(setattr, self.helper.shutil, "copytree", real_copytree)
+
+
+class AcceptanceRunnerTests(unittest.TestCase):
+    """The acceptance runner has to be honest about what it did.
+
+    A runner that reports a pass for a run that never happened turns the
+    acceptance into a green gate that proves nothing. The contract is
+    therefore checked here, so that a change of the runner cannot make
+    it weaker without a test failing.
+    """
+
+    RUNNER = ROOT / "tests" / "acceptance" / "run_engine_transaction.py"
+    ACCEPTANCE = ROOT / "tests" / "acceptance"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_acceptance_runner", cls.RUNNER
+        )
+        assert spec and spec.loader
+        cls.runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.runner)
+
+    def test_a_skipped_acceptance_is_not_a_pass(self) -> None:
+        """A missing Ansible installation is NOT_EXECUTED, not a success."""
+        self.assertNotEqual(self.runner.EXIT_NOT_EXECUTED, 0)
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("NOT_EXECUTED", source)
+        self.assertIn("return EXIT_NOT_EXECUTED", source)
+
+    def test_the_transcripts_are_retained_on_request(self) -> None:
+        """The actual execution has to be available for an audit."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("POLYSTRATA_KEEP_TRANSCRIPTS", source)
+        self.assertIn("POLYSTRATA_TRANSCRIPT_DIR", source)
+
+    def test_the_acceptance_covers_both_transactions(self) -> None:
+        """The build and the activation are two different transactions."""
+        plays = {path.name for path in self.ACCEPTANCE.glob("*.yml")}
+        self.assertIn("engine_transaction.yml", plays)
+        self.assertIn("activation_transaction.yml", plays)
+
+    def test_the_activation_acceptance_includes_the_real_role(self) -> None:
+        """The acceptance has to run the task file that is deployed."""
+        play = (self.ACCEPTANCE / "activation_transaction.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("roles/polystrata_service/tasks/main.yml", play)
+        self.assertNotIn("copy:\n", play.split("include_tasks")[0].split("tasks:")[0])
+
+    def test_the_fake_api_refuses_an_unauthenticated_request(self) -> None:
+        """The acceptance proves that the API really demands the key."""
+        source = (self.ACCEPTANCE / "fake_api.py").read_text(encoding="utf-8")
+        self.assertIn("401", source)
+        self.assertIn("Bearer", source)
+
+    def test_the_task_outcomes_are_parsed_from_the_transcript(self) -> None:
+        """A task banner says that a task was attempted, and not that it worked.
+
+        Ansible's block semantics make that difference decisive: an outer
+        ``rescue`` can recover an inner failure and let the execution
+        continue, so the presence of a name in the transcript proves
+        nothing about the outcome of the task.
+        """
+        transcript = (
+            "TASK [A task that changed] **********************************\n"
+            "changed: [localhost] => {}\n"
+            "TASK [A task that failed] ***********************************\n"
+            "fatal: [localhost]: FAILED! => {}\n"
+            "TASK [A task that was fine] **********************************\n"
+            "ok: [localhost] => {}\n"
+        )
+        outcomes = self.runner.parse_task_outcomes(transcript)
+        self.assertEqual(outcomes["A task that changed"]["status"], "changed")
+        self.assertEqual(outcomes["A task that failed"]["status"], "failed")
+        self.assertEqual(outcomes["A task that was fine"]["status"], "ok")
+
+    def test_a_task_without_an_outcome_is_skipped(self) -> None:
+        """A task that was skipped carries no outcome banner."""
+        transcript = "TASK [A skipped task] **********************************\n"
+        outcomes = self.runner.parse_task_outcomes(transcript)
+        self.assertEqual(outcomes["A skipped task"]["status"], "skipped")
+
+    def test_the_exit_status_of_a_play_is_preserved(self) -> None:
+        """A play that failed silently is only visible in its exit status."""
+        result = self.runner.PlaybookResult(2, "PLAY RECAP\nlocalhost: failed=1\n")
+        self.assertEqual(result.returncode, 2)
+
+    def test_the_acceptance_asserts_on_task_outcomes(self) -> None:
+        """The checks are made on the outcome of a task, and not on its name."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("check_task(", source)
+        self.assertIn("status_of(", source)
+        self.assertIn("succeeded(", source)
+        self.assertIn("failed(", source)
+
+    def test_the_acceptance_asserts_on_the_live_answer_of_the_service(self) -> None:
+        """The rollback is proved on the answer of the running service."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("api.health()", source)
+        self.assertIn("api.completion(", source)
+
+    def test_the_systemd_shim_switches_the_model_only_after_a_rollback(self) -> None:
+        """The simulated service really comes back up on the previous model.
+
+        Without this, the fake API keeps answering with the new model
+        after the rollback, and the acceptance cannot tell a rollback
+        that worked from one that restored nothing.
+        """
+        shim = (self.ACCEPTANCE / "library_shim" / "systemctl").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("POLYSTRATA_ACCEPTANCE_API_CONTROL", shim)
+        self.assertIn("POLYSTRATA_ACCEPTANCE_PREVIOUS_UNIT", shim)
+        self.assertIn("POLYSTRATA_ACCEPTANCE_PREVIOUS_ENGINE", shim)
+        self.assertIn("POLYSTRATA_ACCEPTANCE_NEW_MODEL", shim)
+        self.assertIn("old-model", shim)
+        self.assertIn('"$new_model"', shim)
+
+    def test_the_acceptance_carries_negative_controls(self) -> None:
+        """A suite that stays green when the rollback is broken proves nothing."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("NEGATIVE_CONTROLS", source)
+        names = {name for name, _ in self.runner.NEGATIVE_CONTROLS}
+        self.assertIn("no-service-restart", names)
+        self.assertIn("wrong-unit", names)
+        self.assertIn("invalid-completion", names)
+
+    def test_the_acceptance_exercises_the_fresh_build(self) -> None:
+        """A fresh installation has to build its first engine."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("fresh-build", source)
+        self.assertIn("Build the selected PolyStrata engine", source)
+
+    def test_the_acceptance_exercises_the_interrupted_upgrade(self) -> None:
+        """An interrupted upgrade has to halt the deployment."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("interrupted-upgrade", source)
+        self.assertIn(
+            "Require the state of the deployment to be observed", source
+        )
+
+
+class LifecycleAcceptanceRunnerTests(unittest.TestCase):
+    """The lifecycle acceptance has to exercise both roles together.
+
+    The acceptance of the two transactions separately could not see a
+    broken lifecycle between them: each of them started from a guest
+    that it had prepared itself, and none of them read the state that
+    the other one had left behind. The lifecycle acceptance runs the
+    two roles *sequentially* against one guest that keeps its state
+    between the runs, and its contract is checked here so that a change
+    of the runner cannot make it weaker without a test failing.
+    """
+
+    RUNNER = ROOT / "tests" / "acceptance" / "run_lifecycle_transaction.py"
+    PLAY = ROOT / "tests" / "acceptance" / "lifecycle_transaction.yml"
+    ACCEPTANCE = ROOT / "tests" / "acceptance"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_lifecycle_runner", cls.RUNNER
+        )
+        assert spec and spec.loader
+        cls.runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.runner)
+
+    def test_a_skipped_acceptance_is_not_a_pass(self) -> None:
+        """A missing Ansible installation is NOT_EXECUTED, not a success."""
+        self.assertNotEqual(self.runner.EXIT_NOT_EXECUTED, 0)
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("NOT_EXECUTED", source)
+        self.assertIn("return EXIT_NOT_EXECUTED", source)
+
+    def test_the_lifecycle_play_runs_both_roles(self) -> None:
+        """The play has to include the real task files of both roles."""
+        source = self.PLAY.read_text(encoding="utf-8")
+        self.assertIn("roles/polystrata/tasks/engine_transaction.yml", source)
+        self.assertIn("roles/polystrata_service/tasks/main.yml", source)
+
+    def test_the_lifecycle_play_keeps_the_guest_of_the_earlier_role(self) -> None:
+        """The two roles have to run against one guest, in order.
+
+        The play includes the build transaction first and the activation
+        second, and it does not reset the guest in between: the state
+        that the build leaves behind is the state that the activation
+        reads.
+        """
+        source = self.PLAY.read_text(encoding="utf-8")
+        build = source.index("roles/polystrata/tasks/engine_transaction.yml")
+        activation = source.index("roles/polystrata_service/tasks/main.yml")
+        self.assertLess(build, activation)
+        # The guest is not rebuilt between the two roles.
+        self.assertNotIn("state: absent", source)
+
+    def test_the_acceptance_exercises_the_fresh_installation(self) -> None:
+        """A first engine has to reach the activation."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("the fresh installation was accepted by the activation", source)
+        self.assertIn("fresh_installation", source)
+
+    def test_the_acceptance_exercises_the_replacement(self) -> None:
+        """A replacement has to reach the activation."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("the replacement was accepted by the activation", source)
+
+    def test_the_acceptance_exercises_the_run_after_the_cleanup(self) -> None:
+        """The run after the cleanup has to find an unchanged deployment."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("post-cleanup", source)
+        self.assertIn("the committed guest is classified as unchanged", source)
+        self.assertIn(
+            "the record of the committed deployment survived the cleanup", source
+        )
+
+    def test_the_acceptance_exercises_the_interrupted_preservation(self) -> None:
+        """A missing identity has to stop the deployment before it moves.
+
+        The recovery copy of an interrupted preservation cannot be
+        verified, and a deployment that replaces the engine without a
+        way back to a working engine has to be refused. The acceptance
+        has to observe the refusal and the survival of the copy.
+        """
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("interrupted-preservation", source)
+        self.assertIn(
+            "the activation without a verifiable recovery copy was refused", source
+        )
+        self.assertIn(
+            "the refused activation left the recovery copy in place", source
+        )
+
+    def test_the_acceptance_has_a_negative_control_for_every_defect(self) -> None:
+        """Every mutation of the lifecycle has to turn the acceptance red."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("cleanup-deletes-the-record", source)
+        self.assertIn("build-hides-the-kind", source)
+        self.assertIn("restore-without-an-identity", source)
+
+    def test_the_acceptance_exercises_the_interrupted_cleanup(self) -> None:
+        """The leftover of an interrupted cleanup has to be reconciled.
+
+        The commit of a deployment and the removal of its recovery copy
+        are two separate operations, and an interruption between them
+        leaves a committed deployment that still carries the recovery
+        copy of the engine that it replaced. The acceptance has to run
+        the whole sequence and to observe that the rollback restores the
+        engine that the record committed.
+        """
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("interrupted-cleanup", source)
+        self.assertIn(
+            "Reconcile an interrupted cleanup of the previous deployment", source
+        )
+        self.assertIn(
+            "the rollback restored the engine that the record committed", source
+        )
+        self.assertIn(
+            "the reconciliation made the committed engine the rollback target",
+            source,
+        )
+
+    def test_the_acceptance_has_a_negative_control_for_the_removal(self) -> None:
+        """A removal that manufactures a commit has to be refused."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("remove-commits-without-a-commit", source)
+        self.assertIn(
+            "the negative control 'remove-commits-without-a-commit' refused the removal",
+            source,
+        )
+
+    def test_the_acceptance_has_a_negative_control_for_the_orphan(self) -> None:
+        """An orphan recovery copy is not a rollback target."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("the-orphan-recovery-copy", source)
+        self.assertIn(
+            "the negative control 'the-orphan-recovery-copy' is unknown", source
+        )
+
+    def test_the_acceptance_exercises_the_unverifiable_recovery_copy(self) -> None:
+        """A recovery copy without an identity has to be refused."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("interrupted-preservation", source)
+        self.assertIn(
+            "Require a preserved engine as the rollback target of a replacement",
+            source,
+        )
+
+
+    def test_the_acceptance_asserts_on_task_outcomes(self) -> None:
+        """The assertions are made on the outcomes and not on the banners."""
+        source = self.RUNNER.read_text(encoding="utf-8")
+        self.assertIn("def check_task", source)
+        self.assertIn("result.status_of(task)", source)
+        self.assertIn(".returncode", source)
+        self.assertIn(".succeeded(", source)
+        self.assertIn(".attempted(", source)
 
 
 if __name__ == "__main__":

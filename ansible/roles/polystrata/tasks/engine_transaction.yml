@@ -1,0 +1,519 @@
+---
+# The build of the selected engine and its proof are one transaction.
+#
+# The file is a task file of its own, so that the transaction can be
+# exercised on its own: the acceptance play includes this file and
+# injects a failure into the build, which is the failure that the
+# rollback has to survive. The role includes the very same file, so
+# what the acceptance proves is what the deployment runs.
+# The build and the proof of the new engine are one transaction. A failure
+# of either one restores the engine that runs now and starts the service
+# again, so that a failed build never leaves the guest without a working
+# inference service.
+- name: Build and prove the selected PolyStrata engine
+  block:
+    # The crash recovery of a cleanup that was interrupted.
+    #
+    # The commit of a deployment and the removal of its recovery copy
+    # are two separate operations, and an interruption between them
+    # leaves a committed deployment that still carries the recovery copy
+    # of the engine that it replaced. That leftover is *not* the
+    # rollback target of the next replacement: the engine that the
+    # record committed is, because that is the engine that this build
+    # is about to replace.
+    #
+    # A build that kept the stale copy would replace the committed
+    # engine and keep a two-generations-old engine as its rollback
+    # target, and the rollback of a failed activation would then restore
+    # an engine that was already superseded. The leftover is therefore
+    # reconciled *before* the plan of the build, and the reconciliation
+    # verifies the committed identity before it touches anything.
+    - name: Reconcile an interrupted cleanup of the previous deployment
+      ansible.builtin.command:
+        # The arguments are a list and not a command string, so that an
+        # argument cannot be split or swallowed by the shell that the
+        # string form would need.
+        argv:
+          - "{{ polystrata_install_dir }}/.venv/bin/python"
+          - "{{ polystrata_install_dir }}/engine_preserve.py"
+          - "reconcile"
+          - "--preserve-dir"
+          - "{{ polystrata_engine_preserve_dir }}"
+          - "--engine-dir"
+          - "{{ polystrata_selected_engine_dir }}"
+          - "--preserved-name"
+          - "{{ polystrata_engine_preserved_name }}"
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: false
+      register: polystrata_engine_reconcile
+      failed_when: false
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    # The reconciliation has to have succeeded before the build goes on.
+    # A refused reconciliation means that the engine in place is not the
+    # engine that the record committed, so the state of the deployment
+    # cannot be established, and the recovery copy is the only evidence
+    # that there was one.
+    - name: Require the reconciliation of the previous cleanup to have succeeded
+      ansible.builtin.assert:
+        that:
+          - >-
+            (polystrata_engine_reconcile.stdout | default('{}', true) | from_json)['ok']
+            | default(false) | bool
+        fail_msg: >-
+          The cleanup of the previous deployment was interrupted, and it could
+          not be reconciled: {{ polystrata_engine_reconcile.stdout | default('') }}
+          {{ polystrata_engine_reconcile.stderr | default('') }}
+          The recovery copy that the previous deployment left behind is the
+          rollback target of this build, and it is not the engine that the
+          record committed. The state of the deployment has to be established
+          by hand before the build may go ahead.
+        quiet: true
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    # The state that the build is about to act on is observed *before*
+    # anything is moved.
+    #
+    # The state decides whether the build may proceed without a rollback
+    # target. A fresh installation has no earlier engine, so there is
+    # nothing to roll back to and the build proceeds. A replacement has to
+    # have its rollback target, because the preserved engine is the only
+    # copy of the working engine.
+    #
+    # The question that the build asks is its own: it is about the engine
+    # that is in place *now*, before the move. It is not the question
+    # that the activation asks, which is whether the engine in place is
+    # really the engine that the previous run committed.
+    - name: Plan the build of the selected PolyStrata engine
+      ansible.builtin.command:
+        # The arguments are a list and not a command string, so that an
+        # optional argument cannot be split or swallowed by the shell
+        # that the string form would need.
+        argv:
+          - "{{ polystrata_install_dir }}/.venv/bin/python"
+          - "{{ polystrata_install_dir }}/engine_preserve.py"
+          - "plan"
+          - "--preserve-dir"
+          - "{{ polystrata_engine_preserve_dir }}"
+          - "--engine-dir"
+          - "{{ polystrata_selected_engine_dir }}"
+          - "--preserved-name"
+          - "{{ polystrata_engine_preserved_name }}"
+          - "{{ '--approve' if (polystrata_engine_approve_unknown_state | default(false) | bool) else omit }}"
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: false
+      register: polystrata_engine_transaction_state_raw
+      failed_when: false
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    - name: Record the plan of the build
+      ansible.builtin.set_fact:
+        polystrata_engine_transaction_state: >-
+          {{ (polystrata_engine_transaction_state_raw.stdout | default('{}', true) | from_json) }}
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    # The plan has to be buildable before anything is moved.
+    #
+    # The plan reads the same state that the activation reads, and it is
+    # the single authority on whether the build may go ahead. A guest
+    # whose state cannot be established is not a guest that the build
+    # may change: an executable at the expected path that no transaction
+    # record explains is what an interrupted upgrade leaves behind, and
+    # the build that went ahead with it would write a record that hides
+    # the ambiguity that the activation is supposed to halt on.
+    #
+    # The build is *not* refused here for a guest that carries a
+    # committed record and an engine: that is an unchanged deployment,
+    # and the build replaces the engine exactly like any other
+    # replacement. What is refused is the guest whose state is unknown,
+    # and the operator can approve that replacement explicitly with
+    # `polystrata_engine_approve_unknown_state`.
+    - name: Require the plan of the build to be buildable
+      ansible.builtin.assert:
+        that:
+          - polystrata_engine_transaction_state.build_allowed | default(false) | bool
+          - >-
+            not (polystrata_engine_transaction_state.build_requires_approval | default(false) | bool)
+            or polystrata_engine_approve_unknown_state | default(false) | bool
+        fail_msg: >-
+          The state of the deployment could not be established, so the build
+          is not started. The guest carries an executable at the expected
+          path that no transaction record explains, and that is exactly what
+          an interrupted upgrade leaves behind: the two cannot be told
+          apart by the filesystem alone. The plan of the helper was
+          {{ polystrata_engine_transaction_state_raw.stdout | default('') }}
+          The replacement has to be approved explicitly, with
+          `polystrata_engine_approve_unknown_state`, or the engine has to
+          be adopted explicitly with the `adopt` operation of the helper.
+        quiet: true
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    # The engine that runs now is moved aside under a name of its own.
+    # The running process holds its executable open, and a move does not
+    # change the inode, so the service keeps running against the engine
+    # it already has. The upstream procedure then builds a fresh engine
+    # into the directory of its own.
+    #
+    # The move is inside the transaction, so that a failure of the build
+    # restores it. It is also idempotent: a preservation directory that
+    # already holds an engine is left alone, so that an interrupted run
+    # never overwrites the recovery copy with a half-built engine.
+    - name: Move the engine that runs now aside
+      ansible.builtin.command:
+        # The arguments are a list and not a command string, so that the
+        # optional approval cannot be split or swallowed by the shell
+        # that the string form would need.
+        argv:
+          - "{{ polystrata_install_dir }}/.venv/bin/python"
+          - "{{ polystrata_install_dir }}/engine_preserve.py"
+          - "preserve"
+          - "--preserve-dir"
+          - "{{ polystrata_engine_preserve_dir }}"
+          - "--engine-dir"
+          - "{{ polystrata_selected_engine_dir }}"
+          - "--preserved-name"
+          - "{{ polystrata_engine_preserved_name }}"
+          - "{{ '--approve' if (polystrata_engine_transaction_state.build_requires_approval | default(false) | bool) else omit }}"
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: true
+      register: polystrata_engine_preserve
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    # The move has to have produced a preserved engine that is
+    # executable, otherwise there is no rollback target and the build
+    # must not start.
+    #
+    # The requirement is conditional, and the condition is the state of
+    # the deployment that the helper reported:
+    #
+    # * A *replacement* moved the engine that ran aside. The preserved
+    #   engine is the only copy of the working engine, and a failed build
+    #   could not be rolled back without it. The build must not start
+    #   when the rollback target is missing or unusable.
+    # * A *fresh installation* had no engine at all. There is nothing to
+    #   roll back to and nothing to pretend about, so the build proceeds
+    #   without a rollback target. An unconditional requirement would
+    #   refuse every fresh installation before it could compile its
+    #   first engine.
+    - name: Require a preserved engine that is executable
+      ansible.builtin.assert:
+        that:
+          - >-
+            (polystrata_engine_preserve.stdout | default('{}', true) | from_json)['preserved']
+            | default(false) | bool
+            or not (polystrata_engine_transaction_state.rollback_required | bool)
+        fail_msg: >-
+          The engine that runs now could not be preserved as a rollback target:
+          {{ polystrata_engine_preserve.stdout | default('') }}
+          {{ polystrata_engine_preserve.stderr | default('') }}
+          Without a preserved engine a failed build could not be rolled back,
+          so the build is not started.
+        quiet: true
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    # The upstream procedure compiles the engine for the card it finds. It
+    # is called with the selected family, so the engine that it builds is
+    # the one that runs the selected model.
+    - name: Build the selected PolyStrata engine
+      ansible.builtin.command:
+        cmd: >-
+          ./setup.sh
+          --yes
+          --family {{ polystrata_model_family }}
+          --model {{ polystrata_model_name }}
+          --cuda 12
+          --context {{ polystrata_model_context }}
+          --vision {{ polystrata_model_vision }}
+          --data-dir {{ polystrata_data_dir }}
+          --no-start
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      environment:
+        STRATA_CUDA: "12"
+        STRATA_EXPERIMENTAL_SM60: "1"
+        CUDA_HOME: "{{ polystrata_cuda_home }}"
+        PATH: "{{ ansible_env.PATH | polystrata_environment_path }}"
+      register: polystrata_engine_setup
+      changed_when: not polystrata_selected_engine_decision
+      timeout: "{{ polystrata_install_timeout }}"
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+    # The engine is proved by its own metadata and by its own binary. A
+    # build for another CUDA architecture does not pass: the compiled
+    # architectures must be exactly sm_61, the compute capability of the
+    # Tesla P40.
+    - name: Re-read the state of the selected PolyStrata engine
+      ansible.builtin.stat:
+        path: "{{ polystrata_selected_engine_executable }}"
+      register: polystrata_selected_engine_after
+      tags: [polystrata]
+
+    - name: Re-read the selected engine metadata
+      ansible.builtin.slurp:
+        src: "{{ polystrata_selected_engine_dir }}/BUILD.json"
+      register: polystrata_selected_engine_metadata_after_raw
+      tags: [polystrata]
+
+    - name: Validate the compiled selected PolyStrata engine
+      ansible.builtin.assert:
+        that:
+          - polystrata_selected_engine_after.stat.exists
+          - polystrata_selected_engine_after.stat.executable
+          - polystrata_selected_engine_metadata_after.source == 'local'
+          - polystrata_selected_engine_metadata_after.toolkit | int == 12
+          - 61 in (polystrata_selected_engine_metadata_after.archs | map('int') | list)
+          - >-
+            polystrata_selected_engine_metadata_after.src | default('')
+            == polystrata_engine_source_hash.stdout | trim
+        fail_msg: >-
+          The selected PolyStrata engine was not compiled for the Tesla P40 from
+          the pinned source. Its metadata must report a local build with the CUDA
+          12 toolkit and the architecture sm_61, its source fingerprint must be
+          the one of the pinned checkout, and the engine binary must exist and
+          be executable. A build for another CUDA architecture is not a
+          validation of the P40, and an engine that was compiled from another
+          revision of the source does not carry the pinned kernels.
+        quiet: true
+      vars:
+        polystrata_selected_engine_metadata_after: >-
+          {{ polystrata_selected_engine_metadata_after_raw.content | b64decode | from_json }}
+      tags: [polystrata]
+
+    # The engine must actually contain the Pascal code. `cuobjdump` lists
+    # the device code that the binary carries; the sm_61 code has to be
+    # there.
+    - name: List the device code that the selected PolyStrata engine carries
+      ansible.builtin.command:
+        cmd: >-
+          {{ polystrata_cuda_home }}/bin/cuobjdump --list-elf
+          {{ polystrata_selected_engine_executable }}
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: false
+      register: polystrata_selected_device_code
+      failed_when: false
+      tags: [polystrata]
+
+    - name: Require the sm_61 device code in the selected PolyStrata engine
+      ansible.builtin.assert:
+        that:
+          - polystrata_selected_device_code.rc == 0
+          - "'sm_61' in polystrata_selected_device_code.stdout"
+        fail_msg: >-
+          The selected PolyStrata engine carries no sm_61 device code, so the
+          Tesla P40 would find no kernel to run. The build must target the
+          compute capability of the card. cuobjdump output:
+          {{ polystrata_selected_device_code.stdout }}
+          {{ polystrata_selected_device_code.stderr | default('') }}
+        quiet: true
+      tags: [polystrata]
+
+    # The replacement is built and proved. The transaction records that
+    # phase, so that a later run knows that the engine in place is a
+    # replacement and that the preserved engine is still the rollback
+    # target. The record is the authority on the state of the deployment:
+    # without it, an interrupted upgrade would be indistinguishable from
+    # an unchanged deployment.
+    #
+    # The record carries the *kind* of the transaction as well, because
+    # the phase alone cannot tell a fresh installation from a replacement.
+    # A fresh installation has no preserved engine by definition, and a
+    # `built` phase without one would be read as an ambiguous state, so
+    # the activation of a first engine would be refused.
+    #
+    # The identity of the prior engine is passed only when there is one.
+    # A first installation has no prior engine to name, and an empty
+    # value that is passed as an argument collapses into a bare
+    # `--identity` flag, which stops the deployment at this very task
+    # even when the build and its proof have succeeded.
+    #
+    # The arguments are a list and not a command string, so that the
+    # optional identity cannot be split or swallowed by the shell that
+    # the string form would need.
+    - name: Record the built phase of the engine transaction
+      ansible.builtin.command:
+        argv:
+          - "{{ polystrata_install_dir }}/.venv/bin/python"
+          - "{{ polystrata_install_dir }}/engine_preserve.py"
+          - "phase"
+          - "--preserve-dir"
+          - "{{ polystrata_engine_preserve_dir }}"
+          - "--engine-dir"
+          - "{{ polystrata_selected_engine_dir }}"
+          - "--preserved-name"
+          - "{{ polystrata_engine_preserved_name }}"
+          - "--phase"
+          - "built"
+          - "--kind"
+          - "{{ polystrata_engine_transaction_state.transaction_kind | default('replacement') }}"
+          - "{{ '--identity' if (polystrata_engine_transaction_state.transaction_prior_identity | default('')) else omit }}"
+          - "{{ polystrata_engine_transaction_state.transaction_prior_identity
+              | default('')
+              if (polystrata_engine_transaction_state.transaction_prior_identity | default(''))
+              else omit }}"
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: true
+      register: polystrata_engine_phase_built
+      when: not polystrata_selected_engine_decision
+      tags: [polystrata]
+
+  # The build or the proof failed. The engine that runs now is put back in
+  # its place, the service is started again on it, and the failure is
+  # reported. This role never stopped the service, so the restored engine
+  # is the one the running process already had.
+  #
+  # The restoration is not allowed to fail silently. A suppressed error
+  # would let the cleanup below delete the only copy of the working
+  # engine, and the deployment would report a restoration that never
+  # happened. The helper therefore reports the failure in its own exit
+  # status, and the cleanup runs only after the restoration was verified.
+  #
+  # A *fresh installation* has nothing to restore: there was no engine to
+  # move aside, so there is no rollback target and no restoration to
+  # perform. The rescue still fails the deployment, because the build
+  # failed, but it does not pretend that it restored an engine that never
+  # existed.
+  rescue:
+    - name: Record the failure of the engine build
+      ansible.builtin.set_fact:
+        polystrata_engine_build_failure: >-
+          {{ polystrata_engine_build_failure | default({
+               'message': ansible_failed_result.msg | default('the engine build failed'),
+               'task': ansible_failed_task.name | default('')
+             }) }}
+      tags: [polystrata]
+
+    - name: Report the failure of the engine build
+      ansible.builtin.debug:
+        msg: >-
+          The engine of the selected model was not built:
+          {{ polystrata_engine_build_failure.message }}
+          (task: {{ polystrata_engine_build_failure.task }}).
+          {{ 'The engine that runs now is restored and the service is started again on it.'
+             if (polystrata_engine_transaction_state.rollback_required | default(false) | bool)
+             else 'There was no engine to restore: this is a fresh installation, so there is no rollback target.' }}
+      tags: [polystrata]
+
+    # The engine that runs now goes back into the place that the run
+    # configuration of the selected model names. The helper moves the
+    # engine of the failed attempt aside instead of deleting it, and it
+    # verifies that the restored engine is executable before it reports
+    # success.
+    #
+    # The failure of the restoration is not suppressed. A restoration that
+    # did not work is a worse outcome than a failed build, and it has to
+    # stop the deployment loudly instead of continuing as if nothing had
+    # happened.
+    - name: Restore the engine that runs now
+      ansible.builtin.command:
+        # The arguments are a list and not a command string, so that an
+        # argument can never be split or swallowed by the shell that the
+        # string form would need.
+        argv:
+          - "{{ polystrata_install_dir }}/.venv/bin/python"
+          - "{{ polystrata_install_dir }}/engine_preserve.py"
+          - "restore"
+          - "--preserve-dir"
+          - "{{ polystrata_engine_preserve_dir }}"
+          - "--engine-dir"
+          - "{{ polystrata_selected_engine_dir }}"
+          - "--preserved-name"
+          - "{{ polystrata_engine_preserved_name }}"
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: true
+      register: polystrata_engine_restore
+      when:
+        - not polystrata_selected_engine_decision
+        - polystrata_engine_transaction_state.rollback_required | default(false) | bool
+      tags: [polystrata]
+
+    # The restoration has to be proved before anything is cleaned up. The
+    # preserved engine is the only copy of the working engine, so it is
+    # removed only when the restoration was observed to have worked.
+    #
+    # The proof has two parts: the engine is in place and it is
+    # executable, and it is the *same* engine that was preserved, which
+    # is checked by its identity and not by the mere existence of an
+    # executable. A restoration that put back another engine is not a
+    # rollback.
+    - name: Require the engine that runs now to be restored
+      ansible.builtin.assert:
+        that:
+          - (polystrata_engine_restore.stdout | default('{}', true) | from_json)['engine_executable'] | default(false) | bool
+          - (polystrata_engine_restore.stdout | default('{}', true) | from_json)['identity_verified'] | default(false) | bool
+        fail_msg: >-
+          The engine that runs now could not be restored:
+          {{ polystrata_engine_restore.stdout | default('') }}
+          {{ polystrata_engine_restore.stderr | default('') }}
+          The preserved engine is left in
+          {{ polystrata_engine_preserve_dir }} so that the rollback target is
+          not destroyed. It has to be restored by hand before the service
+          can run on it again.
+        quiet: true
+      when:
+        - not polystrata_selected_engine_decision
+        - polystrata_engine_transaction_state.rollback_required | default(false) | bool
+      tags: [polystrata]
+
+    # The engine of the failed attempt is removed now, because the engine
+    # that runs now is back in its place and was proved to be executable.
+    # The preserved engine itself is kept: the service role removes it
+    # after the replacement has passed the authenticated functional
+    # verification.
+    #
+    # The cleanup comes before the start of the service, so that it does
+    # not depend on the service manager answering. A guest whose systemd
+    # is not reachable still has to end the rollback with the engine of
+    # the failed attempt out of the way.
+    - name: Remove the engine that the failed build left behind
+      ansible.builtin.file:
+        path: "{{ polystrata_engine_preserve_dir }}/{{ polystrata_engine_preserved_name }}.failed"
+        state: absent
+      become: true
+      failed_when: false
+      when:
+        - not polystrata_selected_engine_decision
+        - polystrata_engine_transaction_state.rollback_required | default(false) | bool
+      tags: [polystrata]
+
+    # The service is started again on the engine that was restored. It was
+    # never stopped by this role, so the start is a no-op when the service
+    # is still up, and it is the start of the service when it was not.
+    - name: Start the PolyStrata service on the restored engine
+      ansible.builtin.systemd_service:
+        name: polystrata.service
+        state: started
+        enabled: true
+      become: true
+      failed_when: false
+      tags: [polystrata]
+
+    - name: Stop the deployment after a failed engine build
+      ansible.builtin.fail:
+        msg: >-
+          The engine of the selected model was not built:
+          {{ polystrata_engine_build_failure.message }}
+          (task: {{ polystrata_engine_build_failure.task }}).
+          The engine that runs now was restored and the service was started
+          again on it.
+      tags: [polystrata]

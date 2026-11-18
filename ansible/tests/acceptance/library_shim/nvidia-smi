@@ -1,0 +1,20 @@
+#!/bin/sh
+# A fake `nvidia-smi` for the acceptance of the PolyStrata roles.
+#
+# The acceptance runs on a control host that has no GPU. The real
+# `nvidia-smi` does not exist there, and the module that runs it fails
+# before it can report a non-zero status, so the role would never reach
+# the part of the transaction that is under test.
+#
+# The fake answers the query that the role asks for with the values of a
+# Tesla P40, so that the telemetry of the evidence is collected and the
+# transaction continues.
+case "$*" in
+    *--query=*)
+        echo "Tesla P40, 6.1, 35, 100.00, 1410, 0, 0, 24576, 24576"
+        ;;
+    *)
+        echo "Tesla P40"
+        ;;
+esac
+exit 0

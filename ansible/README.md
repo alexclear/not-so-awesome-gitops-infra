@@ -26,7 +26,85 @@ ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --syntax-chec
 ansible-playbook -i inventory/homelab.ini playbooks/polystrata.yml --list-tasks --tags preflight
 ansible-lint
 python3 -m unittest discover -s tests -p 'test_*.py' -v
+python3 tests/acceptance/run_engine_transaction.py
+python3 tests/acceptance/run_lifecycle_transaction.py
 ```
+
+### The acceptance of the transactions
+
+`tests/acceptance/run_engine_transaction.py` runs the *real* task files
+of the two transactions of the deployment against a simulated guest and
+injects the faults that the rollback has to survive. Every fault is a
+fault of a *different* transaction, because every transaction has its
+own rollback:
+
+* a failure of the **build** after the new engine has been installed.
+  The previous engine has to be back in its place, and its identity has
+  to be verified;
+* a failure of the **restoration** of the build. The preserved engine
+  is the only copy of the working engine, so it must never be deleted;
+* a failure of the **activation** after a successful compilation. The
+  fake API answers the health endpoint and the models endpoint, and it
+  answers the completion with an empty content. The rescue of the
+  service role has to restore the previous engine, put the previous unit
+  back and prove the previous model on the authenticated endpoint;
+* a **fresh installation**, which has no earlier engine and therefore
+  no rollback target. The deployment must not refuse it;
+* an **unchanged** deployment, whose previous run already removed its
+  preserved engine. The deployment must not refuse it either;
+* an **unusable rollback target**, which has to stop the deployment
+  before the activation starts;
+* a failure of the **cleanup** of the preserved engine. The healthy new
+  service has to survive it, and the incomplete cleanup has to be
+  reported instead of a rollback against the artifact that the cleanup
+  was removing.
+
+The runner needs the Ansible CLI and a writable temporary directory. When
+there is no usable Ansible installation the acceptance is **NOT
+EXECUTED**, which is reported with its own exit status and never as a
+pass. The transcripts of the runs are kept when the environment variable
+`POLYSTRATA_KEEP_TRANSCRIPTS` is set, so that the actual execution is
+available for an audit.
+
+### The acceptance of the lifecycle
+
+`tests/acceptance/run_lifecycle_transaction.py` runs the two roles
+**sequentially** against one guest that keeps its state between the
+runs. The acceptance of the two transactions separately cannot see a
+broken lifecycle between them: each of them starts from a guest that
+the runner prepared itself, and neither of them reads the state that
+the other one left behind.
+
+The scenarios are:
+
+* a **fresh installation** end to end. The build compiles the first
+  engine without a rollback target, and the activation has to accept
+  the state that the build left behind;
+* a **replacement** end to end. The build moves the engine that ran
+  aside, the activation replaces it, and the deployment succeeds;
+* the **run after the cleanup**. The record of the committed deployment
+  has to survive the cleanup, and the committed guest has to be
+  classified as an unchanged deployment;
+* an **interrupted preservation**. The preservation was interrupted
+  between the move of the engine and the writing of its identity, and
+  the activation of such a guest has to be refused: the recovery copy
+  cannot be verified, and a rollback to it would not be a rollback;
+* the **interrupted cleanup**. The commit of a deployment and the
+  removal of its recovery copy are two separate operations, and an
+  interruption between them leaves a committed deployment that still
+  carries the recovery copy of the engine it replaced. The scenario
+  runs the whole sequence -- the deployment, the commit, the
+  interrupted cleanup, the next deployment, the failure of the next
+  activation and the rollback -- and the engine that comes back has to
+  be the engine that the record committed, and not the one before it.
+
+The suite carries a **negative control** for every defect of the
+lifecycle: a cleanup that deletes the record of the committed
+deployment, a record that does not carry the kind of the transaction, a
+restoration that accepts a missing identity, a removal that
+manufactures a commit out of an uncommitted deployment and an orphan
+recovery directory that is accepted as a rollback target each have to
+turn the acceptance red.
 
 ## SOPS and age
 
@@ -244,6 +322,92 @@ removes the engine that the failed build left behind, moves the preserved
 engine back into `engine-poly/`, starts the service again on it and stops
 the deployment with the reason. A failed build therefore never leaves the
 guest without a working inference service.
+
+### The state of the deployment is one contract
+
+The helper `roles/polystrata/files/engine_preserve.py` owns the lifecycle
+of the preserved engine, and it decides what the state of the guest is in
+**one** place. The build, the activation and the commit all read that one
+decision, so they cannot disagree about it.
+
+The **transaction record** in `/opt/.polystrata-engine-preserve/transaction.json`
+is the authority on the state of the deployment. It carries the phase
+(`fresh`, `preserving`, `built`, `activated` or `restored`), the kind
+(`fresh` or `replacement`) and the identity of the engine that the
+deployment committed.
+
+* A successful activation is committed **explicitly**, with the `commit`
+  operation of the helper. The commit does not depend on there being an
+  older engine to remove, so a **fresh installation commits its first
+  engine** exactly like a replacement commits its second one.
+* The identity of the **committed** engine is **enforced**: the engine in
+  place has to be the engine that the record names, or the state is
+  `unknown` and the deployment halts. A committed deployment also
+  requires its active engine: a leftover recovery directory does not
+  stand in for it.
+* The build **fails closed** on an `unknown` state. A guest that carries
+  an executable and no record is exactly what an interrupted upgrade
+  leaves behind, and the build that went ahead with it would write a
+  record that hides the ambiguity.
+* Such an installation is resolved **explicitly**, either by the `adopt`
+  operation of the helper, which records the engine that the guest
+  carries as the committed one, or by the approval
+  `polystrata_engine_approve_unknown_state`, which tells the helper that
+  the operator decided to replace an engine that no record explains.
+  The adoption only accepts an **absent** record: a record that is
+  there but cannot be parsed is the evidence of an interrupted write,
+  and it is preserved for a forensic inspection instead of being
+  overwritten.
+* An invalid or unreadable record resolves the state of the guest to
+  `unknown` **before** any filesystem-based classification, including
+  the fresh installation. A guest that carries a truncated record and no
+  engine at all is therefore not a fresh installation: the ordinary
+  build path must not overwrite the evidence with a valid record. The
+  preservation refuses such a guest even when the replacement was
+  approved explicitly.
+
+### No recovery artifact is touched without authorization
+
+Every operation of the helper obeys one invariant:
+
+> No operation may destroy, replace or certify a recovery artifact
+> unless the persisted transaction state and the artifact's own
+> identity authorize that operation.
+
+The consequences are visible in the deployment:
+
+* The **removal** of the recovery copy never creates a committed record.
+  It requires an existing, identity-matching committed record, because
+  the removal is the irreversible boundary of the deployment: a removal
+  that manufactured the commit by itself destroyed the rollback target of
+  a deployment that nobody verified, and it recorded an engine that
+  nobody proved. The commit is idempotent, so a repeat run of a
+  successful deployment reports no change.
+* A recovery copy is a **verifiable** rollback target only when it
+  carries a recorded identity that matches its own bytes. An orphan
+  preservation directory, whose transaction is missing, is an `unknown`
+  state and the deployment halts on it: it needs an explicit recovery
+  decision, not an automatic acceptance.
+* An **interrupted cleanup** -- a committed deployment that still
+  carries the recovery copy of the engine it replaced -- is reconciled
+  before any new build, with the `reconcile` operation of the helper.
+  The leftover is not the rollback target of the next replacement: the
+  engine that the record committed is, because that is the engine that
+  the next build replaces. The reconciliation verifies the committed
+  identity before it touches anything, and the restoration refuses a
+  stale generation even when the reconciliation was not run.
+* The reconciliation **never destroys a recovery artifact to make room
+  for another one**. The committed engine is copied into a *staging*
+  directory that is unique to the attempt, the copy is verified there
+  by its own SHA-256 against the committed identity, and only then is
+  it put in the place of the recovery copy. The superseded copy is
+  renamed into a *retired* directory of its own rather than deleted. A
+  reconciliation that fails therefore leaves the recovery copy, the
+  engine that runs and the staging directory of the attempt exactly as
+  they were, and a retry stages into a directory of its own instead of
+  deleting the artifact of the earlier attempt. The leftovers of the
+  reconciliations are removed by the cleanup, which is the irreversible
+  commit boundary.
 
 ### The proof that the P40 has code to run
 

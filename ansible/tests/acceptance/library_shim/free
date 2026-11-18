@@ -1,0 +1,12 @@
+#!/bin/sh
+# A fake `free` for the acceptance of the PolyStrata roles.
+#
+# The acceptance runs on a control host that has no `free`, and the
+# module that runs it fails before it can report a non-zero status, so
+# the role would never reach the part of the transaction that is under
+# test. The fake answers the question that the role asks about the
+# memory of the host.
+echo "              total        used        free      shared  buff/cache   available"
+echo "Mem:        32797192     4194304    20971520      524288     6656000    26000000"
+echo "Swap:             0           0           0"
+exit 0

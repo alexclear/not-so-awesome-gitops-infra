@@ -1,0 +1,7 @@
+#!/bin/sh
+# A fake `uptime` for the acceptance of the PolyStrata roles.
+#
+# The acceptance runs on a control host, and the fake answers the
+# question that the role asks about the load of the host.
+echo " 12:00:00 up 10 days,  3:04,  2 users,  load average: 0.15, 0.20, 0.18"
+exit 0

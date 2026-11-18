@@ -1,7 +1,7 @@
 ---
 - name: Create the PolyStrata evidence directory
   ansible.builtin.file:
-    path: /var/lib/polystrata
+    path: "{{ polystrata_service_evidence_dir }}"
     state: directory
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
@@ -19,8 +19,8 @@
   ansible.builtin.file:
     path: "{{ polystrata_service_api_key_credential_dir }}"
     state: directory
-    owner: root
-    group: root
+    owner: "{{ polystrata_service_api_key_credential_owner }}"
+    group: "{{ polystrata_service_api_key_credential_group }}"
     mode: "0700"
   tags: [service]
 
@@ -28,8 +28,8 @@
   ansible.builtin.copy:
     content: "{{ polystrata_api_key }}"
     dest: "{{ polystrata_service_api_key_credential_file }}"
-    owner: root
-    group: root
+    owner: "{{ polystrata_service_api_key_credential_owner }}"
+    group: "{{ polystrata_service_api_key_credential_group }}"
     mode: "0400"
   no_log: true
   register: polystrata_service_api_key_credential
@@ -49,8 +49,8 @@
   ansible.builtin.assert:
     that:
       - polystrata_service_api_key_credential_stat.stat.exists
-      - polystrata_service_api_key_credential_stat.stat.pw_name == 'root'
-      - polystrata_service_api_key_credential_stat.stat.gr_name == 'root'
+      - polystrata_service_api_key_credential_stat.stat.pw_name == polystrata_service_api_key_credential_owner
+      - polystrata_service_api_key_credential_stat.stat.gr_name == polystrata_service_api_key_credential_group
       - polystrata_service_api_key_credential_stat.stat.mode == '0400'
       - >-
         polystrata_service_api_key_credential_file is not
@@ -59,7 +59,8 @@
         polystrata_service_api_key_credential_file is not
         search('^' ~ polystrata_data_dir ~ '(/|$)')
     fail_msg: >-
-      The PolyStrata API key credential must be a root-owned 0400 file outside
+      The PolyStrata API key credential must be a
+      {{ polystrata_service_api_key_credential_owner }}-owned 0400 file outside
       {{ polystrata_install_dir }} and {{ polystrata_data_dir }}.
   tags: [service]
 
@@ -67,8 +68,8 @@
   ansible.builtin.template:
     src: polystrata-api-key-wrapper.sh.j2
     dest: "{{ polystrata_service_api_key_wrapper_path }}"
-    owner: root
-    group: root
+    owner: "{{ polystrata_service_api_key_credential_owner }}"
+    group: "{{ polystrata_service_api_key_credential_group }}"
     mode: "0755"
   register: polystrata_service_api_key_wrapper
   notify: Restart polystrata service
@@ -95,7 +96,7 @@
 
 - name: Read the unit file of the running service
   ansible.builtin.slurp:
-    src: /etc/systemd/system/polystrata.service
+    src: "{{ polystrata_service_unit_path }}"
   become: true
   register: polystrata_service_previous_unit_raw
   failed_when: false
@@ -109,16 +110,240 @@
     polystrata_service_rollback_target: >-
       {{ {
            'model': polystrata_service_previous_health.json.model | default(''),
-           'unit': '/etc/systemd/system/polystrata.service'
+           'unit': polystrata_service_unit_path
          } }}
+  tags: [service]
+
+- name: Install the tail-skip counter helper
+  ansible.builtin.copy:
+    src: tail_skip_counter.py
+    dest: "{{ polystrata_install_dir }}/tail_skip_counter.py"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0644"
+  tags: [service]
+
+# The state of the engine that ran before the deployment.
+#
+# The engine build role preserves the engine that runs now before it
+# builds a replacement, and it leaves that preserved engine on the guest.
+# The preserved engine is the rollback target of the whole deployment: it
+# survives the structural proof of the build, because a build that passes
+# its metadata check and its device-code check is not a proof that the
+# engine runs. It is removed only after the authenticated functional
+# verification of the activation below, and it is restored when that
+# verification fails.
+- name: Read the state of the preserved engine
+  ansible.builtin.stat:
+    path: "{{ polystrata_service_engine_preserve_dir }}/{{ polystrata_service_engine_preserved_name }}"
+  register: polystrata_service_preserved_engine_stat
+  tags: [service]
+
+# The crash recovery of a cleanup that was interrupted.
+#
+# The commit of a deployment and the removal of its recovery copy are two
+# separate operations, and an interruption between them leaves a
+# committed deployment that still carries the recovery copy of the engine
+# that it replaced. That leftover is *not* the rollback target of the
+# next replacement: the engine that the record committed is, because that
+# is the engine that the next build is about to replace.
+#
+# A build that kept the stale copy would replace the committed engine and
+# keep a two-generations-old engine as its rollback target, and the
+# rollback of a failed activation would then restore an engine that was
+# already superseded. The leftover is therefore reconciled before the
+# state of the deployment is read, and the reconciliation verifies the
+# committed identity before it touches anything.
+#
+# The reconciliation is a no-op on a guest that carries no leftover, and
+# it is idempotent.
+- name: Reconcile an interrupted cleanup of the previous deployment
+  ansible.builtin.command:
+    # The arguments are a list and not a command string, so that an
+    # argument cannot be split or swallowed by the shell that the string
+    # form would need.
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "{{ polystrata_service_engine_preserve_helper }}"
+      - "reconcile"
+      - "--preserve-dir"
+      - "{{ polystrata_service_engine_preserve_dir }}"
+      - "--engine-dir"
+      - "{{ polystrata_selected_engine_dir }}"
+      - "--preserved-name"
+      - "{{ polystrata_service_engine_preserved_name }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_service_engine_reconcile
+  failed_when: false
+  tags: [service]
+
+# The reconciliation has to have succeeded before the activation goes on.
+# A refused reconciliation means that the engine in place is not the
+# engine that the record committed, so the state of the deployment cannot
+# be established, and the recovery copy is the only evidence that there
+# was one.
+- name: Require the reconciliation of the previous cleanup to have succeeded
+  ansible.builtin.assert:
+    that:
+      - >-
+        (polystrata_service_engine_reconcile.stdout | default('{}', true) | from_json)['ok']
+        | default(false) | bool
+    fail_msg: >-
+      The cleanup of the previous deployment was interrupted, and it could not
+      be reconciled: {{ polystrata_service_engine_reconcile.stdout | default('') }}
+      {{ polystrata_service_engine_reconcile.stderr | default('') }}
+      The recovery copy that the previous deployment left behind is the
+      rollback target of the next replacement, and it is not the engine that
+      the record committed. The state of the deployment has to be established
+      by hand before the activation may go ahead.
+    quiet: true
+  tags: [service]
+
+# The helper that owns the lifecycle of the preserved engine. It is the
+# same helper that the engine build role uses, so that the two roles
+# cannot disagree about what a preservation or a restoration is.
+- name: Read the state of the preserved engine through the preservation helper
+  ansible.builtin.command:
+    # The arguments are a list and not a command string, so that an
+    # argument can never be split or swallowed by the shell that the
+    # string form would need.
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "{{ polystrata_service_engine_preserve_helper }}"
+      - "state"
+      - "--preserve-dir"
+      - "{{ polystrata_service_engine_preserve_dir }}"
+      - "--engine-dir"
+      - "{{ polystrata_selected_engine_dir }}"
+      - "--preserved-name"
+      - "{{ polystrata_service_engine_preserved_name }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_service_engine_state
+  failed_when: false
+  tags: [service]
+
+# The classification is the fact that the rest of the role works with.
+# A helper that could not be run leaves the state unknown, and an unknown
+# state is not a state in which a replacement may be activated.
+- name: Record the state of the deployment
+  ansible.builtin.set_fact:
+    polystrata_service_deployment_state: >-
+      {{ {
+           'state': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['deployment_state'] | default('')),
+           'rollback_required': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['rollback_required'] | default(false) | bool),
+           'rollback_available': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['rollback_available'] | default(false) | bool),
+           'preserved_identity': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['preserved_identity'] | default('')),
+           'engine_identity': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['engine_identity'] | default('')),
+           'transaction_present': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['transaction_present'] | default(false) | bool),
+           'transaction_phase': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['transaction_phase'] | default('')),
+           'transaction_prior_identity': (
+              (polystrata_service_engine_state.stdout | default('{}', true) | from_json)['transaction_prior_identity'] | default('')),
+           'transaction_status': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['transaction_status'] | default('')),
+           'transaction_invalid': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['transaction_invalid'] | default(false) | bool),
+           'rollback_target_verified': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['rollback_target_verified'] | default(false) | bool),
+           'rollback_copy_present': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['preserved_exists'] | default(false) | bool),
+           'cleanup_pending': ((polystrata_service_engine_state.stdout | default('{}', true) | from_json)['cleanup_pending'] | default(false) | bool),
+           'observed': (polystrata_service_engine_state.stdout | default('') | length > 0)
+         } }}
+  tags: [service]
+
+# The state has to be observed before the activation starts. A helper
+# that could not run leaves the deployment state unknown, and the
+# activation does not start on an unknown state: the rollback target of a
+# replacement would be unverified.
+- name: Require the state of the deployment to be observed
+  ansible.builtin.assert:
+    that:
+      - polystrata_service_deployment_state.observed | bool
+      - polystrata_service_deployment_state.state in ['fresh_installation', 'unchanged', 'replacement']
+    fail_msg: >-
+      The state of the deployment could not be established, so the activation
+      of {{ polystrata_model_name | lower }} does not start. The deployment is
+      in the {{ polystrata_service_deployment_state.state }} state, and the
+      transaction phase is
+      {{ polystrata_service_deployment_state.transaction_phase | default('none') }}.
+      An executable at the expected path does not establish that no
+      replacement happened, because an interrupted upgrade leaves exactly
+      that behind, so the deployment halts instead of guessing that there is
+      nothing to roll back to. The helper reported:
+      {{ polystrata_service_engine_state.stdout | default('') }}
+      {{ polystrata_service_engine_state.stderr | default('') }}
+    quiet: true
+  tags: [service]
+
+# A replacement has to have its rollback target. The engine that ran
+# before the deployment is the only copy of a working engine, and an
+# activation without it could leave the guest without an inference
+# service and without anything to fall back to.
+#
+# The requirement is conditional: a fresh installation has no earlier
+# engine and an unchanged deployment replaced nothing, so neither of them
+# is refused here. An unconditional requirement would refuse a fresh
+# installation, and it would refuse a repeat run of a deployment whose
+# previous run had already removed its preserved engine after it
+# succeeded.
+- name: Require a preserved engine as the rollback target of a replacement
+  ansible.builtin.assert:
+    that:
+      - polystrata_service_deployment_state.rollback_copy_present | bool
+      - polystrata_service_deployment_state.rollback_target_verified | bool
+    fail_msg: >-
+      The activation of {{ polystrata_model_name | lower }} replaces the engine
+      that runs now, but that engine was not preserved as a usable rollback
+      target in {{ polystrata_service_engine_preserve_dir }}. A failed
+      activation could not be rolled back to a working engine. The recovery
+      copy is either absent, or it carries no recorded identity, or the
+      identity that was recorded for it does not match its own bytes, and
+      the restoration of such a copy is refused before it moves anything.
+      The observation of the helper was:
+      {{ polystrata_service_engine_state.stdout | default('') }}
+      {{ polystrata_service_engine_state.stderr | default('') }}
+    quiet: true
+  when: polystrata_service_deployment_state.rollback_required | bool
+  tags: [service]
+
+# The recovery copy has to be *verifiable*, not merely present.
+#
+# A copy whose recorded identity is missing, or whose recorded identity
+# does not match its own bytes, cannot be restored: the helper refuses
+# the restoration before it moves anything, because it cannot prove what
+# it restored. The activation of such a guest is refused by the
+# assertion above, which requires both the presence and the
+# verifiability of the copy: the deployment would otherwise discover, at
+# the moment of the failure, that it has no way back to a working
+# engine.
+#
+# The identity of the recovery copy authorizes the *restoration*, not
+# the replacement: the replacement itself is authorized by the
+# transaction record, and the copy is the artifact that the
+# restoration has to be able to prove.
+
+# The report says plainly which of the three states the deployment is in,
+# so that the operator can tell a fresh installation from a replacement
+# at a glance.
+- name: Report the state of the deployment
+  ansible.builtin.debug:
+    msg: >-
+      The deployment of {{ polystrata_model_name | lower }} is in the
+      {{ polystrata_service_deployment_state.state }} state. The rollback
+      target of the activation is
+      {{ 'the preserved engine ' ~ polystrata_service_deployment_state.preserved_identity
+         if polystrata_service_deployment_state.rollback_required | bool
+         else 'not required: nothing was replaced, so there is nothing to roll back to' }}.
   tags: [service]
 
 - name: Install the PolyStrata systemd service
   ansible.builtin.template:
     src: polystrata.service.j2
-    dest: /etc/systemd/system/polystrata.service
-    owner: root
-    group: root
+    dest: "{{ polystrata_service_unit_path }}"
+    owner: "{{ polystrata_service_api_key_credential_owner }}"
+    group: "{{ polystrata_service_api_key_credential_group }}"
     mode: "0644"
   register: polystrata_service_unit
   tags: [service]
@@ -262,6 +487,28 @@
         quiet: true
       no_log: true
       tags: [service]
+
+    # The counter of the tail skip before the measured requests.
+    #
+    # The upstream writes the tail-skip line with counters that are
+    # cumulative since the start of the engine process, so a reading on
+    # its own proves nothing about the requests of this verification. The
+    # difference between the reading before the measured requests and the
+    # reading after them is what belongs to those requests, and it is
+    # that difference that the evidence carries.
+    - name: Read the tail-skip counter before the measured requests
+      ansible.builtin.command:
+        cmd: >-
+          {{ polystrata_install_dir }}/.venv/bin/python
+          {{ polystrata_install_dir }}/tail_skip_counter.py
+          {{ polystrata_install_dir }}/strata-{{ polystrata_model_pack }}.log
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: false
+      register: polystrata_service_tail_skip_before
+      failed_when: false
+      tags: [verification]
 
     - name: Collect pre-inference GPU telemetry
       ansible.builtin.command:
@@ -610,37 +857,175 @@
           {{ polystrata_service_long_prompt_response.json.usage | default({}) }}.
       tags: [verification]
 
-    # Whether the tail skip of the engine is active.
+    # The counter of the tail skip after the measured requests.
     #
-    # The run configuration asks the engine to leave the experts that are
-    # not in VRAM out of the answer (`--tail-skip`). The upstream
-    # documentation says that the optimisation is not applied when every
-    # expert is resident in VRAM, because then nothing is missed. The
-    # deployment therefore does not assume either way: the engine's own
-    # request log carries the line "route tail skip: N missed experts
-    # skipped" while the optimisation is active, and the absence of that
-    # line is the proof that it did not change any answer.
-    #
-    # The observation is recorded rather than asserted, because a card that
-    # cannot hold every expert is a legitimate configuration in which the
-    # optimisation is active and wanted.
+    # The line is parsed by the helper and not counted by a shell
+    # pipeline: `ansible.builtin.command` does not interpret a shell
+    # operator, so a `grep -c ... || true` in a command module passes
+    # `||` and `true` to `grep` as arguments. `grep` then fails, prefixes
+    # its count with the name of the file and exits with 2, and the
+    # module would read the file name as if it were the count.
     - name: Read the engine log for the tail-skip counter
       ansible.builtin.command:
         cmd: >-
-          grep -c 'route tail skip:' {{ polystrata_install_dir }}/strata-{{ polystrata_model_pack }}.log
-          || true
+          {{ polystrata_install_dir }}/.venv/bin/python
+          {{ polystrata_install_dir }}/tail_skip_counter.py
+          {{ polystrata_install_dir }}/strata-{{ polystrata_model_pack }}.log
         chdir: "{{ polystrata_install_dir }}"
       become: true
       become_user: "{{ polystrata_service_user }}"
       changed_when: false
-      register: polystrata_service_tail_skip_lines
+      register: polystrata_service_tail_skip_after
       failed_when: false
       tags: [verification]
 
+    # The state of the tail skip, as a measured fact.
+    #
+    # The counter of the upstream is cumulative since the start of the
+    # engine process, so the number of the lines says nothing about the
+    # requests of this verification. The difference between the two
+    # readings is what belongs to the measured requests, and it is that
+    # difference that decides whether the optimisation was active while
+    # they were answered.
+    # The readings are read into host facts of their own, so that the next
+    # task can use them. A task-local `vars:` entry does not survive into
+    # the next task, and a reference to it there fails with "is undefined".
+    #
+    # The validity of a reading is derived from what the helper reported
+    # about it, and not from the length of its output. The helper prints a
+    # JSON object even when the log does not exist, so a nonempty output
+    # says nothing about whether the log was read: the flags of the
+    # helper, its exit status and its error message are what say that.
+    - name: Assess whether the tail-skip log was read
+      ansible.builtin.set_fact:
+        polystrata_service_tail_skip_readable: >-
+          {{ ((polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['exists'] | default(false) | bool)
+             and ((polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['error'] | default('') | length == 0)
+             and (polystrata_service_tail_skip_before.rc | default(1) == 0)
+             and ((polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['exists'] | default(false) | bool)
+             and ((polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['error'] | default('') | length == 0)
+             and (polystrata_service_tail_skip_after.rc | default(1) == 0) }}
+      tags: [verification]
+
+    # The two readings are *comparable* when both of them carry a
+    # tail-skip line and the second one saw at least as many lines as
+    # the first one. A log that did not grow between the two readings
+    # carries no observation of the measured requests, so it cannot prove
+    # that the optimisation was inactive for them.
+    - name: Assess whether the two tail-skip readings are comparable
+      ansible.builtin.set_fact:
+        polystrata_service_tail_skip_comparable: >-
+          {{ ((polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['observed'] | default(false) | bool)
+             and ((polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['observed'] | default(false) | bool)
+             and (((polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['lines'] | default(0) | int)
+                  > ((polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['lines'] | default(0) | int)) }}
+      tags: [verification]
+
+    - name: Read the tail-skip counters of the two observations
+      ansible.builtin.set_fact:
+        polystrata_service_tail_skip_readings: >-
+          {{ {
+               'before_experts': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['experts'] | default(0) | int,
+               'after_experts': (polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['experts'] | default(0) | int,
+               'before_entries': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['entries'] | default(0) | int,
+               'after_entries': (polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['entries'] | default(0) | int,
+               'lines': (polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['lines'] | default(0) | int,
+               'observed': (polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['observed'] | default(false) | bool,
+               'before_exists': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['exists'] | default(false) | bool,
+               'after_exists': (polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['exists'] | default(false) | bool,
+               'before_error': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['error'] | default(''),
+               'after_error': (polystrata_service_tail_skip_after.stdout | default('{}', true) | from_json)['error'] | default(''),
+               'before_rc': polystrata_service_tail_skip_before.rc | default(1),
+               'after_rc': polystrata_service_tail_skip_after.rc | default(1),
+               'before_observed': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['observed'] | default(false) | bool,
+               'before_lines': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['lines'] | default(0) | int,
+               'readable': polystrata_service_tail_skip_readable | default(false) | bool,
+               'comparable': polystrata_service_tail_skip_comparable | default(false) | bool
+             } }}
+      tags: [verification]
+
+    # The measured delta of the counter.
+    #
+    # The `entries` counter is the activity signal. The `experts` counter
+    # counts the *distinct* experts that were left out, so its difference
+    # does not measure every repeat skip inside the interval: a skip that
+    # repeats the same expert does not move the `experts` counter, and a
+    # difference of zero does not mean that nothing was skipped. The
+    # `entries` counter counts the routed entries that were skipped, and
+    # its difference is what measures the activity of the optimisation
+    # during the measured requests.
+    #
+    # A counter that went *down* means that the engine process was
+    # restarted between the two readings, and the difference of such a
+    # pair is not a measurement of anything. That case is reported as
+    # UNKNOWN rather than as a negative number.
+    #
+    # A counter that did not move is only a measurement of "not active"
+    # when the two readings are *comparable*: both of them have to carry
+    # a tail-skip line, and the second one has to be a line that was
+    # written after the first one. An unchanged historical log without a
+    # new counter line cannot prove that the optimisation was inactive
+    # during the measured requests, because the engine may simply not
+    # have written a line at all.
+    - name: Record the measured delta of the tail-skip counter
+      ansible.builtin.set_fact:
+        polystrata_service_tail_skip: >-
+          {{ {
+               'before_experts': polystrata_service_tail_skip_readings.before_experts | int,
+               'after_experts': polystrata_service_tail_skip_readings.after_experts | int,
+               'before_entries': polystrata_service_tail_skip_readings.before_entries | int,
+               'after_entries': polystrata_service_tail_skip_readings.after_entries | int,
+               'experts_delta': (polystrata_service_tail_skip_readings.after_experts | int)
+                                - (polystrata_service_tail_skip_readings.before_experts | int),
+               'entries_delta': (polystrata_service_tail_skip_readings.after_entries | int)
+                                - (polystrata_service_tail_skip_readings.before_entries | int),
+               'lines': polystrata_service_tail_skip_readings.lines | int,
+               'observed': polystrata_service_tail_skip_readings.observed | bool,
+               'readable': polystrata_service_tail_skip_readings.readable | bool,
+               'before_observed': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['observed'] | default(false) | bool,
+               'before_lines': (polystrata_service_tail_skip_before.stdout | default('{}', true) | from_json)['lines'] | default(0) | int,
+               'before_exists': polystrata_service_tail_skip_readings.before_exists | bool,
+               'after_exists': polystrata_service_tail_skip_readings.after_exists | bool,
+               'before_error': polystrata_service_tail_skip_readings.before_error,
+               'after_error': polystrata_service_tail_skip_readings.after_error,
+               'counter_reset': ((polystrata_service_tail_skip_readings.after_experts | int)
+                                 < (polystrata_service_tail_skip_readings.before_experts | int))
+                                or ((polystrata_service_tail_skip_readings.after_entries | int)
+                                    < (polystrata_service_tail_skip_readings.before_entries | int)),
+               'comparable': polystrata_service_tail_skip_readings.comparable | bool
+             } }}
+      tags: [verification]
+
+    # The state of the optimisation is a three-valued fact: it was active,
+    # it was not active, or it could not be determined.
+    #
+    # A log that is missing or unreadable yields UNKNOWN. It does not
+    # yield `active = false`: an absent observation is not an observation
+    # of an inactive optimisation, and reporting it as one would claim a
+    # measurement that was never made. The same is true of a counter that
+    # was reset between the two readings.
+    #
+    # A delta of zero yields `not_active` only when the two readings are
+    # comparable. A log that did not grow between the two readings
+    # carries no new information, so it cannot prove that the
+    # optimisation was inactive during the measured requests, and it is
+    # reported as UNKNOWN.
     - name: Assess whether the tail skip of the engine is active
       ansible.builtin.set_fact:
-        polystrata_service_tail_skip_active: >-
-          {{ (polystrata_service_tail_skip_lines.stdout | default('0') | trim | int) > 0 }}
+        polystrata_service_tail_skip: >-
+          {{ polystrata_service_tail_skip | combine({
+               'state': ('active' if (polystrata_service_tail_skip.entries_delta | int) > 0
+                          else 'not_active')
+                   if (polystrata_service_tail_skip.readable | bool)
+                      and not (polystrata_service_tail_skip.counter_reset | bool)
+                      and (polystrata_service_tail_skip.comparable | bool)
+                   else 'unknown',
+               'active': ((polystrata_service_tail_skip.entries_delta | int) > 0)
+                   if (polystrata_service_tail_skip.readable | bool)
+                      and not (polystrata_service_tail_skip.counter_reset | bool)
+                      and (polystrata_service_tail_skip.comparable | bool)
+                   else none
+             }) }}
       tags: [verification]
 
     - name: Report whether the tail skip of the engine is active
@@ -648,12 +1033,48 @@
         msg: >-
           The run configuration asks for --tail-skip
           {{ polystrata_model_tail_skip }}, which leaves the experts that are
-          not in VRAM out of the answer. The engine's request log reports
-          {{ polystrata_service_tail_skip_lines.stdout | default('0') | trim }}
-          lines that count the skipped experts, so the optimisation is
-          {{ 'active and it changes the answers' if polystrata_service_tail_skip_active
-             else 'not active: every expert is resident in VRAM and no answer was changed by it' }}.
+          not in VRAM out of the answer. The engine's cumulative counter of
+          the skipped entries grew by
+          {{ polystrata_service_tail_skip.entries_delta }} entries and its
+          counter of the distinct skipped experts grew by
+          {{ polystrata_service_tail_skip.experts_delta }} experts while the
+          measured requests were answered, so the optimisation was
+          {{ 'active and it changed the answers of those requests'
+             if polystrata_service_tail_skip.state == 'active'
+             else 'not active for those requests: every expert was resident in VRAM and no answer was changed by it'
+             if polystrata_service_tail_skip.state == 'not_active'
+             else ('UNKNOWN: the engine log could not be read, its counter was reset '
+                   ~ 'between the two readings, or it did not carry a new counter line '
+                   ~ 'for the measured requests, so the activity was not measured') }}.
+          The log was readable:
+          {{ polystrata_service_tail_skip.readable | default(false) }},
+          the two readings were comparable:
+          {{ polystrata_service_tail_skip.comparable | default(false) }},
+          and the counter was reset:
+          {{ polystrata_service_tail_skip.counter_reset | default(false) }}.
       tags: [verification]
+
+    # The preserved engine is NOT removed here.
+    #
+    # Everything above this point is the authenticated functional
+    # verification of the replacement engine: the service answered the
+    # health endpoint with the selected model, the models endpoint listed
+    # it, the authenticated request produced an answer, the tool call
+    # matched the schema, the coding completion generated its tokens and
+    # the long prompt was read in full.
+    #
+    # The removal of the preserved engine is the irreversible commit
+    # boundary of the deployment, and it is therefore NOT part of the
+    # reversible transaction. Deleting the rollback artifact inside the
+    # block would mean that a failure of the deletion itself could enter
+    # the rescue with the rollback target already destroyed or half
+    # destroyed, and the rescue would then roll back against an
+    # incomplete recovery copy.
+    #
+    # The garbage collection happens after the block, when the activation
+    # is committed and the new service is healthy. A failure of the
+    # cleanup there leaves the healthy new service in place and reports
+    # an incomplete cleanup.
 
   rescue:
     - name: Record the failure of the activation
@@ -677,10 +1098,96 @@
           restored.
       tags: [service]
 
+    # The engine that ran before the deployment is put back in its place.
+    #
+    # The unit of the previous model names the engine that ran with it,
+    # and the engine of the failed attempt is in the way of that engine.
+    # The previous unit alone would therefore start the service on the
+    # wrong engine, or on nothing at all, so the engine is restored
+    # before the service is restarted.
+    #
+    # The restoration is verified before it is reported, and the preserved
+    # engine is not removed when the restoration fails: it is the only
+    # copy of the working engine, and a failed rollback must leave it on
+    # the guest.
+    - name: Restore the engine that ran before the deployment
+      ansible.builtin.command:
+        cmd: >-
+          {{ polystrata_install_dir }}/.venv/bin/python
+          {{ polystrata_service_engine_preserve_helper }}
+          restore
+          --preserve-dir {{ polystrata_service_engine_preserve_dir }}
+          --engine-dir {{ polystrata_selected_engine_dir }}
+          --preserved-name {{ polystrata_service_engine_preserved_name }}
+        chdir: "{{ polystrata_install_dir }}"
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: true
+      register: polystrata_service_rollback_engine
+      failed_when: false
+      tags: [service]
+
+    # The restoration has to be proved. A rollback that did not restore
+    # the engine is not a rollback, and the report has to say so instead
+    # of claiming a restoration that never happened.
+    #
+    # Three things are kept apart here, because they are three different
+    # failures and they need three different remedies:
+    #
+    # * `restored`: the engine is in place and is executable. This alone
+    #   says nothing about *which* engine it is.
+    # * `identity_verified`: the engine in place is the engine that ran
+    #   before the deployment, compared by its digest and not by the mere
+    #   existence of an executable.
+    # * `runtime_recovered`: the restored service answers the health
+    #   endpoint with the previous model and the authenticated request
+    #   produces an answer.
+    #
+    # The rollback is only reported as successful when all three hold. An
+    # executable in the engine directory is not a rollback on its own.
+    - name: Record whether the engine was restored
+      ansible.builtin.set_fact:
+        polystrata_service_rollback_engine_result: >-
+          {{ {
+               'restored': (polystrata_service_rollback_engine.stdout | default('{}', true) | from_json)['engine_executable'] | default(false) | bool,
+               'identity_verified': (polystrata_service_rollback_engine.stdout | default('{}', true) | from_json)['identity_verified'] | default(false) | bool,
+               'expected_identity': (polystrata_service_rollback_engine.stdout | default('{}', true) | from_json)['expected_identity'] | default(''),
+               'restored_identity': (polystrata_service_rollback_engine.stdout | default('{}', true) | from_json)['restored_identity'] | default(''),
+               'error': (polystrata_service_rollback_engine.stdout | default('{}', true) | from_json)['error'] | default(''),
+               'state': polystrata_service_rollback_engine.stdout | default('') | trim
+             } }}
+      tags: [service]
+
+    # The failure of the restoration is not suppressed. A restoration that
+    # did not work, or a restoration that put back the *wrong* engine, is
+    # a worse outcome than a failed activation, and it has to stop the
+    # deployment loudly instead of continuing as if the guest had been
+    # recovered.
+    #
+    # The preserved engine is NOT removed here: it is the only copy of
+    # the working engine, and a failed rollback has to leave it on the
+    # guest so that the rollback can be done by hand.
+    - name: Require the engine that ran before the deployment to be restored
+      ansible.builtin.assert:
+        that:
+          - polystrata_service_rollback_engine_result.restored | bool
+          - polystrata_service_rollback_engine_result.identity_verified | bool
+        fail_msg: >-
+          The engine that ran before the deployment could not be restored, so
+          the rollback did not happen. The helper reported:
+          {{ polystrata_service_rollback_engine_result.error }}
+          The preserved engine is left in
+          {{ polystrata_service_engine_preserve_dir }} so that the rollback
+          target is not destroyed. It has to be restored by hand before the
+          service can run on it again.
+        quiet: true
+      when: polystrata_service_deployment_state.rollback_required | bool
+      tags: [service]
+
     - name: Restore the unit of the previous model
       ansible.builtin.copy:
         content: "{{ polystrata_service_rollback_unit_content }}"
-        dest: /etc/systemd/system/polystrata.service
+        dest: "{{ polystrata_service_unit_path }}"
         owner: root
         group: root
         mode: "0644"
@@ -747,7 +1254,19 @@
                'restored': (polystrata_service_rollback_health.json.model | default(''))
                    == (polystrata_service_rollback_target.model | default('')),
                'answered': (polystrata_service_rollback_inference.json.choices[0].message.content
-                   | default('')) | trim | length > 0
+                   | default('')) | trim | length > 0,
+               'engine_restored': polystrata_service_rollback_engine_result.restored | default(false) | bool,
+               'engine_identity_verified': polystrata_service_rollback_engine_result.identity_verified | default(false) | bool,
+               'runtime_recovered': ((polystrata_service_rollback_health.json.model | default(''))
+                   == (polystrata_service_rollback_target.model | default('')))
+                   and (((polystrata_service_rollback_inference.json.choices[0].message.content
+                   | default('')) | trim | length > 0)),
+               'rollback_complete': (polystrata_service_rollback_engine_result.restored | default(false) | bool)
+                   and (polystrata_service_rollback_engine_result.identity_verified | default(false) | bool)
+                   and ((polystrata_service_rollback_health.json.model | default(''))
+                   == (polystrata_service_rollback_target.model | default('')))
+                   and (((polystrata_service_rollback_inference.json.choices[0].message.content
+                   | default('')) | trim | length > 0))
              } }}
       tags: [service]
 
@@ -758,7 +1277,51 @@
           {{ polystrata_service_rollback_result.model }}: the health endpoint
           answered {{ polystrata_service_rollback_result.health_status }} and the
           authenticated request answered
-          {{ polystrata_service_rollback_result.inference_status }}.
+          {{ polystrata_service_rollback_result.inference_status }}. The engine
+          that ran before the deployment was
+          {{ 'restored and its identity was verified'
+             if polystrata_service_rollback_result.engine_restored
+                and polystrata_service_rollback_result.engine_identity_verified
+             else 'NOT restored as the correct engine: the preserved engine is left in ' ~ polystrata_service_engine_preserve_dir
+             ~ ' and has to be restored by hand' }}. The rollback is
+          {{ 'complete' if polystrata_service_rollback_result.rollback_complete
+             else 'INCOMPLETE: the guest is not proven to serve the previous model again' }}.
+      tags: [service]
+
+    # The evidence of the failed activation is written inside the rescue.
+    #
+    # The tasks that follow the block are not reached when the rescue
+    # ends with a failure, so an evidence that is written after the block
+    # would never be written for a failed activation. The record of the
+    # failure is therefore assembled and written here, before the final
+    # failure is raised.
+    - name: Assemble the evidence of the failed activation
+      ansible.builtin.set_fact:
+        polystrata_service_failure_evidence_content: |
+          {
+            "verified_at": "{{ ansible_date_time.iso8601 }}",
+            "outcome": "failed",
+            "deployment_state": {{ polystrata_service_deployment_state | default({}) | to_nice_json }},
+            "activation_failure": {{ polystrata_service_activation_failure | to_nice_json }},
+            "rollback": {{ polystrata_service_rollback_result | to_nice_json }},
+            "rollback_engine": {{ polystrata_service_rollback_engine_result | to_nice_json }},
+            "rollback_target": {{ polystrata_service_rollback_target | to_nice_json }},
+            "rollback_health": {{ polystrata_service_rollback_health.json | default({}) | to_nice_json }},
+            "preserved_engine": {
+              "path": "{{ polystrata_service_engine_preserve_dir }}/{{ polystrata_service_engine_preserved_name }}",
+              "state": {{ polystrata_service_rollback_engine_result.state | default('') | to_nice_json }}
+            },
+            "tail_skip": {{ polystrata_service_tail_skip | default({}) | to_nice_json }}
+          }
+      tags: [service]
+
+    - name: Record the evidence of the failed activation
+      ansible.builtin.copy:
+        dest: "{{ polystrata_service_evidence_dir }}/verification.json"
+        owner: "{{ polystrata_service_user }}"
+        group: "{{ polystrata_service_group }}"
+        mode: "0640"
+        content: "{{ polystrata_service_failure_evidence_content }}"
       tags: [service]
 
     - name: Stop the deployment after a failed activation
@@ -768,6 +1331,159 @@
           previous model was restored: {{ polystrata_service_rollback_result }}.
           The failure was: {{ polystrata_service_activation_failure.message }}
       tags: [service]
+
+# The commit of the activation.
+#
+# The activation is committed at this point: the block above proved the
+# replacement engine with the authenticated functional verification, and a
+# failure of the activation would have entered the rescue instead of
+# reaching this task.
+#
+# The commit is an explicit operation and it is independent of whether
+# there is an older engine to remove. A fresh installation has no
+# recovery copy, so the removal below does nothing at all, and without
+# this commit the record of the deployment would stay in the `built`
+# phase forever: the next run would read the guest as a fresh
+# installation that was never committed, and the identity of the engine
+# that the deployment left in place would never be recorded.
+#
+# The commit records the identity of the engine that is in place now,
+# and that identity is enforced by the classification from then on: a
+# guest whose engine changed behind the back of the record is an
+# *unknown* state, and the deployment halts on it instead of treating it
+# as an unchanged deployment.
+- name: Commit the activation and record the engine that it left in place
+  ansible.builtin.command:
+    # The arguments are a list and not a command string, so that an
+    # argument can never be split or swallowed by the shell that the
+    # string form would need.
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "{{ polystrata_service_engine_preserve_helper }}"
+      - "commit"
+      - "--preserve-dir"
+      - "{{ polystrata_service_engine_preserve_dir }}"
+      - "--engine-dir"
+      - "{{ polystrata_selected_engine_dir }}"
+      - "--preserved-name"
+      - "{{ polystrata_service_engine_preserved_name }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  # The commit is idempotent: a guest that is already committed with the
+  # identity of the engine that is in place needs no new record, and the
+  # helper reports that it changed nothing. The task therefore reports a
+  # change only when the record was really written, and a clean repeat
+  # run of the deployment does not claim that it deployed something.
+  changed_when: >-
+    ((polystrata_service_engine_commit.stdout | default('{}', true) | from_json)['changed']
+     | default(false)) | bool
+  register: polystrata_service_engine_commit
+  failed_when: false
+  tags: [service]
+
+# The commit has to be observed. A commit that did not happen leaves the
+# deployment in a state that the next run cannot establish, and the
+# deployment reports it instead of claiming that it committed.
+- name: Record the result of the commit of the activation
+  ansible.builtin.set_fact:
+    polystrata_service_commit_complete: >-
+      {{ ((polystrata_service_engine_commit.stdout | default('{}', true) | from_json)['ok'] | default(false)) | bool }}
+  tags: [service]
+
+- name: Require the activation to be committed
+  ansible.builtin.assert:
+    that:
+      - polystrata_service_commit_complete | default(false) | bool
+    fail_msg: >-
+      The activation of {{ polystrata_model_name | lower }} succeeded, but the
+      deployment could not be committed. The record of the transaction is
+      the authority on the state of the deployment, and without it the next
+      run finds an executable at the expected path and no record, which is
+      exactly what an interrupted upgrade leaves behind. The observation of
+      the helper was:
+      {{ polystrata_service_engine_commit.stdout | default('') }}
+      {{ polystrata_service_engine_commit.stderr | default('') }}
+    quiet: true
+  tags: [service]
+
+# The garbage collection of the preserved engine.
+#
+# The activation is committed at this point: the block above proved the
+# replacement engine with the authenticated functional verification, and a
+# failure of the activation would have entered the rescue instead of
+# reaching this task. The preserved engine is no longer needed as the
+# rollback target, so it is destroyed here.
+#
+# The removal is deliberately OUTSIDE the transaction. Deleting the
+# rollback artifact is the irreversible commit boundary: a deletion that
+# only partly succeeds must not enter the rescue, because the rescue
+# would then roll back against a recovery copy that is already gone. The
+# failure of the cleanup therefore leaves the healthy new service in
+# place and is reported as an incomplete cleanup.
+- name: Remove the preserved engine after the committed activation
+  ansible.builtin.command:
+    # The arguments are a list and not a command string, so that an
+    # argument can never be split or swallowed by the shell that the
+    # string form would need.
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "{{ polystrata_service_engine_preserve_helper }}"
+      - "remove"
+      - "--preserve-dir"
+      - "{{ polystrata_service_engine_preserve_dir }}"
+      - "--engine-dir"
+      - "{{ polystrata_selected_engine_dir }}"
+      - "--preserved-name"
+      - "{{ polystrata_service_engine_preserved_name }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  # The removal is idempotent: a guest that carries no recovery copy has
+  # nothing to remove, and the helper reports that it changed nothing.
+  # The task therefore reports a change only when the recovery copy was
+  # really destroyed.
+  changed_when: >-
+    ((polystrata_service_preserved_engine_removal.stdout | default('{}', true) | from_json)['changed']
+     | default(false)) | bool
+  failed_when: false
+  register: polystrata_service_preserved_engine_removal
+  when: >-
+    polystrata_service_deployment_state.rollback_required | bool
+    or polystrata_service_deployment_state.cleanup_pending | bool
+  tags: [service]
+
+# The cleanup has to be observed. A removal that only partly succeeded
+# leaves a recovery copy behind, and the deployment reports that as an
+# incomplete cleanup instead of claiming that the guest carries one
+# engine. It does not roll the activation back: the new service is
+# healthy and the rollback target was the very thing that the cleanup
+# was removing.
+- name: Record the result of the cleanup of the preserved engine
+  ansible.builtin.set_fact:
+    polystrata_service_cleanup_complete: >-
+      {{ ((polystrata_service_preserved_engine_removal.stdout | default('{}', true) | from_json)['ok'] | default(false)) | bool }}
+  when: >-
+    polystrata_service_deployment_state.rollback_required | bool
+    or polystrata_service_deployment_state.cleanup_pending | bool
+  tags: [service]
+
+- name: Report an incomplete cleanup of the preserved engine
+  ansible.builtin.debug:
+    msg: >-
+      The activation of {{ polystrata_model_name | lower }} is committed and the
+      service is healthy, but the removal of the preserved engine did not
+      complete. The recovery copy is left in
+      {{ polystrata_service_engine_preserve_dir }} and it has to be removed by
+      hand. The observation of the helper was:
+      {{ polystrata_service_preserved_engine_removal.stdout | default('') }}
+      {{ polystrata_service_preserved_engine_removal.stderr | default('') }}
+  when:
+    - >-
+      polystrata_service_deployment_state.rollback_required | bool
+      or polystrata_service_deployment_state.cleanup_pending | bool
+    - not polystrata_service_cleanup_complete | default(false) | bool
+  tags: [service]
 
 # The secret must not appear in the unit's arguments, in the unit file or in
 # the service's own log. The unit is read from the running systemd manager,
@@ -781,7 +1497,7 @@
 
 - name: Read the deployed PolyStrata unit file
   ansible.builtin.slurp:
-    src: /etc/systemd/system/polystrata.service
+    src: "{{ polystrata_service_unit_path }}"
   register: polystrata_service_unit_file_raw
   tags: [verification]
 
@@ -800,13 +1516,13 @@
 
 - name: Read the existing verification evidence
   ansible.builtin.stat:
-    path: /var/lib/polystrata/verification.json
+    path: "{{ polystrata_service_evidence_dir }}/verification.json"
   register: polystrata_service_evidence_stat
   tags: [verification]
 
 - name: Read the existing verification evidence content
   ansible.builtin.slurp:
-    src: /var/lib/polystrata/verification.json
+    src: "{{ polystrata_service_evidence_dir }}/verification.json"
   register: polystrata_service_evidence_raw
   when: polystrata_service_evidence_stat.stat.exists
   tags: [verification]
@@ -844,8 +1560,23 @@
         },
         "tail_skip": {
           "configured": {{ polystrata_model_tail_skip | int }},
-          "active": {{ polystrata_service_tail_skip_active | default(false) | bool | lower }},
-          "log_lines": {{ polystrata_service_tail_skip_lines.stdout | default('0') | trim }}
+          "state": "{{ polystrata_service_tail_skip.state | default('unknown') }}",
+          "active": {{ polystrata_service_tail_skip.active | default(none) | bool | lower if polystrata_service_tail_skip.active is not none else 'null' }},
+          "experts_before": {{ polystrata_service_tail_skip.before_experts | default(0) | int }},
+          "experts_after": {{ polystrata_service_tail_skip.after_experts | default(0) | int }},
+          "experts_delta": {{ polystrata_service_tail_skip.experts_delta | default(0) | int }},
+          "entries_before": {{ polystrata_service_tail_skip.before_entries | default(0) | int }},
+          "entries_after": {{ polystrata_service_tail_skip.after_entries | default(0) | int }},
+          "entries_delta": {{ polystrata_service_tail_skip.entries_delta | default(0) | int }},
+          "log_lines": {{ polystrata_service_tail_skip.lines | default(0) | int }},
+          "counter_cumulative": true,
+          "counter_reset": {{ polystrata_service_tail_skip.counter_reset | default(false) | bool | lower }},
+          "log_readable": {{ polystrata_service_tail_skip.readable | default(false) | bool | lower }},
+          "readings_comparable": {{ polystrata_service_tail_skip.comparable | default(false) | bool | lower }},
+          "log_existed_before": {{ polystrata_service_tail_skip.before_exists | default(false) | bool | lower }},
+          "log_existed_after": {{ polystrata_service_tail_skip.after_exists | default(false) | bool | lower }},
+          "log_error_before": {{ polystrata_service_tail_skip.before_error | default('') | to_nice_json }},
+          "log_error_after": {{ polystrata_service_tail_skip.after_error | default('') | to_nice_json }}
         },
         "polystrata_service_gpu_before_inference": {{ polystrata_service_gpu_before_inference.stdout | to_nice_json }},
         "polystrata_service_gpu_after_inference": {{ polystrata_service_gpu_after_inference.stdout | to_nice_json }},
@@ -864,7 +1595,7 @@
 
 - name: Record functional verification evidence
   ansible.builtin.copy:
-    dest: /var/lib/polystrata/verification.json
+    dest: "{{ polystrata_service_evidence_dir }}/verification.json"
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
     mode: "0640"

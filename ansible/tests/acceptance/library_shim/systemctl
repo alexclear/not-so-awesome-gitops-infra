@@ -1,0 +1,167 @@
+#!/bin/sh
+# A fake `systemctl` for the acceptance of the PolyStrata roles.
+#
+# The acceptance runs on a control host that has no service manager. The
+# real `systemctl` would fail on every call, and the failure would have
+# nothing to do with the transaction that is under test.
+#
+# The fake answers the calls that the `systemd_service` module makes:
+#
+# * `show <unit>` answers a unit that is loaded and running, so that the
+#   module accepts the service as existing.
+# * `show <unit> --property=ExecStart` answers an empty ExecStart,
+#   because the role reads it to prove that the API key is not in the
+#   arguments of the service.
+# * every other call answers with success.
+#
+# The calls are recorded into the file that the environment variable
+# `POLYSTRATA_ACCEPTANCE_SYSTEMD_LOG` names, so that the acceptance can
+# observe that the service was really started or restarted.
+#
+# The *restart* is the point at which the simulated service changes the
+# model that it runs. The fake API keeps answering with the model that the
+# new deployment installed, so a rollback that did not really restore the
+# previous model would still look healthy. The shim therefore switches the
+# fake API back to the previous model, and only then, when the unit that
+# is in place is the unit of the previous model *and* the engine that is
+# in place is the engine of the previous model.
+#
+# The previous unit and the previous engine are the ones that the guest
+# carried before the deployment. The shim reads them from the guest:
+#
+# * the unit of the previous model is the copy that the acceptance kept
+#   at `$POLYSTRATA_ACCEPTANCE_PREVIOUS_UNIT`,
+# * the engine of the previous model is the copy that the acceptance kept
+#   at `$POLYSTRATA_ACCEPTANCE_PREVIOUS_ENGINE`.
+#
+# The engine of the previous model is a *copy* and not the preserved
+# directory itself: a successful rollback moves the preserved engine into
+# the engine directory, so the preserved directory is empty afterwards and
+# cannot be compared against anything.
+#
+# When the shim cannot prove that both of them are in place, it leaves the
+# fake API alone: the service keeps answering with the new model, and the
+# rollback verification observes that the previous model was not restored.
+set -e
+
+log="${POLYSTRATA_ACCEPTANCE_SYSTEMD_LOG:-/dev/null}"
+control="${POLYSTRATA_ACCEPTANCE_API_CONTROL:-}"
+previous_unit="${POLYSTRATA_ACCEPTANCE_PREVIOUS_UNIT:-}"
+previous_engine="${POLYSTRATA_ACCEPTANCE_PREVIOUS_ENGINE:-}"
+new_model="${POLYSTRATA_ACCEPTANCE_NEW_MODEL:-}"
+new_mode="${POLYSTRATA_ACCEPTANCE_NEW_MODE:-}"
+unit_path="${POLYSTRATA_ACCEPTANCE_UNIT_PATH:-}"
+engine_dir="${POLYSTRATA_ACCEPTANCE_ENGINE_DIR:-}"
+
+record() {
+    if [ -n "$log" ] && [ "$log" != "/dev/null" ]; then
+        printf '%s\n' "$*" >> "$log" 2>/dev/null || true
+    fi
+}
+
+record "$*"
+
+# The first executable of a directory is the engine of that directory.
+engine_of() {
+    for candidate in "$1"/*; do
+        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The restart switches the simulated service back to the previous model,
+# but only when the rollback really put the previous unit and the
+# previous engine in place.
+restore_previous_model() {
+    if [ -z "$control" ] || [ -z "$previous_unit" ] || [ -z "$previous_engine" ]; then
+        return 1
+    fi
+    if [ ! -f "$previous_unit" ] || [ ! -f "$previous_engine" ]; then
+        return 1
+    fi
+    # The unit in place has to be the unit of the previous model.
+    if [ -z "$unit_path" ] || [ ! -f "$unit_path" ]; then
+        return 1
+    fi
+    if ! cmp -s "$previous_unit" "$unit_path"; then
+        return 1
+    fi
+    # The engine in place has to be the engine of the previous model. The
+    # copy of the previous engine is compared with the engine that is in
+    # place, byte for byte.
+    if [ -z "$engine_dir" ] || [ ! -d "$engine_dir" ]; then
+        return 1
+    fi
+    engine_binary="$(engine_of "$engine_dir")" || return 1
+    if ! cmp -s "$previous_engine" "$engine_binary"; then
+        return 1
+    fi
+    # The rollback is proven: the simulated service now runs the previous
+    # model again.
+    printf 'old-model\n' > "$control/model"
+    printf 'ok\n' > "$control/mode"
+    record "restored previous model"
+    return 0
+}
+
+case "$1" in
+    show)
+        # The role asks for the ExecStart of the unit. An empty value is
+        # what a unit without the API key in its arguments looks like.
+        for argument in "$@"; do
+            if [ "$argument" = "ExecStart" ]; then
+                echo "ExecStart="
+                exit 0
+            fi
+        done
+        echo "LoadState=loaded"
+        echo "ActiveState=active"
+        echo "SubState=running"
+        echo "UnitFileState=static"
+        echo "CanStart=yes"
+        echo "CanStop=yes"
+        exit 0
+        ;;
+    is-system-running)
+        echo "running"
+        exit 0
+        ;;
+    list-units)
+        echo "polystrata.service loaded active running PolyStrata"
+        exit 0
+        ;;
+esac
+
+# The restart is the point at which the simulated service really comes up
+# again with the unit that is in place. The shim models that:
+#
+# * When the unit in place is the unit of the *previous* model and the
+#   engine in place is the engine of the previous model, the simulated
+#   service comes up on the previous model again. This is the rollback.
+# * When the unit in place is the unit of the *new* deployment, the
+#   simulated service comes up on the new model, and it fails the
+#   functional verification of the activation.
+#
+# The shim never switches the model on its own: the model that the
+# service runs is decided by the unit that is in place, which is exactly
+# what a real service manager does.
+case " $* " in
+    *" restart "*|*" restart "*)
+        if ! restore_previous_model; then
+            # The unit in place is not the unit of the previous model, so
+            # the service comes up on the new model.
+            if [ -n "$control" ] && [ -n "$new_model" ]; then
+                printf '%s\n' "$new_model" > "$control/model"
+                if [ -n "$new_mode" ]; then
+                    printf '%s\n' "$new_mode" > "$control/mode"
+                fi
+                record "started the new model"
+            fi
+        fi
+        ;;
+esac
+
+exit 0

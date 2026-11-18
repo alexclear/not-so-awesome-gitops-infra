@@ -145,9 +145,37 @@ three authentication cases, the structured tool call, the coding
 completion and the long prompt are inside the same transaction as the
 health check, so a model that comes up and answers the health endpoint
 but refuses the authenticated requests, or that answers the wrong model,
-is rolled back like any other failed activation. The verification
-evidence is written after the transaction, so a rollback leaves a record
-of what was measured and of what was restored.
+is rolled back like any other failed activation.
+
+The rollback restores the **engine** as well as the unit. The unit of
+the previous model names the engine that ran with it, and the engine of
+the failed attempt is in the way of that engine, so the previous unit
+alone would start the service on the wrong engine or on nothing at all.
+The engine is therefore put back before the service is restarted, and
+the report says whether the restoration worked instead of claiming a
+restoration that never happened.
+
+The restoration is proved in three separate ways, because they are three
+different failures:
+
+| Proof | What it establishes |
+| --- | --- |
+| the engine is in place and is executable | the rollback target is usable at all |
+| the **identity** of the restored engine matches the one that was preserved | the *correct* engine came back, not merely some executable |
+| the restored service answers the health endpoint with the previous model and the authenticated request produces an answer | the guest really serves the previous model again |
+
+An executable in the engine directory is not a rollback on its own, and
+the deployment never reports `ROLLBACK_OK` for one. The failure of the
+restoration is **not** suppressed: the deployment fails loudly and the
+recovery copy stays on the guest, because it is the only copy of the
+working engine.
+
+The evidence of a failed activation is written **inside** the rescue.
+The rescue ends with an explicit failure, so the tasks that follow the
+transaction are never reached when the activation fails: an evidence
+that is written after the transaction would never be written for a
+failed activation. The record carries the outcome, the failure, the
+rollback result and the state of the preserved engine.
 
 The unit is the thing that carries the rollback. Its `ConditionPathExists`
 names the run configuration of the model, so a service that is pointed at a
@@ -164,6 +192,344 @@ running process keeps the engine it already has and the service is never
 stopped by a build. A failed build leaves the guest with a working
 inference service on the model that ran before, and the deployment stops
 with the reason of the failure.
+
+The move is inside the transaction of the build, so that a failure of
+the build or of the move itself restores the engine. The restoration is
+verified before it is reported, and the preserved engine is **not**
+removed when the restoration fails: it is the only copy of the working
+engine, and a failed rollback has to leave it on the guest.
+
+### The previous engine survives the activation
+
+The preserved engine is the rollback target of the **whole deployment**,
+not only of the build. A build that passes its metadata check and its
+`cuobjdump` check is not a proof that the engine runs, so the previous
+engine, its configuration and its model stay intact until the
+replacement has passed the **authenticated functional verification** of
+the service role:
+
+* the health endpoint answers with the selected model and reports that
+  the model is loaded;
+* the models endpoint lists the selected model;
+* the unauthenticated and the wrongly authenticated requests are
+  refused with 401, and the authenticated request produces an answer;
+* the tool call matches the documented schema;
+* the coding completion generates at least 256 tokens;
+* the long prompt is read in full.
+
+Only then does the service role remove the preserved engine. A failure
+of any of those checks restores the previous engine, the previous unit
+and the previous model.
+
+### The states of a deployment
+
+The requirement for a preserved engine is **conditional on a replacement
+transaction actually happening**. The deployment classifies itself into
+one of these states before it touches the service:
+
+| State | Meaning | Rollback target |
+| --- | --- | --- |
+| `fresh_installation` | the guest has no engine yet | none, and none is required |
+| `unchanged` | the engine that runs is the engine that was built, and nothing was replaced | none, and none is required |
+| `replacement` | the engine that runs now was built as a replacement | the preserved engine, and it is required |
+| `unknown` | the state cannot be established | the deployment **halts** |
+
+A fresh installation must not pretend that an earlier working engine
+exists, and an unchanged deployment must not be refused for the lack of
+a rollback target. An **unconditional** requirement would break both: a
+fresh installation could not be activated at all, and the second run of
+a deployment that had already succeeded would fail, because the first
+run removed its preserved engine when it committed. The same condition
+applies to the **build** transaction: a fresh installation has no engine
+to move aside, so the build proceeds without a rollback target and the
+rescue does not pretend to have restored an engine that never existed.
+
+A replacement whose preserved engine is **unusable** is still a
+replacement, and the deployment refuses it **before** the activation
+starts: the engine was moved aside, so there has to be something to roll
+back to.
+
+### The transaction record is the authority
+
+The classification is driven by the **transaction record** that the
+deployment writes next to the preserved engine, and not by the
+filesystem alone. The record carries the phase of the transaction
+(`fresh`, `preserving`, `built`, `activated` or `restored`), the
+**kind** of the transaction (`fresh` or `replacement`) and the identity
+of the engine that ran before the deployment.
+
+The kind is needed because the phase alone cannot tell a fresh
+installation from a replacement: a fresh installation has no preserved
+engine **by definition**, and a `built` phase without one would be read
+as an ambiguous state. The activation of the very first engine of a
+guest would then be refused by the deployment-state assertion, even
+though the build and its proof had succeeded. A `built` phase of a
+*replacement* that has no preserved engine is still a contradiction: the
+engine that ran was moved aside and the rollback target is gone.
+
+An executable at the expected path does **not** establish that no
+replacement happened: an interrupted upgrade leaves exactly that
+behind, together with no preserved engine. Such a state is
+**indistinguishable** from an unchanged deployment by the filesystem
+alone, and the deployment therefore reports it as `unknown` and
+**halts** instead of bypassing the rollback requirement on a guess. The
+same is true of a record that the filesystem contradicts.
+
+The identity of the preserved engine is checked **before** anything is
+moved, and a **recorded identity is required**: a restoration without
+one cannot be proved to be the restoration of the engine that ran
+before the deployment, so it is refused and **nothing is moved**. A
+missing identity is a real possibility and not a theoretical one: the
+preservation moves the engine aside *before* it writes the identity, so
+an interruption between the two operations leaves exactly that state.
+A preserved engine that was replaced or corrupted is detected
+while the filesystem is still untouched, so that the recovery copy and
+the engine in place are both left exactly as they were; the identity is
+checked again after the restoration, because that is the check that
+proves the engine that runs is the right one.
+
+### One state contract for the build, the activation and the commit
+
+The build, the activation and the commit used to decide **on their own**
+what the state of the guest was, and they disagreed. The build labelled
+a guest whose state could not be established as a `replacement` and
+wrote a record for it, the activation read the very same guest as
+`unknown` and halted, and the commit recorded an identity that nothing
+enforced. The three of them now read **one** resolution of the state,
+the one that the `state` operation of the helper reports.
+
+The consequences of that are the following.
+
+* **A successful activation is committed explicitly.** The commit is
+  the `commit` operation of the helper, and it is **independent** of
+  whether there is an older engine to remove. A fresh installation has
+  no recovery copy, so the removal does nothing at all, and without the
+  explicit commit its record would stay in the `built` phase forever:
+  the next run would read the guest as a fresh installation that was
+  never committed.
+
+* **The committed identity is enforced.** The record of a committed
+  deployment carries the identity of the engine that it left in place,
+  and the classification compares the engine in place with it. An
+  engine whose bytes changed behind the back of the record, and a
+  committed record that carries no identity at all, are both an
+  `unknown` state: the deployment halts instead of treating them as an
+  unchanged deployment.
+
+* **A committed deployment requires its active engine.** A leftover
+  recovery directory does not stand in for the engine that was
+  committed: a deployment whose engine is gone has lost its engine, and
+  it is not an unchanged deployment.
+
+* **The build fails closed on an unknown state.** The plan of the build
+  reports the state of the guest and refuses it when it is `unknown`.
+  The preservation refuses it as well, and it writes no record: a
+  build that went ahead with it would erase the very ambiguity that the
+  activation is supposed to halt on.
+
+* **An installation that predates the records is adopted explicitly.**
+  Such a guest is resolved by the `adopt` operation of the helper,
+  which records the engine that the guest carries as the committed one,
+  with its identity. The alternative is an explicit approval of the
+  replacement with `polystrata_engine_approve_unknown_state`, which
+  tells the helper that the operator decided to replace an engine that
+  no record explains. The adoption accepts only an **absent** record: a
+  record that is there but cannot be parsed is the evidence of an
+  interrupted write, and it is preserved for a forensic inspection
+  instead of being overwritten.
+
+### No recovery artifact is touched without authorization
+
+Every operation of the helper obeys one invariant:
+
+> No operation may destroy, replace or certify a recovery artifact
+> unless the persisted transaction state and the artifact's own
+> identity authorize that operation.
+
+The consequences for the operator are the following.
+
+* **The removal never creates a commit.** The removal of the recovery
+  copy requires an existing, identity-matching committed record. A
+  removal that manufactured the commit by itself destroyed the rollback
+  target of a deployment that nobody verified, and it recorded an
+  engine that nobody proved. The commit itself is idempotent, so a
+  clean repeat run of the deployment reports no change.
+
+* **A recovery copy is a verifiable rollback target only when it
+  carries a recorded identity that matches its own bytes.** An orphan
+  preservation directory, whose transaction is missing, is an `unknown`
+  state and the deployment halts on it. An executable in the
+  preservation directory is not a *verifiable* rollback target, and it
+  needs an explicit recovery decision rather than an automatic
+  acceptance.
+
+* **An interrupted cleanup is reconciled before any new build.** The
+  commit of a deployment and the removal of its recovery copy are two
+  separate operations, and an interruption between them leaves a
+  committed deployment that still carries the recovery copy of the
+  engine that it replaced. That leftover is not the rollback target of
+  the next replacement: the engine that the record committed is,
+  because that is the engine that the next build replaces. The
+  `reconcile` operation of the helper verifies the committed identity
+  and then replaces the leftover with a copy of the committed engine.
+  The restoration refuses a stale generation even when the
+  reconciliation was not run, so the wrong engine never comes back.
+
+  The reconciliation **never destroys a recovery artifact to make room
+  for another one**. The committed engine is copied into a *staging*
+  directory that is unique to the attempt, the copy is verified there
+  by its own SHA-256 against the committed identity, and only then is
+  it put in the place of the recovery copy. The superseded copy is
+  *renamed* into a *retired* directory of its own rather than deleted.
+  A reconciliation that fails therefore leaves the recovery copy, the
+  engine that runs and the staging directory of the attempt exactly as
+  they were, and a reconciliation that is retried stages into a
+  directory of its own instead of deleting the artifact of the earlier
+  attempt. The leftovers of the reconciliations are removed by the
+  cleanup, which is the irreversible commit boundary and the only
+  operation that is allowed to destroy anything.
+
+* **A corrupted record is evidence, not an absence.** The helper tells
+  an absent record, an unreadable one and an invalid one apart. Only
+  the absent one qualifies for the ordinary legacy adoption.
+
+  An invalid or unreadable record also resolves the state of the
+  guest to `unknown` **before** any filesystem-based classification,
+  including the fresh installation. A guest that carries a truncated
+  record and no engine at all is therefore *not* a fresh installation:
+  the truncated record is the evidence of an interrupted write, and the
+  ordinary build path must not overwrite it with a valid one. The
+  preservation refuses such a guest even when the replacement was
+  approved explicitly, because the approval answers the question of
+  the *replacement* and not the question of the *evidence*.
+
+### The cleanup is the commit boundary
+
+The removal of the preserved engine is the **irreversible commit
+boundary** of the deployment, and it is deliberately *outside* the
+reversible transaction. Deleting the rollback artifact inside the
+transaction would mean that a failure of the deletion itself could
+enter the rescue with the rollback target already destroyed or half
+destroyed, and the rescue would then roll back against an incomplete
+recovery copy.
+
+The removal therefore happens after the activation is committed. A
+failure of the cleanup leaves the **healthy new service** in place and
+reports an incomplete cleanup; it does not start a rollback against the
+very artifact that the cleanup was removing.
+
+The cleanup **keeps the transaction record**. The record is the
+authority on the state of the deployment, and a deployment that
+committed has to keep it: without it, the next run finds an executable
+at the expected path, no preserved engine and no record, which is
+exactly what an interrupted upgrade leaves behind, and the state of the
+deployment cannot be established any more. The explicit commit *writes*
+the record with the phase `activated` and the identity of the engine
+that it left in place, and the cleanup never deletes the only record of
+a completed deployment nor rewrites the identity behind the back of
+the commit. The identity of the *preserved* engine is dropped together
+with the recovery copy: that engine is gone.
+
+### The one-time adoption of the live guest
+
+A guest that predates the transaction records carries an engine and no
+record, and that is exactly the state that an interrupted upgrade
+leaves behind. The deployment refuses such a guest by default, and the
+operator resolves it **once**, explicitly.
+
+The resolution is a **read-only inspection followed by an explicit
+adoption**, and not the global approval
+`polystrata_engine_approve_unknown_state`. The approval tells the
+helper that *every* unknown state may be replaced, and it therefore
+also approves the states that the operator did not inspect. The
+adoption names the engine that the guest really carries.
+
+```sh
+# 1. Read the state of the guest, without changing anything.
+python3 /opt/polystrata/engine_preserve.py state \
+    --preserve-dir /opt/.polystrata-engine-preserve \
+    --engine-dir /opt/polystrata/engine-poly \
+    --preserved-name engine
+
+# 2. Read the identity of the engine that the guest carries.
+python3 /opt/polystrata/engine_preserve.py identity \
+    --preserve-dir /opt/.polystrata-engine-preserve \
+    --engine-dir /opt/polystrata/engine-poly \
+    --preserved-name engine
+
+# 3. Look at the artifacts that the inspection reported.
+ls -la /opt/.polystrata-engine-preserve/
+
+# 4. Adopt the engine, once, when the inspection shows that the guest
+#    carries an engine and no transaction record.
+python3 /opt/polystrata/engine_preserve.py adopt \
+    --preserve-dir /opt/.polystrata-engine-preserve \
+    --engine-dir /opt/polystrata/engine-poly \
+    --preserved-name engine
+```
+
+The adoption is refused when the guest carries a record that cannot be
+parsed. That record is then the evidence of an interrupted write, and
+it has to be inspected by hand before the state of the guest is
+established.
+
+The **model disk is not touched** by any of this: the adoption reads
+the engine and writes the transaction record, and the record lives in
+`/opt/.polystrata-engine-preserve/` next to the engine itself.
+
+The acceptance of this contract is `ansible/tests/acceptance/`. It runs
+the real task files of both transactions against a simulated guest and
+injects the faults that the rollback has to survive: a failure of the
+build after the installation, a failure of the restoration, a failure of
+the identity check of the restoration, a failure of the activation after
+a successful compilation, a fresh installation of both transactions, an
+unchanged deployment, an unusable rollback target, an interrupted
+upgrade and a failure of the cleanup.
+
+The acceptance of the **lifecycle** is
+`ansible/tests/acceptance/run_lifecycle_transaction.py`. It runs the two
+roles **sequentially** against one guest that keeps its state between
+the runs, because the acceptance of the two transactions separately
+cannot see a broken lifecycle between them: each of them starts from a
+guest that the runner prepared itself, and neither of them reads the
+state that the other one left behind. The lifecycle acceptance covers a
+fresh installation end to end, a replacement end to end, the run after
+the cleanup, a preservation that was interrupted before it wrote its
+identity, and the interrupted cleanup: the whole sequence of the
+deployment, the commit, the interrupted cleanup, the next deployment,
+the failure of the next activation and the rollback, where the engine
+that comes back has to be the engine that the record committed.
+
+The assertions are made on the **task outcomes** and not on the presence
+of a task banner in the transcript. Ansible's block semantics make that
+difference decisive: an outer `rescue` can recover an inner failure and
+let the execution continue, so the presence of a name in the transcript
+proves nothing about the outcome of the task. The exit status of every
+play is preserved and asserted as well.
+
+The proof of a rollback is made on the **live answer** of the simulated
+service and not on the transcript. The simulated service runs the
+**previous** model when the deployment starts, because that is the model
+that the role reads from the health endpoint to learn its rollback
+target. The systemd shim brings the simulated service up on the model
+that the unit in place names, and it does so only when the unit and the
+engine in place are the ones of the previous model. A rollback that
+restored nothing therefore leaves the service answering with the new
+model, and the acceptance observes that.
+
+The suite carries **negative controls**: disabling the service restart,
+restoring the wrong unit and answering with an invalid completion each
+have to turn the acceptance red. A suite that stays green when the
+rollback is broken proves nothing about the rollback.
+
+The lifecycle acceptance carries its own **negative controls**, one for
+every defect of the lifecycle: a cleanup that deletes the record of the
+committed deployment, a record that does not carry the kind of the
+transaction and a restoration that accepts a missing identity each have
+to turn the acceptance red.
+
+The runner returns its own exit status when it could not run at all, so
+that a skipped acceptance is never read as a green gate.
 
 ## The measurements
 
@@ -257,11 +623,72 @@ the upstream's own comparison against llama.cpp was performed without
 omitted experts.
 
 The deployment observes this instead of assuming it: the engine's request
-log carries the line `route tail skip: N missed experts skipped` while
-the optimisation is active. The verification reads that counter and
-records it in `/var/lib/polystrata/verification.json` under
-`tail_skip`, so that the state of the optimisation is a measured fact
-and not a belief.
+log carries the line
+
+```
+strata serve: route tail skip: N missed experts skipped (M entries) since the start
+```
+
+while the optimisation is active. `N` is the number of the **distinct
+experts** that were left out and `M` is the number of the routed entries
+that were skipped.
+
+Both counters are **cumulative since the start of the engine process**.
+A reading on its own therefore says nothing about the requests of the
+verification, and counting the lines of the log would say even less. The
+verification reads the counter **before** the measured requests and
+**again after** them, and it records the difference under `tail_skip` in
+`/var/lib/polystrata/verification.json`:
+
+| Key | Meaning |
+| --- | --- |
+| `experts_before` / `experts_after` | the cumulative counter of the distinct experts |
+| `experts_delta` | the experts that were left out **during the measured requests** |
+| `entries_before` / `entries_after` | the cumulative counter of the entries |
+| `entries_delta` | the entries that were skipped **during the measured requests** |
+| `log_lines` | the number of the tail-skip lines in the log |
+| `state` | `active`, `not_active` or `unknown` |
+| `active` | `true`, `false` or `null` when the state is `unknown` |
+
+The **activity** of the optimisation is decided by `entries_delta` and
+not by `experts_delta`. The `experts` counter counts the *distinct*
+experts that were left out, so a skip that repeats an expert does not
+move it: a difference of zero does not mean that nothing was skipped,
+and a nonzero difference does not measure every repeat skip inside the
+interval. The `entries` counter counts the routed entries that were
+skipped, and its difference is what measures the activity of the
+optimisation during the measured requests.
+
+The state is **three-valued**. A log that is missing or unreadable
+yields `unknown`, and so does a counter that went *down* between the two
+readings, which means that the engine process was restarted in between
+and the pair of readings is not a measurement of anything. An absent
+observation is never reported as `active = false`: that would claim a
+measurement that was never made.
+
+The validity of a reading is derived from what the helper **reported**
+about it and not from the length of its output. The helper prints a JSON
+object even for a log that does not exist, so a nonempty output says
+nothing about whether the log was read; the flags of the helper, its
+exit status and its error message are what say that.
+
+A zero difference is a measurement of "not active" only when the two
+readings are **comparable**: both of them have to carry a tail-skip
+line, and the second one has to have seen a line that the first one did
+not. An unchanged historical log without a new counter line cannot prove
+that the optimisation was inactive during the measured requests, because
+the engine may simply not have written a line at all; such a pair is
+reported as `unknown` as well. The evidence carries the facts of the
+decision under `readings_comparable`, `log_readable`,
+`log_existed_before`, `log_existed_after`, `log_error_before` and
+`log_error_after`.
+
+The counter is read by `tail_skip_counter.py` and not by a shell
+pipeline: `ansible.builtin.command` does not interpret a shell
+operator, so a `grep -c 'route tail skip:' LOG || true` passes `||` and
+`true` to `grep` as arguments. `grep` then fails with exit code 2 and
+prefixes its count with the name of the file, and the module reads the
+file name as if it were the count.
 
 The configuration is **not** changed on theoretical grounds. A
 controlled comparison would run the same weights, the same prompts and

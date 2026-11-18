@@ -29,3 +29,39 @@ polystrata_service_api_key_credential_name: polystrata-api-key
 # root, like every other file that the deployment installs, and is world
 # readable because the service account has to execute it.
 polystrata_service_api_key_wrapper_path: /usr/local/sbin/polystrata-start
+# The directory that holds the engine that ran before the deployment, and
+# the name of the engine inside it.
+#
+# The engine build role preserves the engine that runs now before it
+# builds a replacement, and it leaves that preserved engine on the guest.
+# The preserved engine is the rollback target of the whole deployment: it
+# is removed only after the replacement has passed the authenticated
+# functional verification below, and it is restored when the activation
+# fails. A build that passes its structural checks is not a proof that
+# the engine runs, so the previous engine has to stay intact until the
+# service has answered on the new one.
+polystrata_service_engine_preserve_dir: /opt/.polystrata-engine-preserve
+polystrata_service_engine_preserved_name: engine
+# The helper that owns the lifecycle of the preserved engine. It lives in
+# the installation directory, because the engine build role installs it
+# there before it moves the engine aside.
+polystrata_service_engine_preserve_helper: "{{ polystrata_install_dir }}/engine_preserve.py"
+# The path of the systemd unit of the service and the directory that
+# holds the evidence of the verification.
+#
+# They are variables and not literals, so that the acceptance of the
+# activation transaction can exercise the role against a simulated
+# guest instead of against the control host. The values are the ones of
+# the real deployment, so the production behaviour does not change.
+polystrata_service_unit_path: /etc/systemd/system/polystrata.service
+polystrata_service_evidence_dir: /var/lib/polystrata
+# The owner and the group of the API key credential.
+#
+# The credential is root-owned on the real deployment, so that the service
+# account cannot read it. The owner and the group are variables so that
+# the acceptance of the activation transaction can exercise the role
+# against a simulated guest without the privileges of the control host.
+# The values are the ones of the real deployment, so the production
+# behaviour does not change.
+polystrata_service_api_key_credential_owner: root
+polystrata_service_api_key_credential_group: root

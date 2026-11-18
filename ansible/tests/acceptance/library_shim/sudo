@@ -1,0 +1,42 @@
+#!/bin/sh
+# A fake `sudo` for the acceptance of the PolyStrata roles.
+#
+# The acceptance runs on a control host where the account that runs it
+# has no sudo privileges, and the roles escalate to the service account
+# with `become`. The real `sudo` would fail on every escalation, and
+# the failure would have nothing to do with the transaction that is
+# under test.
+#
+# The fake accepts the options that Ansible passes and runs the command
+# as the requested user when the account can change to it, and as itself
+# otherwise. The guest of the acceptance is owned by the account that
+# runs the acceptance, so the escalation is a formality there.
+set -e
+
+user=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -u|-g|--user|--group)
+            user="$2"
+            shift 2
+            ;;
+        -n|-H|-E|-S|-b|-H)
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ -n "$user" ] && [ "$user" != "root" ]; then
+    # The account of the acceptance owns the guest, so the command runs
+    # as the account that runs the acceptance.
+    exec "$@"
+fi
+
+exec "$@"

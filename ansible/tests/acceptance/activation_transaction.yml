@@ -1,0 +1,95 @@
+---
+# The acceptance of the activation transaction of the `polystrata_service`
+# role.
+#
+# The play includes the *real* task file of the role, so that the
+# activation and its rescue are exercised exactly as they are deployed.
+#
+# The simulated failure is a failure *after* a successful compilation: the
+# fake API answers the health endpoint and the models endpoint, and then it
+# answers the completion with an empty content. That is the failure that
+# the rollback of the activation has to survive, and it is not the failure
+# of the build: the engine was compiled and installed, and the failure
+# happens during the authenticated functional verification.
+#
+# The variables of the play are set by the runner that calls it, so that
+# the same play runs against any sandbox directory.
+- name: Acceptance of the PolyStrata activation transaction
+  hosts: localhost
+  gather_facts: true
+  connection: local
+  # The defaults of the real role are loaded, so that every variable that
+  # the role reads resolves exactly as it does in the deployment.
+  #
+  # The values that the acceptance has to change are NOT set here: a
+  # `vars_files` entry wins over the `vars` of the play, so the overrides
+  # are passed as extra variables by the runner, which have the highest
+  # precedence of all.
+  vars_files:
+    - "{{ repo }}/ansible/roles/polystrata_service/defaults/main.yml"
+  # The handlers of the real role are included, so that the notification
+  # of the restart finds the handler that it expects.
+  handlers:
+    - name: Restart polystrata service
+      ansible.builtin.systemd_service:
+        name: polystrata.service
+        state: restarted
+        daemon_reload: true
+  tasks:
+    # The helper of the guest is installed only when the guest does not
+    # carry one already: a guest whose helper is broken on purpose must
+    # keep it, so that the failure of the cleanup can be exercised.
+    - name: Install the engine preservation helper
+      ansible.builtin.copy:
+        src: "{{ repo }}/ansible/roles/polystrata/files/engine_preserve.py"
+        dest: "{{ polystrata_install_dir }}/engine_preserve.py"
+        mode: "0755"
+      when: not (polystrata_install_dir ~ '/engine_preserve.py') is file
+
+    - name: Install the tail-skip counter helper
+      ansible.builtin.copy:
+        src: "{{ repo }}/ansible/roles/polystrata_service/files/tail_skip_counter.py"
+        dest: "{{ polystrata_install_dir }}/tail_skip_counter.py"
+        mode: "0644"
+
+    - name: Create the directory that holds the templates of the simulated guest
+      ansible.builtin.file:
+        path: "{{ guest_root }}/templates"
+        state: directory
+        mode: "0755"
+
+    # The templates and the files of the real role are installed into
+    # the template and the file directory of the play, so that the role
+    # finds them with the very same search path that it uses in the
+    # deployment.
+    - name: Install the templates of the real role
+      ansible.builtin.copy:
+        src: "{{ repo }}/ansible/roles/polystrata_service/templates/"
+        dest: "{{ acceptance_template_dir }}/"
+        mode: "0644"
+      loop:
+        - polystrata.service.j2
+        - polystrata-api-key-wrapper.sh.j2
+
+    - name: Install the files of the real role
+      ansible.builtin.copy:
+        src: "{{ repo }}/ansible/roles/polystrata_service/files/"
+        dest: "{{ acceptance_file_dir }}/"
+        mode: "0644"
+
+    # The transaction ends with an explicit failure, because the fake API
+    # answers the completion with an empty content. The failure is the
+    # fault that is under test, so the play catches it and observes the
+    # state of the guest afterwards.
+    - name: Run the real activation transaction of the polystrata_service role
+      block:
+        - name: Run the transaction
+          ansible.builtin.include_tasks: >-
+            {{ repo }}/ansible/roles/polystrata_service/tasks/main.yml
+      rescue:
+        - name: Note the failure that the transaction raised
+          ansible.builtin.debug:
+            msg: >-
+              The activation failed as the acceptance requires: the fake API
+              answered the completion with an empty content after the engine
+              had been compiled and installed.

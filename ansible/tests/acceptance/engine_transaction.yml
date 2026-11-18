@@ -1,0 +1,70 @@
+---
+# The acceptance of the engine transaction of the `polystrata` role.
+#
+# The play includes the *real* task file of the role, so the
+# transaction is exercised exactly as it is deployed. The stub of the
+# upstream procedure installs an engine whose metadata does not carry
+# the toolkit of the card, so the proof of the build fails *after* the
+# new engine has been installed. That is the failure that the rollback
+# has to survive.
+#
+# The variables of the play are set by the runner that calls it, so that
+# the same play runs against any sandbox directory.
+- name: Acceptance of the PolyStrata engine transaction
+  hosts: localhost
+  gather_facts: true
+  connection: local
+  vars:
+    # The paths of the simulated guest. The runner sets them, so that
+    # the play runs against any sandbox directory.
+    polystrata_install_dir: "{{ guest_root }}/opt/polystrata"
+    polystrata_data_dir: "{{ guest_root }}/srv/polystrata-data"
+    polystrata_service_user: "{{ ansible_user_id }}"
+    polystrata_service_group: "{{ ansible_user_id }}"
+    polystrata_selected_engine_dir: "{{ polystrata_install_dir }}/engine-poly"
+    polystrata_selected_engine_executable: "{{ polystrata_selected_engine_dir }}/strata-poly"
+    polystrata_engine_preserve_dir: "{{ guest_root }}/opt/.polystrata-engine-preserve"
+    polystrata_engine_preserved_name: engine
+    polystrata_model_family: qwen36
+    polystrata_model_name: NEW-MODEL
+    polystrata_model_context: 32768
+    polystrata_model_vision: "no"
+    polystrata_model_pack: newpack
+    polystrata_model_tail_skip: 6
+    polystrata_model_config: strata-new.json
+    polystrata_cuda_home: /usr/local/cuda-12.9
+    polystrata_install_timeout: 60
+    polystrata_selected_engine_decision: false
+    polystrata_engine_source_hash:
+      stdout: fingerprint
+      stderr: ""
+    # The guest of this acceptance carries an engine and no transaction
+    # record, which is exactly the state that an interrupted upgrade
+    # leaves behind: the build refuses it by default, because a build
+    # that went ahead with it would write a record that hides the
+    # ambiguity. The acceptance approves the replacement explicitly, so
+    # that it can exercise the rollback that the failed build has to
+    # survive.
+    polystrata_engine_approve_unknown_state: true
+  tasks:
+    - name: Install the engine preservation helper
+      ansible.builtin.copy:
+        src: "{{ repo }}/ansible/roles/polystrata/files/engine_preserve.py"
+        dest: "{{ polystrata_install_dir }}/engine_preserve.py"
+        mode: "0755"
+
+    # The transaction ends with an explicit failure, because the stub
+    # installs an engine that the proof rejects. The failure is the
+    # fault that is under test, so the play catches it and observes
+    # the state of the guest afterwards.
+    - name: Run the real engine transaction of the polystrata role
+      block:
+        - name: Run the transaction
+          ansible.builtin.include_tasks: >-
+            {{ repo }}/ansible/roles/polystrata/tasks/engine_transaction.yml
+      rescue:
+        - name: Note the failure that the transaction raised
+          ansible.builtin.debug:
+            msg: >-
+              The transaction failed as the acceptance requires: the proof of
+              the built engine rejects the engine that the stub installed.

@@ -24,7 +24,38 @@ polystrata_coder_preserve_dir: /opt/.polystrata-coder-preserve
 # and put back when the build or its proof fails. A move does not change
 # the inode, so the running process keeps the engine it already has and
 # the service is never stopped by the build.
+#
+# The preserved engine is the rollback target of the whole deployment, so
+# it outlives the build: it is removed only after the replacement engine
+# has passed the authenticated functional verification of the service
+# role. The service role owns that removal, because it is the role that
+# observes the replacement running.
 polystrata_engine_preserve_dir: /opt/.polystrata-engine-preserve
+# The name of the preserved engine inside the preservation directory. The
+# engine directory is moved into this path, so that the build can write
+# into the installation directory without the preserved engine being in
+# the way.
+polystrata_engine_preserved_name: engine
+# The approval that lets the build replace an engine whose state cannot be
+# established.
+#
+# A guest that carries an executable at the expected path and no
+# transaction record is an *unknown* state: an interrupted upgrade leaves
+# exactly that behind, and the two cannot be told apart by the
+# filesystem alone. The build therefore refuses such a guest by default,
+# because a build that went ahead with it would write a record that hides
+# the ambiguity that the activation is supposed to halt on.
+#
+# The operator can approve the replacement explicitly by setting this
+# variable to true. The approval is the difference between "this guest
+# carries an engine that nobody explained, and the operator decided to
+# replace it" and "this guest carries an engine that nobody explained,
+# and the build happened to be the first thing that looked".
+#
+# The alternative is the explicit adoption of the engine with the
+# `adopt` operation of the helper, which records the engine that the
+# guest carries as the committed one.
+polystrata_engine_approve_unknown_state: false
 # polystrata_model_files is defined in the group scope
 # (group_vars/inference.yml) because the read-only preflight in the
 # inference_base role measures the capacity that the shards still need.

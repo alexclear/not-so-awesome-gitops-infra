@@ -265,13 +265,31 @@ def names_number(expected: int):
     reply that names a paragraph of the prompt instead of the last one
     fails. The numbers are read out of the reply as whole numbers and
     compared as a set.
+
+    A reply that negates the expected number is not an answer that names
+    it. The prompt asks for the number of the last paragraph, and a
+    reply such as "Not 361" carries the number 361 as a *negative*
+    answer, so it must not pass the check. Every number of the reply
+    therefore has to be a positive one, and no word that denies it may
+    stand next to it.
     """
 
     def check(response: dict) -> bool:
         if not answered(response):
             return False
-        numbers = {int(match) for match in re.findall(r"-?\d+", content_of(response))}
-        return numbers == {expected}
+        content = content_of(response)
+        numbers = {int(match) for match in re.findall(r"-?\d+", content)}
+        if numbers != {expected}:
+            return False
+        # A signed number is a negation of its magnitude, and a word
+        # that denies the number denies the answer.
+        if any(match.startswith("-") for match in re.findall(r"-?\d+", content)):
+            return False
+        return not re.search(
+            r"\b(not|never|isn't|is not|n't)\b[^0-9]{0,12}" + str(expected),
+            content,
+            re.IGNORECASE,
+        )
 
     return check
 
