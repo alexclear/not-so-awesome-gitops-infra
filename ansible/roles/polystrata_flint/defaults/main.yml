@@ -1,18 +1,13 @@
 ---
-# The strata-poly engine.
+# The Flint model on the experimental strata-poly engine.
 #
-# The experimental Pascal engine lives in its own directory, next to the
-# working `engine-cuda12/` of the `strata` engine. The two never share a
-# directory, so building the Pascal engine cannot disturb the running Qwen
-# engine, and the Coder installation stays a working rollback target.
-polystrata_poly_engine_dir: "{{ polystrata_install_dir }}/engine-poly"
-polystrata_poly_engine_executable: "{{ polystrata_poly_engine_dir }}/strata-poly"
-# The pack folder of the Flint model on the dedicated model filesystem. It
-# carries the tokenizer and the expert profile that the run configuration
-# names.
-polystrata_model_pack: flint-ud-q3_k_xl
-polystrata_model_display_name: Flint 40B-A2.5B UD-Q3_K_XL
+# The engine directory, the executable, the pack folder and the display
+# name are declared in the group scope, because the shared `polystrata` role
+# and the service role read them as well. The registry entry of the model
+# carries the pack and the display name, so that a rollback target keeps
+# its own identity when it is selected again.
+#
 # The upstream procedure compiles the engine and downloads the model. The
 # timeout covers the download and the compilation together, not either of
 # them alone.
-polystrata_install_timeout: 21600
+polystrata_flint_install_timeout: 21600

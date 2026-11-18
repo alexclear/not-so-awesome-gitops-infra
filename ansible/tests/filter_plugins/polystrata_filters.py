@@ -788,8 +788,8 @@ VOLATILE_EVIDENCE_KEYS = ("verified_at",)
 DIAGNOSTIC_EVIDENCE_KEYS = (
     "verified_at",
     "inference",
-    "gpu_before_inference",
-    "gpu_after_inference",
+    "polystrata_service_gpu_before_inference",
+    "polystrata_service_gpu_after_inference",
 )
 
 

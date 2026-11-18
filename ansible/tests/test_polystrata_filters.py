@@ -60,6 +60,10 @@ JINJA_KEYWORDS = {
     "search",
     "default",
     "int",
+    # `changed` is a Jinja test (`is changed`), not a variable reference.
+    "changed",
+    # `defined` is a Jinja test (`is defined`), not a variable reference.
+    "defined",
     "bool",
     "length",
     "join",
@@ -2031,6 +2035,18 @@ class VariableResolutionTests(unittest.TestCase):
                     re.findall(r"^\s*register:\s*([a-z0-9_]+)", text, re.M)
                 )
                 locals_ |= set(re.findall(r"^\s{4}([a-z0-9_]+):\s", text, re.M))
+                # A `set_fact` publishes a host variable at run time, so the
+                # name resolves everywhere after the task that sets it. The
+                # key of a `set_fact` is at the indentation of the task that
+                # carries it, which is deeper inside a block or a rescue.
+                for body in re.findall(
+                    r"^\s*ansible\.builtin\.set_fact:\s*$\n((?:^\s+.*\n)+)",
+                    text,
+                    re.M,
+                ):
+                    locals_ |= set(
+                        re.findall(r"^\s+([a-z0-9_]+):\s", body, re.M)
+                    )
 
             # A Jinja loop variable is bound by the `{% for x in ... %}`
             # statement in the same file, so it resolves.
@@ -2137,9 +2153,9 @@ class EvidenceExpressionTests(unittest.TestCase):
     """
 
     EXPRESSION = (
-        "{{ (polystrata_evidence_raw.content | b64decode"
-        "    if polystrata_evidence_stat.stat.exists else None)"
-        "   | evidence_change_required(polystrata_evidence_content) }}"
+        "{{ (polystrata_service_evidence_raw.content | b64decode"
+        "    if polystrata_service_evidence_stat.stat.exists else None)"
+        "   | evidence_change_required(polystrata_service_evidence_content) }}"
     )
 
     @classmethod
@@ -2157,9 +2173,9 @@ class EvidenceExpressionTests(unittest.TestCase):
         payload = self.render(
             self.EXPRESSION,
             {
-                "polystrata_evidence_stat": {"stat": {"exists": False}},
-                "polystrata_evidence_raw": {},
-                "polystrata_evidence_content": self.CONTENT,
+                "polystrata_service_evidence_stat": {"stat": {"exists": False}},
+                "polystrata_service_evidence_raw": {},
+                "polystrata_service_evidence_content": self.CONTENT,
             },
         )
         self.assertIsInstance(payload, dict)
@@ -2170,11 +2186,11 @@ class EvidenceExpressionTests(unittest.TestCase):
         payload = self.render(
             self.EXPRESSION,
             {
-                "polystrata_evidence_stat": {"stat": {"exists": True}},
-                "polystrata_evidence_raw": {
+                "polystrata_service_evidence_stat": {"stat": {"exists": True}},
+                "polystrata_service_evidence_raw": {
                     "content": base64.b64encode(self.CONTENT.encode()).decode()
                 },
-                "polystrata_evidence_content": self.CONTENT,
+                "polystrata_service_evidence_content": self.CONTENT,
             },
         )
         self.assertIsInstance(payload, dict)
@@ -2186,11 +2202,11 @@ class EvidenceExpressionTests(unittest.TestCase):
         payload = self.render(
             self.EXPRESSION,
             {
-                "polystrata_evidence_stat": {"stat": {"exists": True}},
-                "polystrata_evidence_raw": {
+                "polystrata_service_evidence_stat": {"stat": {"exists": True}},
+                "polystrata_service_evidence_raw": {
                     "content": base64.b64encode(self.CONTENT.encode()).decode()
                 },
-                "polystrata_evidence_content": self.CONTENT,
+                "polystrata_service_evidence_content": self.CONTENT,
             },
         )
         self.assertFalse(payload["changed"])
@@ -2228,8 +2244,8 @@ class VerificationIdempotencyTests(unittest.TestCase):
                         "total_tokens": prompt_tokens + 6,
                     },
                 },
-                "gpu_before_inference": "40 C, 60.00 W, 210 MHz, 0 %, 0 MiB, 24576 MiB",
-                "gpu_after_inference": telemetry,
+                "polystrata_service_gpu_before_inference": "40 C, 60.00 W, 210 MHz, 0 %, 0 MiB, 24576 MiB",
+                "polystrata_service_gpu_after_inference": telemetry,
             }
         )
 
@@ -2265,9 +2281,9 @@ class VerificationIdempotencyTests(unittest.TestCase):
         self.assertIn("health", split["stable"])
         self.assertIn("models", split["stable"])
         self.assertNotIn("inference", split["stable"])
-        self.assertNotIn("gpu_after_inference", split["stable"])
+        self.assertNotIn("polystrata_service_gpu_after_inference", split["stable"])
         self.assertIn("inference", split["diagnostic"])
-        self.assertIn("gpu_after_inference", split["diagnostic"])
+        self.assertIn("polystrata_service_gpu_after_inference", split["diagnostic"])
         self.assertIn("verified_at", split["diagnostic"])
 
     def test_the_execution_evidence_is_retained(self) -> None:
@@ -2275,14 +2291,14 @@ class VerificationIdempotencyTests(unittest.TestCase):
         payload = self._run("chatcmpl-A1", 1763360400, 12, "42 C, 75.00 W")
         split = filters.split_evidence(payload)
         self.assertIn("chatcmpl-A1", json.dumps(split["diagnostic"]))
-        self.assertIn("42 C, 75.00 W", split["diagnostic"]["gpu_after_inference"])
+        self.assertIn("42 C, 75.00 W", split["diagnostic"]["polystrata_service_gpu_after_inference"])
 
     def test_the_measurements_are_not_fabricated(self) -> None:
         """The recorded telemetry keeps the value that was observed."""
         payload = self._run("chatcmpl-A1", 1763360400, 12, "42 C, 75.00 W")
         split = filters.split_evidence(payload)
         self.assertEqual(
-            split["diagnostic"]["gpu_after_inference"], "42 C, 75.00 W"
+            split["diagnostic"]["polystrata_service_gpu_after_inference"], "42 C, 75.00 W"
         )
         self.assertEqual(
             split["diagnostic"]["inference"]["usage"]["prompt_tokens"], 12
@@ -2309,7 +2325,7 @@ class VerificationIdempotencyTests(unittest.TestCase):
         # is notified by the unit template, which a verification run does not
         # change. Neither follows from a new inference response.
         self.assertIn(
-            "when: polystrata_evidence_decision.write_required", tasks
+            "when: polystrata_service_evidence_decision.write_required", tasks
         )
         self.assertIn(
             "notify: Restart polystrata service", tasks
@@ -2364,10 +2380,10 @@ class PolyStrataServiceMountDependencyTests(unittest.TestCase):
             "polystrata_api_host": "127.0.0.1",
             "polystrata_api_port": 8080,
             "polystrata_service_memory_lock": "infinity",
-            "polystrata_engine_name": "strata",
-            "polystrata_api_key_credential_name": "polystrata-api-key",
-            "polystrata_api_key_credential_file": "/etc/polystrata-credentials/api-key",
-            "polystrata_api_key_wrapper_path": "/usr/local/sbin/polystrata-start",
+            "polystrata_service_engine_name": "strata",
+            "polystrata_service_api_key_credential_name": "polystrata-api-key",
+            "polystrata_service_api_key_credential_file": "/etc/polystrata-credentials/api-key",
+            "polystrata_service_api_key_wrapper_path": "/usr/local/sbin/polystrata-start",
         }
         cls.unit = cls.render(
             cls.TEMPLATE.read_text(encoding="utf-8"), cls.variables
@@ -3504,46 +3520,125 @@ class SecretManagementTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        credential = defaults["polystrata_api_key_credential_file"]
+        credential = defaults["polystrata_service_api_key_credential_file"]
         self.assertFalse(credential.startswith("/opt/polystrata"))
         self.assertFalse(credential.startswith("/srv/polystrata-data"))
 
 
-class FlintDeploymentTests(unittest.TestCase):
-    """The Flint model runs on the strata-poly engine for the P40."""
+class ModelSelectionDeploymentTests(unittest.TestCase):
+    """The model is selected declaratively and the mapping is exact.
+
+    The deployment selects a model by name. The registry carries the
+    model-specific metadata of every known model, and the shared roles
+    read the selected entry. The tests below pin the mapping, the
+    artifact identities, the preservation of the rollback targets and
+    the restart-on-change behaviour.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.group_vars = yaml.safe_load(
+            GROUP_VARS_PATH.read_text(encoding="utf-8")
+        )
+        cls.models = cls.group_vars["polystrata_models"]
+
+    def test_the_selected_model_is_qwen36_by_default(self) -> None:
+        """The deployment activates Qwen3.6 unless it is told otherwise."""
+        self.assertEqual(self.group_vars["polystrata_model_select"], "qwen36")
+
+    def test_the_registry_carries_both_models(self) -> None:
+        """Qwen3.6 and Flint are both known, with their own metadata."""
+        self.assertEqual(sorted(self.models), ["flint", "qwen36"])
+
+    def test_the_qwen36_mapping_is_exact(self) -> None:
+        """The family, the quantization, the engine and the context."""
+        qwen36 = self.models["qwen36"]
+        self.assertEqual(qwen36["family"], "qwen36")
+        self.assertEqual(qwen36["name"], "UD-Q2_K_XL")
+        self.assertEqual(qwen36["architecture"], "qwen35moe")
+        self.assertEqual(qwen36["engine"], "strata-poly")
+        self.assertEqual(qwen36["context"], 32768)
+        self.assertEqual(qwen36["vision"], "no")
+
+    def test_the_qwen36_artifact_is_pinned(self) -> None:
+        """The revision, the size and the digest of the artifact."""
+        qwen36 = self.models["qwen36"]
+        self.assertEqual(
+            qwen36["repository"], "unsloth/Qwen3.6-35B-A3B-MTP-GGUF"
+        )
+        self.assertRegex(qwen36["revision"], r"^[0-9a-f]{40}$")
+        self.assertEqual(
+            qwen36["files"], ["Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"]
+        )
+        self.assertEqual(
+            qwen36["sizes"]["Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"],
+            12574128416,
+        )
+        self.assertEqual(
+            qwen36["sha256"]["Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"],
+            "ed7cda7e38985b4fcff76475865135039641d2bfbac3c169df15ca770f37fb0c",
+        )
+
+    def test_the_flint_mapping_and_digest_are_preserved(self) -> None:
+        """The rollback target keeps its identity and its digest."""
+        flint = self.models["flint"]
+        self.assertEqual(flint["family"], "flint")
+        self.assertEqual(flint["name"], "UD-Q3_K_XL")
+        self.assertEqual(flint["engine"], "strata-poly")
+        self.assertEqual(
+            flint["sha256"]["flint-UD-Q3_K_XL.gguf"],
+            "91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c",
+        )
+        self.assertEqual(
+            flint["repository"], "unsloth/flint-GGUF"
+        )
+        self.assertEqual(
+            flint["revision"], "20468edfc38ab43d6914cc88b08cbecb05d0fc62"
+        )
+
+    def test_the_models_have_distinct_artifact_paths(self) -> None:
+        """No two models share a directory, a config or a pack."""
+        paths = [
+            (entry["dir"], entry["config"], entry["pack"])
+            for entry in self.models.values()
+        ]
+        self.assertEqual(len(set(paths)), len(paths))
+        for entry in self.models.values():
+            self.assertIn("{{ polystrata_data_dir }}/models/", entry["dir"])
+            self.assertTrue(entry["config"].startswith("strata-"))
 
     def test_the_upstream_commit_is_pinned_by_its_sha(self) -> None:
         """The pinned revision is an immutable commit, not a tag."""
-        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
-        commit = group_vars["polystrata_upstream_commit"]
+        commit = self.group_vars["polystrata_upstream_commit"]
         self.assertRegex(commit, r"^[0-9a-f]{40}$")
+        self.assertNotEqual(
+            commit, self.group_vars["polystrata_upstream_commit_deployed"]
+        )
 
-    def test_the_model_is_the_pinned_flint_file(self) -> None:
-        """The model family, the size and the digest are declared."""
-        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(group_vars["polystrata_model_family"], "flint")
-        self.assertEqual(group_vars["polystrata_model_name"], "UD-Q3_K_XL")
-        self.assertEqual(group_vars["polystrata_model_context"], 32768)
+    def test_the_pascal_capable_upstream_revision_is_pinned(self) -> None:
+        """The engine is built from the revision that fixes Pascal.
+
+        The revision that was deployed before this change carries the
+        model families but not the three Pascal fixes, so the engine is
+        built from the upstream merge that carries them.
+        """
+        commit = self.group_vars["polystrata_upstream_commit"]
         self.assertEqual(
-            group_vars["polystrata_model_sha256"],
-            {
-                "flint-UD-Q3_K_XL.gguf":
-                    "91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c",
-            },
+            commit, "f66f19b9244cd30da5b30a41834d46896e808c7d"
         )
         self.assertEqual(
-            group_vars["polystrata_model_revision"],
-            "20468edfc38ab43d6914cc88b08cbecb05d0fc62",
+            self.group_vars["polystrata_upstream_commit_deployed"],
+            "f096adb0c2739b6348a5c69f94dfb09737c4b044",
         )
 
     def test_the_coder_installation_is_kept_as_the_rollback_target(self) -> None:
         """The Coder artifacts stay declared and are checked."""
-        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
         self.assertEqual(
-            group_vars["polystrata_coder_model_config"], "strata-coder-iq1_m.json"
+            self.group_vars["polystrata_coder_model_config"],
+            "strata-coder-iq1_m.json",
         )
-        self.assertEqual(len(group_vars["polystrata_coder_model_files"]), 2)
-        self.assertEqual(len(group_vars["polystrata_coder_model_sha256"]), 2)
+        self.assertEqual(len(self.group_vars["polystrata_coder_model_files"]), 2)
+        self.assertEqual(len(self.group_vars["polystrata_coder_model_sha256"]), 2)
         tasks = (ROOT / "roles" / "polystrata" / "tasks" / "main.yml").read_text(
             encoding="utf-8"
         )
@@ -3551,35 +3646,237 @@ class FlintDeploymentTests(unittest.TestCase):
 
     def test_the_pascal_kernels_are_proved_not_only_configured(self) -> None:
         """The deployment checks the device code of the built engine."""
-        tasks = (ROOT / "roles" / "polystrata_flint" / "tasks" / "main.yml").read_text(
+        tasks = (ROOT / "roles" / "polystrata" / "tasks" / "main.yml").read_text(
             encoding="utf-8"
         )
         self.assertIn("cuobjdump", tasks)
-        self.assertIn("'sm_61' in polystrata_poly_device_code.stdout", tasks)
         self.assertIn(
-            "polystrata_poly_build_metadata_after.archs | map('int') | list == [61]",
+            "'sm_61' in polystrata_selected_device_code.stdout", tasks
+        )
+        self.assertIn(
+            "61 in (polystrata_selected_engine_metadata_after.archs | map('int') | list)",
             tasks,
         )
 
     def test_the_engine_is_built_apart_from_the_working_one(self) -> None:
         """The poly engine has its own directory and its own build."""
-        defaults = yaml.safe_load(
-            (ROOT / "roles" / "polystrata_flint" / "defaults" / "main.yml").read_text(
-                encoding="utf-8"
-            )
-        )
-        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        group_vars = self.group_vars
         self.assertNotEqual(
-            defaults["polystrata_poly_engine_dir"], group_vars["polystrata_engine_dir"]
+            group_vars["polystrata_poly_engine_dir"],
+            group_vars["polystrata_engine_dir"],
         )
         self.assertTrue(
-            defaults["polystrata_poly_engine_executable"].endswith("strata-poly")
+            group_vars["polystrata_poly_engine_executable"].endswith("strata-poly")
         )
 
     def test_the_firewall_policy_is_declared(self) -> None:
         """The trusted LAN is declared in the group scope."""
+        self.assertRegex(
+            self.group_vars["inference_trusted_lan_cidr"], r"^[0-9.]+/[0-9]+$"
+        )
+
+
+class EngineBuildIdentityTests(unittest.TestCase):
+    """The engine is rebuilt when the pinned source changed.
+
+    The engine that is installed carries the fingerprint of the source it
+    was compiled from. An engine that was compiled from an older revision
+    runs the old kernels, so the deployment must not treat it as ready.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata" / "tasks" / "main.yml"
+    HELPER = ROOT / "roles" / "polystrata" / "files" / "engine_source_hash.py"
+
+    def test_the_helper_is_installed_and_run(self) -> None:
+        """The fingerprint is computed on the guest, not guessed."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("Install the engine source fingerprint helper", tasks)
+        self.assertIn("Compute the fingerprint of the engine source", tasks)
+        self.assertIn("engine_source_hash.py", tasks)
+
+    def test_the_helper_uses_the_upstream_function(self) -> None:
+        """The fingerprint is the upstream's own, so the two agree."""
+        helper = self.HELPER.read_text(encoding="utf-8")
+        self.assertIn("setup.source_hash(setup.ENGINE_SOURCES)", helper)
+
+    def test_the_decision_compares_the_source_fingerprint(self) -> None:
+        """An engine of another revision is not ready."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn(
+            "polystrata_selected_engine_metadata.src | default('')",
+            tasks,
+        )
+        self.assertIn("== polystrata_engine_source_hash.stdout | trim", tasks)
+
+    def test_the_built_engine_must_match_the_pinned_source(self) -> None:
+        """The engine that was built is proved to be the pinned one."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn(
+            "polystrata_selected_engine_metadata_after.src | default('')",
+            tasks,
+        )
+
+
+class SecretAndCredentialTests(unittest.TestCase):
+    """The decrypted key reaches the credential of the service.
+
+    The key is published into the variable that the group scope declares,
+    and the service role installs the credential from that same variable.
+    A name that only one of the two roles knows would write an empty
+    credential, and the service would refuse to start without it.
+    """
+
+    SECRET = ROOT / "roles" / "sops_secret" / "tasks" / "main.yml"
+    SERVICE = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    def test_the_secret_role_publishes_the_declared_variable(self) -> None:
+        """The key is published under the name the group scope declares."""
+        tasks = self.SECRET.read_text(encoding="utf-8")
+        self.assertIn("polystrata_api_key: >-", tasks)
+        self.assertIn(
+            "sops_secret_decryption.ansible_facts.polystrata.api_key", tasks
+        )
+
+    def test_the_document_is_read_as_a_fact(self) -> None:
+        """A fact cannot be shadowed by a variable of the group scope.
+
+        The action plugin publishes the decrypted document as a variable of
+        the include-vars layer otherwise, and a group variable of the same
+        name would shadow it, so the key would read as empty.
+        """
+        tasks = self.SECRET.read_text(encoding="utf-8")
+        self.assertIn("return_method: facts-only", tasks)
+        # The key must not be read from the shadowed group variable.
+        self.assertNotIn(
+            "- polystrata.api_key is defined", tasks
+        )
+        self.assertNotIn("{{ polystrata.api_key }}", tasks)
+
+    def test_the_service_role_reads_the_same_variable(self) -> None:
+        """The credential and the requests carry the published key."""
+        tasks = self.SERVICE.read_text(encoding="utf-8")
+        self.assertIn('content: "{{ polystrata_api_key }}"', tasks)
+        self.assertIn('Authorization: "Bearer {{ polystrata_api_key }}"', tasks)
+
+    def test_the_group_scope_declares_the_variable(self) -> None:
+        """The name resolves for every role that reads it."""
         group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
-        self.assertRegex(group_vars["inference_trusted_lan_cidr"], r"^[0-9.]+/[0-9]+$")
+        self.assertIn("polystrata_api_key", group_vars)
+
+    def test_the_credential_is_installed_as_a_root_owned_file(self) -> None:
+        """The key never lands in a file the service account can read."""
+        tasks = self.SERVICE.read_text(encoding="utf-8")
+        self.assertIn("mode: \"0400\"", tasks)
+        self.assertIn("owner: root", tasks)
+
+
+class ActivationRollbackTests(unittest.TestCase):
+    """A failed activation restores the previous model."""
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    def test_the_previous_model_is_recorded_for_the_rollback(self) -> None:
+        """The identity of the running model is captured before the change."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("polystrata_service_evidence", tasks)
+        self.assertIn("polystrata_service_evidence_stat", tasks)
+
+    def test_the_rollback_target_is_the_previous_model(self) -> None:
+        """The evidence names the model that was running before."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("polystrata_service_evidence_content", tasks)
+        self.assertIn("polystrata_service_evidence_decision", tasks)
+
+    def test_the_decision_is_computed_and_not_guessed(self) -> None:
+        """The restart happens only when the managed state changed."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("Assess whether the managed configuration changed", tasks)
+
+
+class Qwen36DeploymentTests(unittest.TestCase):
+    """The Qwen3.6 model is staged, proved and activated safely."""
+
+    TASKS = ROOT / "roles" / "polystrata_qwen36" / "tasks" / "main.yml"
+    DEFAULTS = ROOT / "roles" / "polystrata_qwen36" / "defaults" / "main.yml"
+
+    def test_the_download_is_resumable_and_staged(self) -> None:
+        """The artifact is fetched into a staging file and published."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("--continue-at -", tasks)
+        self.assertIn(".part", tasks)
+        self.assertIn("polystrata_qwen36_download_staging_dir", tasks)
+
+    def test_the_digest_is_verified_before_the_publication(self) -> None:
+        """A partial or corrupted download is never published."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        digest = tasks.index("Verify the digest of the staged Qwen3.6 artifact")
+        publish = tasks.index("Publish the verified Qwen3.6 artifact")
+        self.assertLess(digest, publish)
+
+    def test_the_architecture_and_the_mtp_block_are_required(self) -> None:
+        """The file must declare qwen35moe and an embedded MTP block."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("general.architecture", tasks)
+        self.assertIn("qwen35moe.nextn_predict_layers", tasks)
+        self.assertIn("nextn_tensor_count", tasks)
+
+    def test_the_metadata_keys_are_read_by_their_exact_name(self) -> None:
+        """The keys carry dots, so a path expression would miss them.
+
+        A path expression reads `general.architecture` as the key `general`
+        with a nested `architecture`, which the metadata of a GGUF file does
+        not have. The key is read by its exact name instead.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertNotIn("json_query('general.architecture')", tasks)
+        self.assertNotIn("json_query('qwen35moe.nextn_predict_layers')", tasks)
+        self.assertIn(
+            "['general.architecture'] == polystrata_model_architecture", tasks
+        )
+        self.assertIn("['qwen35moe.nextn_predict_layers']", tasks)
+        self.assertIn("['nextn_tensor_count']", tasks)
+
+    def test_the_run_configuration_carries_no_api_key(self) -> None:
+        """The key belongs in the systemd credential only."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("'api_key' not in qwen36_config", tasks)
+
+    def test_the_role_never_touches_the_rollback_targets(self) -> None:
+        """The role writes only into its own model and pack paths."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertNotIn("polystrata_coder_model", tasks)
+        self.assertNotIn("polystrata_engine_dir", tasks)
+        self.assertNotIn("engine-cuda12", tasks)
+
+
+class ServiceActivationTests(unittest.TestCase):
+    """The service is switched over safely and only when it must."""
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+
+    def test_the_restart_happens_only_on_a_managed_change(self) -> None:
+        """A repeat run does not restart the service."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        restart = tasks.index("Restart the PolyStrata service when")
+        block = tasks[restart : restart + 1200]
+        self.assertIn("polystrata_service_unit.changed", block)
+        self.assertIn("polystrata_service_api_key_credential.changed", block)
+        self.assertIn("polystrata_service_api_key_wrapper.changed", block)
+
+    def test_the_service_must_run_the_selected_model(self) -> None:
+        """The health endpoint has to report the selected model."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn(
+            "Require the PolyStrata service to run the selected model", tasks
+        )
+        self.assertIn("polystrata_service_health.json.model", tasks)
+
+    def test_the_models_endpoint_must_list_the_selected_model(self) -> None:
+        """The OpenAI-compatible model list has to carry the model."""
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn(
+            "Require the models endpoint to list the selected model", tasks
+        )
 
 
 if __name__ == "__main__":

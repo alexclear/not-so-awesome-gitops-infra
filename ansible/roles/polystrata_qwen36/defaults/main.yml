@@ -1,0 +1,24 @@
+---
+# The Qwen3.6 model on the experimental strata-poly engine.
+#
+# The engine directory and the executable are declared by the shared
+# `polystrata` role. The engine is shared with the Flint deployment on
+# purpose: both models run on the same CUDA 12 / sm_61 engine, and the
+# engine is rebuilt only when the pinned upstream source changes. The run
+# configuration, the model directory and the pack directory are distinct
+# per model, so the Flint artifacts and the Coder artifacts are never
+# overwritten.
+# The Hugging Face endpoint the pinned artifact is fetched from. The
+# revision is part of the URL, so a moved branch cannot change the bytes
+# that are fetched.
+polystrata_qwen36_hf_endpoint: https://huggingface.co
+# The directory that a partial download occupies. It is a sibling of the
+# final artifact, so the download is resumed into it and the final
+# artifact is published by an atomic rename only after the digest
+# matches.
+polystrata_qwen36_download_staging_dir: "{{ polystrata_data_dir }}/.download"
+# The timeout of one download attempt. The artifact is about 12.3 GB.
+polystrata_qwen36_download_timeout: 21600
+# The timeout of the token extraction. The tool reads the GGUF header and
+# writes the tokenizer directory.
+polystrata_qwen36_tokenizer_timeout: 3600

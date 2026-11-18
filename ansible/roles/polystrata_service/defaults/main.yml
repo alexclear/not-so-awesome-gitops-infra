@@ -13,19 +13,19 @@ polystrata_service_memory_lock: infinity
 # the name of the binary that the run configuration names. The run
 # configuration therefore decides which engine runs, and this value stays
 # `strata`.
-polystrata_engine_name: strata
+polystrata_service_engine_name: strata
 # The API key credential.
 #
 # The credential file is a root-owned file outside the installation directory
 # and outside the model filesystem, so that the service account cannot read
 # it through either of the two paths it can reach. systemd reads it and
 # passes it to the service as a credential named after
-# `polystrata_api_key_credential_name`.
-polystrata_api_key_credential_dir: /etc/polystrata-credentials
-polystrata_api_key_credential_file: "{{ polystrata_api_key_credential_dir }}/api-key"
-polystrata_api_key_credential_name: polystrata-api-key
+# `polystrata_service_api_key_credential_name`.
+polystrata_service_api_key_credential_dir: /etc/polystrata-credentials
+polystrata_service_api_key_credential_file: "{{ polystrata_service_api_key_credential_dir }}/api-key"
+polystrata_service_api_key_credential_name: polystrata-api-key
 # The root-owned wrapper that reads the credential and exports it as
 # STRATA_API_KEY immediately before it execs the server. It is owned by
 # root, like every other file that the deployment installs, and is world
 # readable because the service account has to execute it.
-polystrata_api_key_wrapper_path: /usr/local/sbin/polystrata-start
+polystrata_service_api_key_wrapper_path: /usr/local/sbin/polystrata-start

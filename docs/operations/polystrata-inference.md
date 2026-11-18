@@ -12,10 +12,64 @@ the model.
 | --- | --- |
 | Service | `polystrata.service`, enabled and started at boot |
 | Address | `127.0.0.1:8080`, or `0.0.0.0:8080` when it is exposed to the LAN |
-| Model | Flint 40B-A2.5B, `UD-Q3_K_XL` |
+| Model | Qwen3.6-35B-A3B, `UD-Q2_K_XL` |
 | Engine | `strata-poly`, CUDA 12.9, compiled for `sm_61` |
 | GPU | Tesla P40, compute capability 6.1, 23,040 MiB |
 | Authentication | an API key, delivered through a systemd credential |
+
+## The model
+
+The model is selected declaratively. The registry in
+`ansible/inventory/group_vars/inference.yml` carries the metadata of every
+known model, and `polystrata_model_select` names the entry that the
+deployment activates:
+
+| Entry | Model | Engine | Artifact | Rollback |
+| --- | --- | --- | --- | --- |
+| `qwen36` | Qwen3.6-35B-A3B `UD-Q2_K_XL` | `strata-poly` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` | the immediate target |
+| `flint` | Flint 40B-A2.5B `UD-Q3_K_XL` | `strata-poly` | `unsloth/flint-GGUF` | the second target |
+
+To go back to Flint, set `polystrata_model_select: flint` and run the
+playbook again. The artifacts of both models and of the Coder installation
+stay on the model filesystem, so the switch needs no download.
+
+### The artifact of Qwen3.6
+
+The artifact is fetched from `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` and not from
+`unsloth/Qwen3.6-35B-A3B-GGUF`, which the deployment plan named. The
+headers of both files were read with the upstream GGUF reader:
+
+| | plain repository | MTP repository |
+| --- | --- | --- |
+| `general.architecture` | `qwen35moe` | `qwen35moe` |
+| `general.file_type` | 10 (`MOSTLY_Q2_K`) | 10 (`MOSTLY_Q2_K`) |
+| `qwen35moe.nextn_predict_layers` | absent | 1 |
+| `nextn.*` tensors | 0 | 4 |
+
+The plain repository carries no MTP block, so it cannot satisfy the
+embedded-MTP requirement. The MTP repository is also the artifact that the
+pinned PolyStrata revision names for the `qwen36` family, and its size and
+digest are the ones that revision carries:
+
+* revision `5bc3e238d916f48a861bac2f8a1990a0e9b7e98d`;
+* size `12574128416` bytes;
+* SHA-256 `ed7cda7e38985b4fcff76475865135039641d2bfbac3c169df15ca770f37fb0c`.
+
+### The engine
+
+The engine is compiled from the pinned upstream revision
+`f66f19b9244cd30da5b30a41834d46896e808c7d` ("Merge PR 87: build
+strata-poly for Pascal sm_60 again"). The revision that was deployed before
+this change, `f096adb0c2739b6348a5c69f94dfb09737c4b044`, carries the
+model families but calls `__dp4a` and asks cuBLAS for a tensor-core
+algorithm that the Tesla P40 does not have. The pinned revision replaces
+both with a form that the card supports, and the difference in the engine
+is seven files with 197 inserted and 60 deleted lines.
+
+`engine-poly/BUILD.json` records the fingerprint of the source that the
+engine was compiled from. The deployment compares it with the fingerprint
+of the checkout and compiles the engine again when the two differ, so an
+engine of an older revision is never taken for a ready one.
 
 The API is the OpenAI-compatible one:
 

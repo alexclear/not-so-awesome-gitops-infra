@@ -10,9 +10,9 @@
 
 - name: Download the NVIDIA CUDA repository keyring
   ansible.builtin.get_url:
-    url: "{{ cuda_keyring_url }}"
+    url: "{{ cuda_toolkit_cuda_keyring_url }}"
     dest: /var/cache/ansible/cuda-keyring_1.1-1_all.deb
-    checksum: "sha256:{{ cuda_keyring_sha256 }}"
+    checksum: "sha256:{{ cuda_toolkit_cuda_keyring_sha256 }}"
     mode: "0644"
   tags: [cuda]
 
@@ -34,37 +34,37 @@
       - policy
       - "{{ item }}"
   changed_when: false
-  register: cuda_apt_policy
-  loop: "{{ cuda_packages }}"
+  register: cuda_toolkit_cuda_apt_policy
+  loop: "{{ cuda_toolkit_cuda_packages }}"
   tags: [cuda]
 
 - name: Require the CUDA 12.9 compiler and library packages
   ansible.builtin.assert:
     that:
       - >-
-        (cuda_packages
+        (cuda_toolkit_cuda_packages
         | difference(['cuda-compiler-12-9',
                       'cuda-libraries-12-9',
                       'cuda-libraries-dev-12-9',
                       'cuda-tools-12-9'])
         | length) == 0
       - >-
-        (cuda_apt_policy.results
+        (cuda_toolkit_cuda_apt_policy.results
         | map(attribute='stdout')
         | select('search', 'Candidate: 12.9.')
         | list
-        | length) == (cuda_packages | length)
-      - "'cuda-toolkit-12-9' not in cuda_packages"
-      - "'cuda-toolkit-13' not in cuda_packages"
+        | length) == (cuda_toolkit_cuda_packages | length)
+      - "'cuda-toolkit-12-9' not in cuda_toolkit_cuda_packages"
+      - "'cuda-toolkit-13' not in cuda_toolkit_cuda_packages"
     fail_msg: >-
       CUDA 12.9 packages are unavailable in NVIDIA's authenticated repository.
       Refusing CUDA 13 or an unversioned toolkit. Output:
-      {{ cuda_apt_policy.results | map(attribute='stdout') | list }}
+      {{ cuda_toolkit_cuda_apt_policy.results | map(attribute='stdout') | list }}
   tags: [cuda]
 
 - name: Install CUDA 12.9 toolkit components
   ansible.builtin.apt:
-    name: "{{ cuda_packages }}"
+    name: "{{ cuda_toolkit_cuda_packages }}"
     state: present
     install_recommends: true
   register: cuda_toolkit_install
@@ -104,14 +104,14 @@
   ansible.builtin.command:
     cmd: /usr/local/cuda-12.9/bin/nvcc --version
   changed_when: false
-  register: nvcc_version
+  register: cuda_toolkit_nvcc_version
   tags: [cuda]
 
 - name: Require CUDA compiler 12.9
   ansible.builtin.assert:
     that:
-      - "'release 12.9' in nvcc_version.stdout"
-    fail_msg: "Expected CUDA 12.9 nvcc, got: {{ nvcc_version.stdout }}"
+      - "'release 12.9' in cuda_toolkit_nvcc_version.stdout"
+    fail_msg: "Expected CUDA 12.9 nvcc, got: {{ cuda_toolkit_nvcc_version.stdout }}"
   tags: [cuda]
 
 - name: Copy CUDA kernel smoke test source
@@ -164,14 +164,14 @@
   ansible.builtin.command:
     cmd: /var/tmp/polystrata-cuda-smoke
   changed_when: false
-  register: cuda_smoke
+  register: cuda_toolkit_cuda_smoke
   tags: [cuda]
 
 - name: Require successful sm_61 CUDA execution on Tesla P40
   ansible.builtin.assert:
     that:
-      - cuda_smoke.rc == 0
-      - "'Tesla P40' in cuda_smoke.stdout"
-      - "'sm_61' in cuda_smoke.stdout"
-    fail_msg: "CUDA sm_61 smoke test failed: {{ cuda_smoke.stdout }} {{ cuda_smoke.stderr }}"
+      - cuda_toolkit_cuda_smoke.rc == 0
+      - "'Tesla P40' in cuda_toolkit_cuda_smoke.stdout"
+      - "'sm_61' in cuda_toolkit_cuda_smoke.stdout"
+    fail_msg: "CUDA sm_61 smoke test failed: {{ cuda_toolkit_cuda_smoke.stdout }} {{ cuda_toolkit_cuda_smoke.stderr }}"
   tags: [cuda]

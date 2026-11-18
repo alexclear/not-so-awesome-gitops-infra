@@ -4,3 +4,22 @@
 # do not apply to it. The file is reviewed as the ciphertext that it is.
 exclude_paths:
   - secrets/polystrata-api-key.sops.yaml
+
+# The engine is built from a pinned upstream commit, so the checkout has to
+# fetch exactly that revision and to refuse to move to anything else. The
+# `git` module cannot express "fetch this one commit and check it out", so
+# the role runs `git` directly.
+#
+# The Qwen3.6 artifact is about 12.3 GB. The download has to be resumable
+# across an interrupted run and it has to write into a staging file that is
+# published by an atomic rename only after the SHA-256 matches. The `get_url`
+# module cannot resume a partial download into a staging path and it cannot
+# stage the result under a different name, so the role runs `curl` directly.
+#
+# The deployed unit file is read with `systemctl cat` because the role has to
+# prove that the unit on the guest is the unit that the deployment manages,
+# including the parts that `systemd_service` does not write.
+skip_list:
+  - roles/polystrata/tasks/main.yml[command-instead-of-module]
+  - roles/polystrata_qwen36/tasks/main.yml[command-instead-of-module]
+  - roles/polystrata_service/tasks/main.yml[command-instead-of-module]

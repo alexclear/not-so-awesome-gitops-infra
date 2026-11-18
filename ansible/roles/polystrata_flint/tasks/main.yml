@@ -1,143 +1,18 @@
 ---
 # The Flint model on the experimental strata-poly engine.
 #
-# The role is additive. It builds the `strata-poly` engine into its own
-# directory (`engine-poly/`), downloads the Flint model into its own
-# directory on the dedicated model filesystem, and writes its own run
-# configuration. The existing `strata` engine in `engine-cuda12/`, the
-# existing Coder run configuration and the existing Coder model files are
-# never touched, so the Coder service remains a working rollback target.
+# The role is additive and model-specific. The engine itself is built and
+# proved by the shared `polystrata` role, because the engine of the
+# selected model is shared by the `qwen36` and the `flint` family. This
+# role validates the Flint model file against its pinned SHA-256, requires
+# its tokenizer and writes its run configuration. The existing `strata`
+# engine in `engine-cuda12/`, the existing Coder run configuration and
+# the existing Coder model files are never touched, so the Coder service
+# remains a working rollback target.
 #
-# The build and the model are installed and tested before the service is
-# switched over. The service itself still runs the Coder configuration while
-# this role works: only one large inference engine runs on the P40 at a
-# time.
-
-- name: Read the state of the strata-poly engine
-  ansible.builtin.stat:
-    path: "{{ polystrata_poly_engine_executable }}"
-  register: polystrata_poly_engine_stat
-  tags: [flint]
-
-- name: Read the state of the strata-poly engine metadata
-  ansible.builtin.stat:
-    path: "{{ polystrata_poly_engine_dir }}/BUILD.json"
-  register: polystrata_poly_build_metadata_stat
-  tags: [flint]
-
-- name: Read the strata-poly engine metadata content
-  ansible.builtin.slurp:
-    src: "{{ polystrata_poly_engine_dir }}/BUILD.json"
-  register: polystrata_poly_build_metadata_raw
-  when: polystrata_poly_build_metadata_stat.stat.exists
-  tags: [flint]
-
-- name: Parse the strata-poly engine metadata
-  ansible.builtin.set_fact:
-    polystrata_poly_build_metadata: >-
-      {{ (polystrata_poly_build_metadata_raw.content | b64decode | from_json)
-         if polystrata_poly_build_metadata_stat.stat.exists else {} }}
-  tags: [flint]
-
-- name: Assess whether the strata-poly engine is already built for the P40
-  ansible.builtin.set_fact:
-    polystrata_poly_engine_decision: >-
-      {{ (polystrata_poly_engine_stat.stat.exists
-          and (polystrata_poly_build_metadata.source | default('')) == 'local'
-          and (polystrata_poly_build_metadata.toolkit | default(0) | int == 12)
-          and ((polystrata_poly_build_metadata.archs | default([]) | map('int') | list) == [61])) }}
-  tags: [flint]
-
-# The upstream procedure compiles the engine for the card it finds and
-# downloads the model. The engine is compiled with CUDA 12 and the
-# experimental Pascal definition, so that the Tesla P40 (compute
-# capability 6.1) has code to run.
-- name: Build the strata-poly engine and install the Flint model
-  ansible.builtin.command:
-    cmd: >-
-      ./setup.sh
-      --yes
-      --family {{ polystrata_model_family }}
-      --model {{ polystrata_model_name }}
-      --cuda 12
-      --context {{ polystrata_model_context }}
-      --vision {{ polystrata_model_vision }}
-      --data-dir {{ polystrata_data_dir }}
-      --no-start
-    chdir: "{{ polystrata_install_dir }}"
-  become: true
-  become_user: "{{ polystrata_service_user }}"
-  environment:
-    STRATA_CUDA: "12"
-    STRATA_EXPERIMENTAL_SM60: "1"
-    CUDA_HOME: "{{ polystrata_cuda_home }}"
-    PATH: "{{ ansible_env.PATH | polystrata_environment_path }}"
-  register: polystrata_flint_setup
-  changed_when: not polystrata_poly_engine_decision
-  timeout: "{{ polystrata_install_timeout }}"
-  when: not polystrata_poly_engine_decision
-  tags: [flint]
-
-# The engine is proved by its own metadata and by its own binary. A build
-# for another CUDA architecture does not pass: the compiled architectures
-# must be exactly sm_61, the compute capability of the Tesla P40.
-- name: Re-read the state of the strata-poly engine
-  ansible.builtin.stat:
-    path: "{{ polystrata_poly_engine_executable }}"
-  register: polystrata_poly_engine_after
-  tags: [flint]
-
-- name: Re-read the strata-poly engine metadata
-  ansible.builtin.slurp:
-    src: "{{ polystrata_poly_engine_dir }}/BUILD.json"
-  register: polystrata_poly_build_metadata_after_raw
-  tags: [flint]
-
-- name: Validate the compiled strata-poly engine
-  ansible.builtin.assert:
-    that:
-      - polystrata_poly_engine_after.stat.exists
-      - polystrata_poly_engine_after.stat.executable
-      - polystrata_poly_build_metadata_after.source == 'local'
-      - polystrata_poly_build_metadata_after.toolkit | int == 12
-      - polystrata_poly_build_metadata_after.archs | map('int') | list == [61]
-    fail_msg: >-
-      The strata-poly engine was not compiled for the Tesla P40. Its metadata
-      must report a local build with the CUDA 12 toolkit and the architecture
-      sm_61, and the engine binary must exist and be executable. A build for
-      another CUDA architecture is not a validation of the P40.
-    quiet: true
-  vars:
-    polystrata_poly_build_metadata_after: "{{ polystrata_poly_build_metadata_after_raw.content | b64decode | from_json }}"
-  tags: [flint]
-
-# The engine must actually contain the Pascal code. `cuobjdump` lists the
-# device code that the binary carries; the sm_61 code has to be there.
-- name: List the device code that the strata-poly engine carries
-  ansible.builtin.command:
-    cmd: >-
-      {{ polystrata_cuda_home }}/bin/cuobjdump --list-elf
-      {{ polystrata_poly_engine_executable }}
-  become: true
-  become_user: "{{ polystrata_service_user }}"
-  changed_when: false
-  register: polystrata_poly_device_code
-  failed_when: false
-  tags: [flint]
-
-- name: Require the sm_61 device code in the strata-poly engine
-  ansible.builtin.assert:
-    that:
-      - polystrata_poly_device_code.rc == 0
-      - "'sm_61' in polystrata_poly_device_code.stdout"
-    fail_msg: >-
-      The compiled strata-poly engine carries no sm_61 device code, so the
-      Tesla P40 would find no kernel to run. The build must target the
-      compute capability of the card. cuobjdump output:
-      {{ polystrata_poly_device_code.stdout }}
-      {{ polystrata_poly_device_code.stderr | default('') }}
-    quiet: true
-  tags: [flint]
+# The model is installed and proved before the service is switched over.
+# The service itself still runs its previous configuration while this
+# role works: only one large inference engine runs on the P40 at a time.
 
 # The model file is validated against its pinned SHA-256 before the service
 # is switched over to it.

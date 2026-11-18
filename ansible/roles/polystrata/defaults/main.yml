@@ -18,3 +18,6 @@ polystrata_coder_preserve_dir: /opt/.polystrata-coder-preserve
 # polystrata_model_files is defined in the group scope
 # (group_vars/inference.yml) because the read-only preflight in the
 # inference_base role measures the capacity that the shards still need.
+# The engine directories, the selected engine and the model registry are
+# declared in the group scope as well, because the model roles and the
+# service role both read them.

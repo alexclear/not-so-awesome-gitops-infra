@@ -1,5 +1,5 @@
 ---
-base_packages:
+inference_base_base_packages:
   - build-essential
   - ca-certificates
   - cmake

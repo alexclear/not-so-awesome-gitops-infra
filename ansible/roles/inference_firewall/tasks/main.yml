@@ -65,8 +65,8 @@
       - "22"
       - proto
       - tcp
-  register: ufw_allow_ssh
-  changed_when: "'Skipping adding existing rule' not in ufw_allow_ssh.stdout"
+  register: inference_firewall_ufw_allow_ssh
+  changed_when: "'Skipping adding existing rule' not in inference_firewall_ufw_allow_ssh.stdout"
   tags: [firewall]
 
 - name: Allow the trusted LAN to reach the PolyStrata API
@@ -82,8 +82,8 @@
       - "{{ polystrata_api_port }}"
       - proto
       - tcp
-  register: ufw_allow_polystrata
-  changed_when: "'Skipping adding existing rule' not in ufw_allow_polystrata.stdout"
+  register: inference_firewall_ufw_allow_polystrata
+  changed_when: "'Skipping adding existing rule' not in inference_firewall_ufw_allow_polystrata.stdout"
   tags: [firewall]
 
 # `ufw enable` takes no argument and asks for a confirmation, so the
@@ -99,14 +99,17 @@
       - /usr/sbin/ufw
       - status
   changed_when: false
-  register: ufw_status_before
+  register: inference_firewall_ufw_status_before
   tags: [firewall]
 
 - name: Enable the UFW firewall
-  ansible.builtin.shell:
-    cmd: "echo y | /usr/sbin/ufw enable"
-  register: ufw_enable
-  changed_when: "'Status: active' not in ufw_status_before.stdout"
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/ufw
+      - --force
+      - enable
+  register: inference_firewall_ufw_enable
+  changed_when: "'Status: active' not in inference_firewall_ufw_status_before.stdout"
   tags: [firewall]
 
 # The policy is read back from the firewall itself, so that the verification
@@ -119,23 +122,23 @@
       - status
       - verbose
   changed_when: false
-  register: ufw_status
+  register: inference_firewall_ufw_status
   tags: [firewall]
 
 - name: Require the trusted-LAN firewall policy to be in force
   ansible.builtin.assert:
     that:
-      - "'Status: active' in ufw_status.stdout"
-      - "'Default: deny (incoming)' in ufw_status.stdout"
-      - "'22/tcp' in ufw_status.stdout"
-      - "'8080/tcp' in ufw_status.stdout"
-      - "'ALLOW IN' in ufw_status.stdout"
+      - "'Status: active' in inference_firewall_ufw_status.stdout"
+      - "'Default: deny (incoming)' in inference_firewall_ufw_status.stdout"
+      - "'22/tcp' in inference_firewall_ufw_status.stdout"
+      - "'8080/tcp' in inference_firewall_ufw_status.stdout"
+      - "'ALLOW IN' in inference_firewall_ufw_status.stdout"
       - >-
-        (ufw_status.stdout | regex_findall('(?m)^(\d+)/tcp\s+ALLOW IN\s+(\S+)'))
+        (inference_firewall_ufw_status.stdout | regex_findall('(?m)^(\d+)/tcp\s+ALLOW IN\s+(\S+)'))
         | map('last') | select('equalto', inference_trusted_lan_cidr)
         | list | length == 2
     fail_msg: >-
       The firewall policy is not the trusted-LAN policy that this deployment
       requires. The status output was:
-      {{ ufw_status.stdout }}
+      {{ inference_firewall_ufw_status.stdout }}
   tags: [firewall]

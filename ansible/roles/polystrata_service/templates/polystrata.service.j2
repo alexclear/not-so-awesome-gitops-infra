@@ -25,11 +25,11 @@ Environment=LD_LIBRARY_PATH={{ polystrata_cuda_home }}/lib64
 # a private per-service directory that the unit's own user can read. The
 # key is therefore never an argument of ExecStart=, never in this unit file
 # and never in the process table.
-LoadCredential={{ polystrata_api_key_credential_name }}:{{ polystrata_api_key_credential_file }}
+LoadCredential={{ polystrata_service_api_key_credential_name }}:{{ polystrata_service_api_key_credential_file }}
 # The wrapper reads the credential and exports it as STRATA_API_KEY
 # immediately before it execs the server. It runs as the service account,
 # like the server itself, and needs no privilege of its own.
-ExecStart={{ polystrata_api_key_wrapper_path }}
+ExecStart={{ polystrata_service_api_key_wrapper_path }}
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=120

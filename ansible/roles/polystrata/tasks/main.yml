@@ -286,45 +286,236 @@
   become: true
   become_user: "{{ polystrata_service_user }}"
   changed_when: false
-  register: pascal_support
+  register: polystrata_pascal_support
   tags: [polystrata]
 
 - name: Require documented experimental Pascal support
   ansible.builtin.assert:
     that:
-      - pascal_support.rc == 0
-      - "'STRATA_EXPERIMENTAL_SM60' in pascal_support.stdout"
-      - "'CUDA 12 engine' in pascal_support.stdout"
-      - "'sm_61' in pascal_support.stdout"
+      - polystrata_pascal_support.rc == 0
+      - "'STRATA_EXPERIMENTAL_SM60' in polystrata_pascal_support.stdout"
+      - "'CUDA 12 engine' in polystrata_pascal_support.stdout"
+      - "'sm_61' in polystrata_pascal_support.stdout"
     fail_msg: >-
       The pinned PolyStrata source does not document the required experimental
-      CUDA 12 Pascal support: {{ pascal_support.stdout }}
+      CUDA 12 Pascal support: {{ polystrata_pascal_support.stdout }}
   tags: [polystrata]
 
-# The pinned source must carry the Flint family on the strata-poly engine.
-# The upstream project marks the family experimental, so the marker is the
-# family itself together with the engine that runs it.
-- name: Read the upstream Flint model family markers
+# The pinned source must carry the selected model family on the
+# strata-poly engine. The upstream project marks these families
+# experimental, so the marker is the family itself together with the
+# engine that runs it.
+- name: Read the upstream model family markers
   ansible.builtin.command:
-    cmd: git grep -n -e '"flint"' -e 'POLY_EXE' -e 'ENGINE_POLY_DIR' -- setup.py
+    cmd: >-
+      git grep -n -e '"{{ polystrata_model_family }}"'
+      -e 'POLY_EXE' -e 'ENGINE_POLY_DIR' -- setup.py
     chdir: "{{ polystrata_install_dir }}"
   become: true
   become_user: "{{ polystrata_service_user }}"
   changed_when: false
-  register: flint_support
+  register: polystrata_selected_family_support
   tags: [polystrata]
 
-- name: Require the Flint family and the strata-poly engine in the pinned source
+- name: Require the selected model family and the strata-poly engine in the pinned source
   ansible.builtin.assert:
     that:
-      - flint_support.rc == 0
-      - "'\"flint\"' in flint_support.stdout"
-      - "'POLY_EXE' in flint_support.stdout"
-      - "'ENGINE_POLY_DIR' in flint_support.stdout"
+      - polystrata_selected_family_support.rc == 0
+      - "'\"' ~ polystrata_model_family ~ '\"' in polystrata_selected_family_support.stdout"
+      - "'POLY_EXE' in polystrata_selected_family_support.stdout"
+      - "'ENGINE_POLY_DIR' in polystrata_selected_family_support.stdout"
     fail_msg: >-
-      The pinned PolyStrata source does not carry the Flint model family on
-      the strata-poly engine. The deployment refuses to proceed with a
-      revision that cannot run the model: {{ flint_support.stdout }}
+      The pinned PolyStrata source does not carry the
+      {{ polystrata_model_family }} model family on the strata-poly engine.
+      The deployment refuses to proceed with a revision that cannot run the
+      model: {{ polystrata_selected_family_support.stdout }}
+  tags: [polystrata]
+
+# The engine of the selected model. The `strata-poly` engine is built
+# from the pinned source with CUDA 12 and the experimental Pascal
+# definition, so that the Tesla P40 (compute capability 6.1) has code to
+# run. The build is skipped when the engine that is already installed
+# reports the right toolkit and architecture, so a repeat run does not
+# rebuild it.
+- name: Read the state of the selected PolyStrata engine
+  ansible.builtin.stat:
+    path: "{{ polystrata_selected_engine_executable }}"
+  register: polystrata_selected_engine_stat
+  tags: [polystrata]
+
+- name: Read the state of the selected engine metadata
+  ansible.builtin.stat:
+    path: "{{ polystrata_selected_engine_dir }}/BUILD.json"
+  register: polystrata_selected_engine_metadata_stat
+  tags: [polystrata]
+
+- name: Read the selected engine metadata content
+  ansible.builtin.slurp:
+    src: "{{ polystrata_selected_engine_dir }}/BUILD.json"
+  register: polystrata_selected_engine_metadata_raw
+  when: polystrata_selected_engine_metadata_stat.stat.exists
+  tags: [polystrata]
+
+- name: Parse the selected engine metadata
+  ansible.builtin.set_fact:
+    polystrata_selected_engine_metadata: >-
+      {{ (polystrata_selected_engine_metadata_raw.content | b64decode | from_json)
+         if polystrata_selected_engine_metadata_stat.stat.exists else {} }}
+  tags: [polystrata]
+
+# The fingerprint of the engine source of the checkout. The upstream
+# `setup.py` writes the fingerprint of the files that the engine is
+# compiled from into `BUILD.json`, under the key `src`, and compiles the
+# engine again when it no longer matches. The deployment has to know the
+# same thing before it calls the upstream procedure: an engine that was
+# compiled from an older revision carries the old kernels, so it must not
+# be treated as ready. The fingerprint is computed with the upstream's own
+# function, so the two can never disagree.
+- name: Install the engine source fingerprint helper
+  ansible.builtin.copy:
+    src: engine_source_hash.py
+    dest: "{{ polystrata_install_dir }}/engine_source_hash.py"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0644"
+  tags: [polystrata]
+
+- name: Compute the fingerprint of the engine source of the checkout
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/engine_source_hash.py
+      {{ polystrata_install_dir }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_engine_source_hash
+  tags: [polystrata]
+
+- name: Assess whether the selected engine is already built for the P40
+  ansible.builtin.set_fact:
+    polystrata_selected_engine_decision: >-
+      {{ (polystrata_selected_engine_stat.stat.exists
+          and (polystrata_selected_engine_metadata.source | default('')) == 'local'
+          and (polystrata_selected_engine_metadata.toolkit | default(0) | int == 12)
+          and (61 in (polystrata_selected_engine_metadata.archs | default([]) | map('int') | list))
+          and (polystrata_selected_engine_metadata.src | default(''))
+              == polystrata_engine_source_hash.stdout | trim) }}
+  tags: [polystrata]
+
+# The engine that the service runs is an open file of the running process.
+# The upstream procedure replaces that file with a copy of the one it has
+# just built, and a copy onto a file that a running process holds open fails
+# with "Text file busy". The service is therefore stopped before the
+# engine is built, and the service role starts it again with the selected
+# model during the activation. The previous model stays installed and its
+# run configuration stays in place, so a failed activation can restore it.
+- name: Stop the PolyStrata service before the engine is replaced
+  ansible.builtin.systemd_service:
+    name: polystrata.service
+    state: stopped
+  become: true
+  failed_when: false
+  when: not polystrata_selected_engine_decision
+  tags: [polystrata]
+
+# The upstream procedure compiles the engine for the card it finds. It
+# is called with the selected family, so the engine that it builds is the
+# one that runs the selected model.
+- name: Build the selected PolyStrata engine
+  ansible.builtin.command:
+    cmd: >-
+      ./setup.sh
+      --yes
+      --family {{ polystrata_model_family }}
+      --model {{ polystrata_model_name }}
+      --cuda 12
+      --context {{ polystrata_model_context }}
+      --vision {{ polystrata_model_vision }}
+      --data-dir {{ polystrata_data_dir }}
+      --no-start
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  environment:
+    STRATA_CUDA: "12"
+    STRATA_EXPERIMENTAL_SM60: "1"
+    CUDA_HOME: "{{ polystrata_cuda_home }}"
+    PATH: "{{ ansible_env.PATH | polystrata_environment_path }}"
+  register: polystrata_engine_setup
+  changed_when: not polystrata_selected_engine_decision
+  timeout: "{{ polystrata_install_timeout }}"
+  when: not polystrata_selected_engine_decision
+  tags: [polystrata]
+
+# The engine is proved by its own metadata and by its own binary. A build
+# for another CUDA architecture does not pass: the compiled architectures
+# must be exactly sm_61, the compute capability of the Tesla P40.
+- name: Re-read the state of the selected PolyStrata engine
+  ansible.builtin.stat:
+    path: "{{ polystrata_selected_engine_executable }}"
+  register: polystrata_selected_engine_after
+  tags: [polystrata]
+
+- name: Re-read the selected engine metadata
+  ansible.builtin.slurp:
+    src: "{{ polystrata_selected_engine_dir }}/BUILD.json"
+  register: polystrata_selected_engine_metadata_after_raw
+  tags: [polystrata]
+
+- name: Validate the compiled selected PolyStrata engine
+  ansible.builtin.assert:
+    that:
+      - polystrata_selected_engine_after.stat.exists
+      - polystrata_selected_engine_after.stat.executable
+      - polystrata_selected_engine_metadata_after.source == 'local'
+      - polystrata_selected_engine_metadata_after.toolkit | int == 12
+      - 61 in (polystrata_selected_engine_metadata_after.archs | map('int') | list)
+      - >-
+        polystrata_selected_engine_metadata_after.src | default('')
+        == polystrata_engine_source_hash.stdout | trim
+    fail_msg: >-
+      The selected PolyStrata engine was not compiled for the Tesla P40 from
+      the pinned source. Its metadata must report a local build with the CUDA
+      12 toolkit and the architecture sm_61, its source fingerprint must be
+      the one of the pinned checkout, and the engine binary must exist and
+      be executable. A build for another CUDA architecture is not a
+      validation of the P40, and an engine that was compiled from another
+      revision of the source does not carry the pinned kernels.
+    quiet: true
+  vars:
+    polystrata_selected_engine_metadata_after: >-
+      {{ polystrata_selected_engine_metadata_after_raw.content | b64decode | from_json }}
+  tags: [polystrata]
+
+# The engine must actually contain the Pascal code. `cuobjdump` lists the
+# device code that the binary carries; the sm_61 code has to be there.
+- name: List the device code that the selected PolyStrata engine carries
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_cuda_home }}/bin/cuobjdump --list-elf
+      {{ polystrata_selected_engine_executable }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_selected_device_code
+  failed_when: false
+  tags: [polystrata]
+
+- name: Require the sm_61 device code in the selected PolyStrata engine
+  ansible.builtin.assert:
+    that:
+      - polystrata_selected_device_code.rc == 0
+      - "'sm_61' in polystrata_selected_device_code.stdout"
+    fail_msg: >-
+      The selected PolyStrata engine carries no sm_61 device code, so the
+      Tesla P40 would find no kernel to run. The build must target the
+      compute capability of the card. cuobjdump output:
+      {{ polystrata_selected_device_code.stdout }}
+      {{ polystrata_selected_device_code.stderr | default('') }}
+    quiet: true
   tags: [polystrata]
 
 - name: Read installed PolyStrata artifacts
@@ -332,8 +523,8 @@
     path: "{{ item }}"
   register: polystrata_artifacts
   loop:
-    - "{{ polystrata_engine_executable }}"
-    - "{{ polystrata_engine_dir }}/BUILD.json"
+    - "{{ polystrata_selected_engine_executable }}"
+    - "{{ polystrata_selected_engine_dir }}/BUILD.json"
     - "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
     - "{{ polystrata_install_dir }}/.venv/bin/python"
     - "{{ polystrata_install_dir }}/serve/server.py"
@@ -341,7 +532,7 @@
 
 - name: Read installed PolyStrata engine metadata
   ansible.builtin.stat:
-    path: "{{ polystrata_engine_dir }}/BUILD.json"
+    path: "{{ polystrata_selected_engine_dir }}/BUILD.json"
   register: polystrata_build_metadata_stat
   tags: [polystrata]
 
@@ -384,7 +575,7 @@
     path: "{{ polystrata_model_dir }}/{{ item }}"
     checksum_algorithm: sha256
     get_checksum: true
-  register: model_file_stats
+  register: polystrata_model_file_stats
   loop: "{{ polystrata_model_files }}"
   tags: [polystrata]
 
@@ -400,21 +591,23 @@
            ) }}
   vars:
     model_shard_states: >-
-      {{ (model_file_stats.results | model_shard_maps)['states'] }}
+      {{ (polystrata_model_file_stats.results | model_shard_maps)['states'] }}
     model_shard_checksums: >-
-      {{ (model_file_stats.results | model_shard_maps)['checksums'] }}
+      {{ (polystrata_model_file_stats.results | model_shard_maps)['checksums'] }}
     model_artifacts_valid: >-
       {{ model_shard_states
          | model_artifacts_valid(model_shard_checksums, polystrata_model_sha256) }}
     engine_artifacts_valid: >-
-      {{ (polystrata_artifacts.results | selectattr('item', 'equalto', polystrata_engine_executable) | map(attribute='stat.exists') | first | default(false))
+      {{ (polystrata_artifacts.results | selectattr('item', 'equalto', polystrata_selected_engine_executable)
+          | map(attribute='stat.exists') | first | default(false))
          and (polystrata_build_metadata.source | default('') == 'local')
          and (polystrata_build_metadata.toolkit | default(0) | int == 12)
-         and ((polystrata_build_metadata.archs | default([]) | map('int') | list) == [61]) }}
+         and (61 in (polystrata_build_metadata.archs | default([]) | map('int') | list)) }}
     config_artifacts_valid: >-
-      {{ (polystrata_artifacts.results | selectattr('item', 'equalto', polystrata_install_dir ~ '/' ~ polystrata_model_config) | map(attribute='stat.exists') | first | default(false))
+      {{ (polystrata_artifacts.results | selectattr('item', 'equalto', polystrata_install_dir ~ '/' ~ polystrata_model_config)
+          | map(attribute='stat.exists') | first | default(false))
          and (polystrata_model_configuration.cuda | default(0) | int == 12)
-         and (polystrata_model_configuration.exe | default('') == polystrata_engine_executable) }}
+         and (polystrata_model_configuration.exe | default('') == polystrata_selected_engine_executable) }}
   tags: [polystrata]
 
 # The upstream procedure is not run here. The engine, the model and the run
@@ -523,4 +716,3 @@
     coder_model_checksums: >-
       {{ (polystrata_coder_model_stats.results | model_shard_maps)['checksums'] }}
   tags: [polystrata]
-

@@ -22,6 +22,9 @@
     - role: nvidia_pascal
     - role: cuda_toolkit
     - role: polystrata
+    - role: polystrata_qwen36
+      when: polystrata_model_select == 'qwen36'
     - role: polystrata_flint
+      when: polystrata_model_select == 'flint'
     - role: inference_firewall
     - role: polystrata_service

@@ -1,0 +1,283 @@
+---
+# The Qwen3.6-35B-A3B model on the experimental strata-poly engine.
+#
+# The role is additive. It stages the pinned GGUF in a directory of its
+# own on the dedicated model filesystem, verifies it against the pinned
+# SHA-256 and the metadata the file declares, prepares the tokenizer and
+# writes a run configuration of its own. The Flint artifacts, the Coder
+# artifacts and the Coder run configuration are never touched.
+#
+# The service is not started or stopped here. The model is prepared and
+# proved while the service still runs its previous model; the service is
+# switched over by the service role, which restarts it only when the
+# selected model or the managed unit actually changed.
+
+- name: Create the Qwen3.6 model directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0750"
+  loop:
+    - "{{ polystrata_model_dir }}"
+    - "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}"
+    - "{{ polystrata_qwen36_download_staging_dir }}"
+  tags: [qwen36]
+
+# The state of the pinned artifact. The checksum is only computed when
+# the file is there, so the first run does not hash a file that does not
+# exist yet.
+- name: Read the state of the pinned Qwen3.6 artifact
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: polystrata_qwen36_artifact_stat
+  tags: [qwen36]
+
+# The state of a partial download. A partial file is kept: the next run
+# resumes it instead of fetching the artifact again.
+- name: Read the state of the partial Qwen3.6 download
+  ansible.builtin.stat:
+    path: "{{ polystrata_qwen36_download_staging_dir }}/{{ polystrata_model_files | first }}.part"
+  register: polystrata_qwen36_partial_stat
+  tags: [qwen36]
+
+- name: Decide whether the Qwen3.6 artifact must be fetched
+  ansible.builtin.set_fact:
+    polystrata_qwen36_download_required: >-
+      {{ not (polystrata_qwen36_artifact_stat.stat.exists
+             and polystrata_qwen36_artifact_stat.stat.checksum
+                == polystrata_model_sha256[polystrata_model_files | first]) }}
+  tags: [qwen36]
+
+# The artifact is fetched from the pinned revision of the pinned
+# repository. The download is resumable: it asks for the bytes that are
+# missing and writes them into the `.part` file. The final name is
+# published by an atomic rename only after the digest of the complete
+# file matches the pinned digest.
+- name: Download the pinned Qwen3.6 artifact
+  ansible.builtin.command:
+    cmd: >-
+      curl --fail --location --retry 5 --retry-delay 10 --retry-connrefused
+      --continue-at -
+      --output {{ polystrata_qwen36_download_staging_dir }}/{{ polystrata_model_files | first }}.part
+      {{ polystrata_qwen36_hf_endpoint }}/{{ polystrata_model_repository }}/resolve/{{ polystrata_model_revision }}/{{ polystrata_model_files | first }}
+    chdir: "{{ polystrata_model_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  register: polystrata_qwen36_download
+  changed_when: true
+  timeout: "{{ polystrata_qwen36_download_timeout }}"
+  when: polystrata_qwen36_download_required
+  tags: [qwen36]
+
+# The digest is checked on the staged file, before anything is published.
+# A partial or corrupted download never becomes the final artifact.
+- name: Verify the digest of the staged Qwen3.6 artifact
+  ansible.builtin.command:
+    cmd: >-
+      sha256sum {{ polystrata_qwen36_download_staging_dir }}/{{ polystrata_model_files | first }}.part
+    chdir: "{{ polystrata_model_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen36_staged_digest
+  failed_when: >-
+    polystrata_qwen36_staged_digest.stdout.split()[0]
+    != polystrata_model_sha256[polystrata_model_files | first]
+  when: polystrata_qwen36_download_required
+  tags: [qwen36]
+
+# The staged file is published under its final name by a rename within
+# the same filesystem. The rename is atomic, so a reader never sees a
+# half-written artifact.
+- name: Publish the verified Qwen3.6 artifact
+  ansible.builtin.command:
+    cmd: >-
+      mv {{ polystrata_qwen36_download_staging_dir }}/{{ polystrata_model_files | first }}.part
+      {{ polystrata_model_dir }}/{{ polystrata_model_files | first }}
+    chdir: "{{ polystrata_model_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: true
+  when: polystrata_qwen36_download_required
+  tags: [qwen36]
+
+# The final artifact is verified again, against the pinned digest, so
+# that an artifact that was already present is proved on every run and
+# not only on the run that downloaded it.
+- name: Verify the published Qwen3.6 artifact
+  ansible.builtin.stat:
+    path: "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: polystrata_qwen36_published_stat
+  tags: [qwen36]
+
+- name: Require the published Qwen3.6 artifact to match its pinned digest
+  ansible.builtin.assert:
+    that:
+      - polystrata_qwen36_published_stat.stat.exists
+      - >-
+        polystrata_qwen36_published_stat.stat.checksum
+        == polystrata_model_sha256[polystrata_model_files | first]
+    fail_msg: >-
+      The Qwen3.6 artifact does not match its pinned SHA-256 digest. The
+      deployment does not activate a model that it cannot verify.
+    quiet: true
+  tags: [qwen36]
+
+# The architecture, the quantization and the embedded MTP block are the
+# metadata the GGUF itself declares. They are read from the file, not
+# assumed from its name. The helper reads the header with the upstream
+# GGUF reader of the pinned PolyStrata revision.
+- name: Install the GGUF metadata helper
+  ansible.builtin.copy:
+    src: inspect_gguf.py
+    dest: "{{ polystrata_install_dir }}/tools/inspect_gguf.py"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0755"
+  tags: [qwen36]
+
+- name: Read the metadata of the Qwen3.6 artifact
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/inspect_gguf.py
+      {{ polystrata_model_dir }}/{{ polystrata_model_files | first }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen36_metadata
+  failed_when: false
+  tags: [qwen36]
+
+- name: Require the Qwen3.6 artifact to declare the expected architecture and MTP block
+  ansible.builtin.assert:
+    that:
+      - polystrata_qwen36_metadata.rc == 0
+      # The keys of the metadata carry dots, so they are read by their exact
+      # name. A path expression would read `general` as a nested mapping.
+      - (polystrata_qwen36_metadata.stdout | from_json)['general.architecture'] == polystrata_model_architecture
+      - (polystrata_qwen36_metadata.stdout | from_json)['general.file_type'] | int == 10
+      - (polystrata_qwen36_metadata.stdout | from_json)['general.size_label'] == '35B-A3B'
+      - >-
+        (polystrata_qwen36_metadata.stdout | from_json)['qwen35moe.nextn_predict_layers']
+        | default(0) | int > 0
+      - (polystrata_qwen36_metadata.stdout | from_json)['nextn_tensor_count'] | int > 0
+    fail_msg: >-
+      The Qwen3.6 artifact does not declare the expected metadata. It must be
+      a {{ polystrata_model_architecture }} file of the UD-Q2_K_XL
+      quantization with an embedded MTP (nextn) block. The metadata that was
+      read was
+      {{ polystrata_qwen36_metadata.stdout | default('') }}
+      {{ polystrata_qwen36_metadata.stderr | default('') }}
+    quiet: true
+  tags: [qwen36]
+
+# The tokenizer is extracted from the GGUF into a pack directory of its
+# own. The server reads the tokenizer from the run configuration.
+- name: Prepare the Qwen3.6 tokenizer
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/strata_tokenizer.py
+      --gguf {{ polystrata_model_dir }}/{{ polystrata_model_files | first }}
+      --out {{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  environment:
+    STRATA_GGUF_PY: "{{ polystrata_install_dir }}/third_party/llama.cpp/gguf-py"
+  register: polystrata_qwen36_tokenizer
+  changed_when: true
+  timeout: "{{ polystrata_qwen36_tokenizer_timeout }}"
+  tags: [qwen36]
+
+- name: Read the state of the Qwen3.6 tokenizer
+  ansible.builtin.stat:
+    path: "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}/tokenizer/vocab.json"
+  register: polystrata_qwen36_tokenizer_stat
+  tags: [qwen36]
+
+- name: Require the Qwen3.6 tokenizer
+  ansible.builtin.assert:
+    that:
+      - polystrata_qwen36_tokenizer_stat.stat.exists
+    fail_msg: >-
+      The Qwen3.6 tokenizer is missing from the pack directory of the model
+      on the dedicated model filesystem. Without it the server cannot
+      tokenize a prompt.
+    quiet: true
+  tags: [qwen36]
+
+# The run configuration of the Qwen3.6 model. It names the strata-poly
+# engine, the model file and the tokenizer. The API key is deliberately
+# absent: it is delivered through the systemd credential, never through
+# this file.
+- name: Install the Qwen3.6 run configuration
+  ansible.builtin.copy:
+    dest: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0644"
+    content: |
+      {
+        "exe": "{{ polystrata_selected_engine_executable }}",
+        "args": [
+          "--model",
+          "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}",
+          "--max-context",
+          "{{ polystrata_model_context | string }}",
+          "--expert-profile",
+          "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}/expert-profile.txt",
+          "--tail-skip",
+          "{{ polystrata_model_tail_skip | string }}",
+          "--prompt-batch",
+          "{{ polystrata_model_prompt_batch | string }}"
+        ],
+        "cwd": "{{ polystrata_install_dir }}",
+        "tokenizer": "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}/tokenizer",
+        "model_name": "{{ polystrata_model_name | lower }}",
+        "display_name": "{{ polystrata_model_display_name }}",
+        "log": "{{ polystrata_install_dir }}/strata-{{ polystrata_model_pack }}.log",
+        "lib_dirs": [
+          "{{ polystrata_cuda_home }}/bin",
+          "{{ polystrata_cuda_home }}/lib64"
+        ],
+        "host": "{{ polystrata_api_host }}",
+        "port": {{ polystrata_api_port }},
+        "cuda": 12,
+        "gpu": 0,
+        "gpus_asked": true
+      }
+  register: polystrata_qwen36_config
+  tags: [qwen36]
+
+- name: Read the installed Qwen3.6 run configuration
+  ansible.builtin.slurp:
+    src: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+  register: polystrata_qwen36_config_raw
+  tags: [qwen36]
+
+- name: Validate the installed Qwen3.6 run configuration
+  ansible.builtin.assert:
+    that:
+      - qwen36_config.exe == polystrata_selected_engine_executable
+      - qwen36_config.cuda | int == 12
+      - qwen36_config.port | int == polystrata_api_port | int
+      - qwen36_config.host == polystrata_api_host
+      - "'api_key' not in qwen36_config"
+    fail_msg: >-
+      The Qwen3.6 run configuration does not name the strata-poly engine,
+      the CUDA 12 toolkit, the managed address and port, or it carries an
+      API key. The API key belongs in the systemd credential, never in the
+      run configuration.
+    quiet: true
+  vars:
+    qwen36_config: "{{ polystrata_qwen36_config_raw.content | b64decode | from_json }}"
+  tags: [qwen36]

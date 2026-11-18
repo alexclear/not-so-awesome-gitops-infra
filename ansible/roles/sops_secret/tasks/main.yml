@@ -13,9 +13,14 @@
 # dump.
 - name: Decrypt the SOPS-managed PolyStrata API key
   community.sops.load_vars:
-    file: "{{ polystrata_api_key_secret_file }}"
-    age_keyfile: "{{ polystrata_age_identity_file }}"
-  register: polystrata_api_key_decryption
+    file: "{{ sops_secret_api_key_file }}"
+    age_keyfile: "{{ sops_secret_age_identity_file }}"
+    # The decrypted document is returned as a fact. A fact has the highest
+    # precedence of the variable layers, so the mapping that the document
+    # declares cannot be shadowed by a variable of the group scope, and the
+    # key that is read below is the key that was decrypted.
+    return_method: facts-only
+  register: sops_secret_decryption
   no_log: true
   tags: [secrets]
 
@@ -24,37 +29,41 @@
 # real secret. A missing, empty or malformed key is an error, so that the
 # deployment fails instead of starting a service without authentication.
 #
-# `community.sops.load_vars` publishes the decrypted document as host
-# variables, so the key is the `api_key` entry of the `polystrata` mapping
-# that the encrypted file declares.
+# `community.sops.load_vars` publishes the decrypted document as a fact, so
+# the key is the `api_key` entry of the `polystrata` mapping that the
+# encrypted file declares.
 - name: Validate the decrypted PolyStrata API key
   ansible.builtin.assert:
     that:
-      - polystrata is defined
-      - polystrata.api_key is defined
-      - polystrata.api_key is string
-      - polystrata.api_key | trim | length > 0
-      - polystrata.api_key | trim | length >= 32
-      - polystrata.api_key | trim == polystrata.api_key
-      - "' ' not in polystrata.api_key"
-      - "',' not in polystrata.api_key"
+      - sops_secret_decryption.ansible_facts.polystrata is defined
+      - sops_secret_decryption.ansible_facts.polystrata.api_key is defined
+      - sops_secret_decryption.ansible_facts.polystrata.api_key is string
+      - sops_secret_decryption.ansible_facts.polystrata.api_key | trim | length > 0
+      - sops_secret_decryption.ansible_facts.polystrata.api_key | trim | length >= 32
+      - sops_secret_decryption.ansible_facts.polystrata.api_key | trim
+        == sops_secret_decryption.ansible_facts.polystrata.api_key
+      - "' ' not in sops_secret_decryption.ansible_facts.polystrata.api_key"
+      - "',' not in sops_secret_decryption.ansible_facts.polystrata.api_key"
     fail_msg: >-
       The SOPS-managed PolyStrata API key is absent, empty or malformed. The
       deployment fails closed: it never starts the inference service without a
       usable authentication key. Check
-      {{ polystrata_api_key_secret_file }} against the age identity
-      {{ polystrata_age_identity_file }}.
+      {{ sops_secret_api_key_file }} against the age identity
+      {{ sops_secret_age_identity_file }}.
     quiet: true
   no_log: true
   tags: [secrets]
 
 # The decrypted key is published under one declared name, so that the roles
 # that run after this one read one variable instead of the shape of the
-# decrypted document. The variable is never written to a file on the guest
-# and never printed.
+# decrypted document. The name is the one that the group scope declares, so
+# that the role that installs the credential and the role that proves the
+# authentication read the same value. The variable is never written to a
+# file on the guest and never printed.
 - name: Publish the decrypted PolyStrata API key as a host variable
   ansible.builtin.set_fact:
-    polystrata_api_key: "{{ polystrata.api_key }}"
+    polystrata_api_key: >-
+      {{ sops_secret_decryption.ansible_facts.polystrata.api_key }}
     cacheable: false
   no_log: true
   tags: [secrets]

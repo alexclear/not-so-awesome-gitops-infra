@@ -1,11 +1,12 @@
 ---
-cuda_version: "12.9"
-cuda_repo_distribution: ubuntu2404
-cuda_repo_arch: x86_64
-cuda_repo_url: "https://developer.download.nvidia.com/compute/cuda/repos/{{ cuda_repo_distribution }}/{{ cuda_repo_arch }}"
-cuda_keyring_url: "{{ cuda_repo_url }}/cuda-keyring_1.1-1_all.deb"
-cuda_keyring_sha256: d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba
-cuda_packages:
+cuda_toolkit_cuda_version: "12.9"
+cuda_toolkit_cuda_repo_distribution: ubuntu2404
+cuda_toolkit_cuda_repo_arch: x86_64
+cuda_toolkit_cuda_repo_url: >-
+  https://developer.download.nvidia.com/compute/cuda/repos/{{ cuda_toolkit_cuda_repo_distribution }}/{{ cuda_toolkit_cuda_repo_arch }}
+cuda_toolkit_cuda_keyring_url: "{{ cuda_toolkit_cuda_repo_url }}/cuda-keyring_1.1-1_all.deb"
+cuda_toolkit_cuda_keyring_sha256: d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba
+cuda_toolkit_cuda_packages:
   - cuda-compiler-12-9
   - cuda-libraries-12-9
   - cuda-libraries-dev-12-9

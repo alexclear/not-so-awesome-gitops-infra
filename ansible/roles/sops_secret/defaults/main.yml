@@ -1,9 +1,9 @@
 ---
 # The encrypted secret and the age identity that decrypts it.
 #
-# `polystrata_age_identity_file` points at the operator's private age
+# `sops_secret_age_identity_file` points at the operator's private age
 # identity, which lives outside the repository with permissions 0600. It is
 # overridable so that the deployment can run on a control host whose
 # identity lives elsewhere; the default is the documented location.
-polystrata_age_identity_file: "{{ lookup('env', 'SOPS_AGE_KEY_FILE') | default(omit, true) }}"
-polystrata_api_key_secret_file: "{{ playbook_dir }}/../secrets/polystrata-api-key.sops.yaml"
+sops_secret_age_identity_file: "{{ lookup('env', 'SOPS_AGE_KEY_FILE') | default(omit, true) }}"
+sops_secret_api_key_file: "{{ playbook_dir }}/../secrets/polystrata-api-key.sops.yaml"

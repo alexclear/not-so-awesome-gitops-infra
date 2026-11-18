@@ -1,0 +1,18 @@
+# The engine is built from a pinned upstream commit, so the checkout has to
+# fetch exactly that revision and to refuse to move to anything else. The
+# `git` module cannot express "fetch this one commit and check it out".
+roles/polystrata/tasks/main.yml command-instead-of-module skip
+# The Qwen3.6 artifact is about 12.3 GB. The download has to be resumable
+# across an interrupted run and it has to write into a staging file that is
+# published by an atomic rename only after the SHA-256 matches. The `get_url`
+# module can do neither.
+roles/polystrata_qwen36/tasks/main.yml command-instead-of-module skip
+# The deployed unit file is read with `systemctl cat` because the role has to
+# prove that the unit on the guest is the unit that the deployment manages.
+roles/polystrata_service/tasks/main.yml command-instead-of-module skip
+# The decrypted API key is published into the variable that the group scope
+# declares, `polystrata_api_key`. That name is the contract between the
+# role that decrypts the secret and the role that installs the credential
+# and proves the authentication, so it cannot carry the name of the role
+# that publishes it.
+roles/sops_secret/tasks/main.yml var-naming[no-role-prefix] skip

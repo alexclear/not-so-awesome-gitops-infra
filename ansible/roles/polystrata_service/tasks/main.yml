@@ -17,7 +17,7 @@
 # hands it to the service as a credential.
 - name: Create the directory that holds the PolyStrata API key credential
   ansible.builtin.file:
-    path: "{{ polystrata_api_key_credential_dir }}"
+    path: "{{ polystrata_service_api_key_credential_dir }}"
     state: directory
     owner: root
     group: root
@@ -27,12 +27,12 @@
 - name: Install the PolyStrata API key credential
   ansible.builtin.copy:
     content: "{{ polystrata_api_key }}"
-    dest: "{{ polystrata_api_key_credential_file }}"
+    dest: "{{ polystrata_service_api_key_credential_file }}"
     owner: root
     group: root
     mode: "0400"
   no_log: true
-  register: polystrata_api_key_credential
+  register: polystrata_service_api_key_credential
   notify: Restart polystrata service
   tags: [service]
 
@@ -41,22 +41,22 @@
 # account can read.
 - name: Verify the API key credential is root-owned and outside the service's readable paths
   ansible.builtin.stat:
-    path: "{{ polystrata_api_key_credential_file }}"
-  register: polystrata_api_key_credential_stat
+    path: "{{ polystrata_service_api_key_credential_file }}"
+  register: polystrata_service_api_key_credential_stat
   tags: [service]
 
 - name: Require a root-owned, service-unreadable API key credential
   ansible.builtin.assert:
     that:
-      - polystrata_api_key_credential_stat.stat.exists
-      - polystrata_api_key_credential_stat.stat.pw_name == 'root'
-      - polystrata_api_key_credential_stat.stat.gr_name == 'root'
-      - polystrata_api_key_credential_stat.stat.mode == '0400'
+      - polystrata_service_api_key_credential_stat.stat.exists
+      - polystrata_service_api_key_credential_stat.stat.pw_name == 'root'
+      - polystrata_service_api_key_credential_stat.stat.gr_name == 'root'
+      - polystrata_service_api_key_credential_stat.stat.mode == '0400'
       - >-
-        polystrata_api_key_credential_file is not
+        polystrata_service_api_key_credential_file is not
         search('^' ~ polystrata_install_dir ~ '(/|$)')
       - >-
-        polystrata_api_key_credential_file is not
+        polystrata_service_api_key_credential_file is not
         search('^' ~ polystrata_data_dir ~ '(/|$)')
     fail_msg: >-
       The PolyStrata API key credential must be a root-owned 0400 file outside
@@ -66,12 +66,51 @@
 - name: Install the PolyStrata API key startup wrapper
   ansible.builtin.template:
     src: polystrata-api-key-wrapper.sh.j2
-    dest: "{{ polystrata_api_key_wrapper_path }}"
+    dest: "{{ polystrata_service_api_key_wrapper_path }}"
     owner: root
     group: root
     mode: "0755"
-  register: polystrata_api_key_wrapper
+  register: polystrata_service_api_key_wrapper
   notify: Restart polystrata service
+  tags: [service]
+
+# The rollback target of the activation. Before the service is touched, the
+# model that is running now is recorded together with the unit that starts
+# it. The unit's `ConditionPathExists` names the run configuration of the
+# model, so the unit alone is enough to restore the previous model.
+#
+# The target is read from the health endpoint of the running service, so it
+# is the model that really runs and not the one a configuration names. The
+# unit file is read before the template overwrites it, so that a failed
+# activation can put it back.
+- name: Read the model that the service runs before the activation
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/health"
+    status_code: [200, 401, 503]
+    return_content: true
+  register: polystrata_service_previous_health
+  changed_when: false
+  failed_when: false
+  tags: [service]
+
+- name: Read the unit file of the running service
+  ansible.builtin.slurp:
+    src: /etc/systemd/system/polystrata.service
+  become: true
+  register: polystrata_service_previous_unit_raw
+  failed_when: false
+  tags: [service]
+
+- name: Record the rollback target of the activation
+  ansible.builtin.set_fact:
+    polystrata_service_rollback_unit_content: >-
+      {{ (polystrata_service_previous_unit_raw.content | b64decode)
+         if polystrata_service_previous_unit_raw.content is defined else '' }}
+    polystrata_service_rollback_target: >-
+      {{ {
+           'model': polystrata_service_previous_health.json.model | default(''),
+           'unit': '/etc/systemd/system/polystrata.service'
+         } }}
   tags: [service]
 
 - name: Install the PolyStrata systemd service
@@ -84,54 +123,219 @@
   register: polystrata_service_unit
   tags: [service]
 
+# The service starts the run configuration of the selected model. The
+# configuration must be in place before the service is started, so that
+# the unit's condition never turns a missing model into a silent start
+# of the previous one.
+- name: Read the state of the selected model run configuration
+  ansible.builtin.stat:
+    path: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+  register: polystrata_service_selected_model_config_stat
+  tags: [service]
+
+- name: Require the selected model run configuration
+  ansible.builtin.assert:
+    that:
+      - polystrata_service_selected_model_config_stat.stat.exists
+    fail_msg: >-
+      The run configuration of the selected model
+      {{ polystrata_install_dir }}/{{ polystrata_model_config }} is missing.
+      The service would otherwise start the previous model's configuration.
+    quiet: true
+  tags: [service]
+
+# The activation of the selected model and its proof. Everything that can
+# fail after the service was touched is inside the block, so that a failure
+# restores the previous model instead of leaving the service on a model that
+# does not answer.
+#
 # The unit, the credential and the wrapper all feed the running service, so
 # a change of any of them has to restart it before the verification runs.
 # `state: started` on an already running service is a no-op, so the restart
 # is explicit and happens here rather than in a handler at the end of the
 # play: the verification below observes the service that these files
 # describe, not the one that was running before.
-- name: Restart the PolyStrata service when its unit, credential or wrapper changed
-  ansible.builtin.systemd_service:
-    name: polystrata.service
-    state: restarted
-    daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"
-  when: >-
-    polystrata_service_unit.changed | default(false)
-    or polystrata_api_key_credential.changed | default(false)
-    or polystrata_api_key_wrapper.changed | default(false)
-  tags: [service]
+- name: Activate the selected model and prove that it serves
+  block:
+    - name: Restart the PolyStrata service when its unit, credential or wrapper changed
+      ansible.builtin.systemd_service:
+        name: polystrata.service
+        state: restarted
+        daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"
+      when: >-
+        polystrata_service_unit.changed | default(false)
+        or polystrata_service_api_key_credential.changed | default(false)
+        or polystrata_service_api_key_wrapper.changed | default(false)
+      tags: [service]
 
-- name: Enable and start the PolyStrata service
-  ansible.builtin.systemd_service:
-    name: polystrata.service
-    enabled: true
-    state: started
-    daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"
-  tags: [service]
+    - name: Enable and start the PolyStrata service
+      ansible.builtin.systemd_service:
+        name: polystrata.service
+        enabled: true
+        state: started
+        daemon_reload: "{{ polystrata_service_unit.changed | default(false) }}"
+      tags: [service]
 
-# The health endpoint does not require the API key, but it reports whether an
-# API key is configured. A service that answers "api_key": false runs without
-# authentication and must never be exposed to the LAN.
-- name: Wait for the PolyStrata API to become healthy
-  ansible.builtin.uri:
-    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/health"
-    status_code: 200
-    return_content: true
-  register: polystrata_health
-  retries: 30
-  delay: 10
-  until: polystrata_health.status == 200
-  changed_when: false
-  tags: [service]
+    # The health endpoint does not require the API key, but it reports whether
+    # an API key is configured. A service that answers "api_key": false runs
+    # without authentication and must never be exposed to the LAN.
+    - name: Wait for the PolyStrata API to become healthy
+      ansible.builtin.uri:
+        url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/health"
+        status_code: 200
+        return_content: true
+      register: polystrata_service_health
+      retries: 30
+      delay: 10
+      until: polystrata_service_health.status == 200
+      changed_when: false
+      tags: [service]
 
-- name: Require the PolyStrata API to require an API key
-  ansible.builtin.assert:
-    that:
-      - polystrata_health.json.api_key | default(false) | bool
-    fail_msg: >-
-      The PolyStrata service answers on /health without requiring an API key.
-      The deployment refuses to expose an unauthenticated inference service.
-  tags: [service]
+    - name: Require the PolyStrata API to require an API key
+      ansible.builtin.assert:
+        that:
+          - polystrata_service_health.json.api_key | default(false) | bool
+        fail_msg: >-
+          The PolyStrata service answers on /health without requiring an API
+          key. The deployment refuses to expose an unauthenticated inference
+          service.
+      tags: [service]
+
+    # The health endpoint reports the model that the service actually runs.
+    # The deployment refuses a service that came up with another model than
+    # the selected one.
+    - name: Require the PolyStrata service to run the selected model
+      ansible.builtin.assert:
+        that:
+          - polystrata_service_health.json.model | default('') == polystrata_model_name | lower
+          - polystrata_service_health.json.loaded | default(false) | bool
+        fail_msg: >-
+          The PolyStrata service reports the model
+          {{ polystrata_service_health.json.model | default('') }} instead of the
+          selected model {{ polystrata_model_name | lower }}. The activation
+          did not take effect.
+        quiet: true
+      tags: [service]
+
+  # The activation failed. The previous model is restored with the
+  # Ansible-managed configuration that was recorded before the change, and
+  # the restored service is proved with an authenticated request. The
+  # failure of the activation and the result of the rollback are reported
+  # separately: the first is the reason the deployment stops, the second
+  # says whether the service is usable again.
+  rescue:
+    - name: Record the failure of the activation
+      ansible.builtin.set_fact:
+        polystrata_service_activation_failure: >-
+          {{ polystrata_service_activation_failure | default({
+               'model': polystrata_model_name | lower,
+               'message': ansible_failed_result.msg | default('the activation failed'),
+               'task': ansible_failed_task.name | default('')
+             }) }}
+      tags: [service]
+
+    - name: Report the failure of the activation
+      ansible.builtin.debug:
+        msg: >-
+          The activation of {{ polystrata_model_name | lower }} failed:
+          {{ polystrata_service_activation_failure.message }}
+          (task: {{ polystrata_service_activation_failure.task }}).
+          The previous model
+          {{ polystrata_service_rollback_target.model | default('') }} is
+          restored.
+      tags: [service]
+
+    - name: Restore the unit of the previous model
+      ansible.builtin.copy:
+        content: "{{ polystrata_service_rollback_unit_content }}"
+        dest: /etc/systemd/system/polystrata.service
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+      register: polystrata_service_rollback_unit
+      failed_when: false
+      tags: [service]
+
+    - name: Restart the PolyStrata service on the previous model
+      ansible.builtin.systemd_service:
+        name: polystrata.service
+        state: restarted
+        daemon_reload: true
+      become: true
+      failed_when: false
+      tags: [service]
+
+    - name: Wait for the restored PolyStrata API to become healthy
+      ansible.builtin.uri:
+        url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/health"
+        status_code: 200
+        return_content: true
+      register: polystrata_service_rollback_health
+      retries: 30
+      delay: 10
+      until: polystrata_service_rollback_health.status == 200
+      changed_when: false
+      failed_when: false
+      tags: [service]
+
+    - name: Verify the authenticated inference on the restored model
+      ansible.builtin.uri:
+        url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ polystrata_api_key }}"
+        status_code: 200
+        return_content: true
+        timeout: 300
+        body_format: json
+        body:
+          model: "{{ polystrata_service_rollback_target.model | default('') }}"
+          messages:
+            - role: user
+              content: "Reply with exactly: PolyStrata P40 OK"
+          temperature: 0
+          max_tokens: 64
+          chat_template_kwargs:
+            enable_thinking: false
+          stream: false
+      register: polystrata_service_rollback_inference
+      no_log: true
+      changed_when: false
+      failed_when: false
+      tags: [service]
+
+    - name: Record the result of the rollback
+      ansible.builtin.set_fact:
+        polystrata_service_rollback_result: >-
+          {{ {
+               'model': polystrata_service_rollback_health.json.model | default(''),
+               'health_status': polystrata_service_rollback_health.status | default(0),
+               'inference_status': polystrata_service_rollback_inference.status | default(0),
+               'restored': (polystrata_service_rollback_health.json.model | default(''))
+                   == (polystrata_service_rollback_target.model | default('')),
+               'answered': (polystrata_service_rollback_inference.json.choices[0].message.content
+                   | default('')) | trim | length > 0
+             } }}
+      tags: [service]
+
+    - name: Report the result of the rollback
+      ansible.builtin.debug:
+        msg: >-
+          The rollback restored the model
+          {{ polystrata_service_rollback_result.model }}: the health endpoint
+          answered {{ polystrata_service_rollback_result.health_status }} and the
+          authenticated request answered
+          {{ polystrata_service_rollback_result.inference_status }}.
+      tags: [service]
+
+    - name: Stop the deployment after a failed activation
+      ansible.builtin.fail:
+        msg: >-
+          The activation of {{ polystrata_model_name | lower }} failed and the
+          previous model was restored: {{ polystrata_service_rollback_result }}.
+          The failure was: {{ polystrata_service_activation_failure.message }}
+      tags: [service]
 
 # The models endpoint is behind the API key, so the request carries it.
 - name: Validate the PolyStrata models endpoint
@@ -141,18 +345,39 @@
       Authorization: "Bearer {{ polystrata_api_key }}"
     status_code: 200
     return_content: true
-  register: polystrata_models
+  register: polystrata_service_models
   no_log: true
   changed_when: false
+  tags: [service]
+
+# The models endpoint must list the selected model. The list is the
+# OpenAI-compatible answer to "which model is this".
+- name: Require the models endpoint to list the selected model
+  ansible.builtin.assert:
+    that:
+      - >-
+        polystrata_service_models.json.data | default([])
+        | map(attribute='id') | list | select('search', polystrata_model_name | lower)
+        | list | length > 0
+    fail_msg: >-
+      The models endpoint does not list the selected model
+      {{ polystrata_model_name | lower }}. It listed
+      {{ polystrata_service_models.json.data | default([]) | map(attribute='id') | list }}.
+    quiet: true
+  no_log: true
   tags: [service]
 
 - name: Collect pre-inference GPU telemetry
   ansible.builtin.command:
     cmd: "nvidia-smi --query-gpu=name,compute_cap,temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
   changed_when: false
-  register: gpu_before_inference
+  register: polystrata_service_gpu_before_inference
   tags: [verification]
 
+# The deterministic probe of the activation. The thinking of the chat
+# template is turned off, so the model answers instead of thinking: a reply
+# that only carries `reasoning_content` is not an answer. The token limit of
+# 64 leaves room for the answer itself.
 - name: Run a deterministic bounded chat completion
   ansible.builtin.uri:
     url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/v1/chat/completions"
@@ -169,27 +394,53 @@
         - role: user
           content: "Reply with exactly: PolyStrata P40 OK"
       temperature: 0
-      max_tokens: 16
+      max_tokens: 64
+      chat_template_kwargs:
+        enable_thinking: false
       stream: false
-  register: inference_response
+  register: polystrata_service_inference_response
   no_log: true
   changed_when: false
   tags: [verification]
 
+# The activation is only proved when the model produced a final answer.
+# A reply that only carries `reasoning_content`, or that was cut short by
+# the token limit, is not a successful generation.
 - name: Validate the chat completion response structure and content
   ansible.builtin.assert:
     that:
-      - inference_response.json.choices | length > 0
-      - inference_response.json.choices[0].message.content | default('') | trim | length > 0
-      - inference_response.json.choices[0].finish_reason | default('') in ['stop', 'length']
-    fail_msg: "Chat completion did not contain a valid, nonempty generation: {{ inference_response.json }}"
+      - polystrata_service_inference_response.json.choices | length > 0
+      - polystrata_service_inference_response.json.choices[0].message.content | default('') | trim | length > 0
+      - polystrata_service_inference_response.json.choices[0].finish_reason | default('') == 'stop'
+    fail_msg: >-
+      The chat completion did not produce a final answer: the content was
+      empty or the reply was cut short by the token limit. The response was
+      {{ polystrata_service_inference_response.json }}
+    quiet: true
   tags: [verification]
 
 - name: Collect post-inference GPU telemetry
   ansible.builtin.command:
     cmd: "nvidia-smi --query-gpu=name,compute_cap,temperature.gpu,power.draw,clocks.gr,utilization.gpu,memory.used,memory.total --format=csv,noheader"
   changed_when: false
-  register: gpu_after_inference
+  register: polystrata_service_gpu_after_inference
+  tags: [verification]
+
+# The memory and the load of the host. The experts that do not fit on the
+# card are computed by the processor, so the use of the host's memory is
+# part of the picture of a run.
+- name: Collect the memory of the host
+  ansible.builtin.command:
+    cmd: "free -m"
+  changed_when: false
+  register: polystrata_service_host_memory
+  tags: [verification]
+
+- name: Collect the load of the host
+  ansible.builtin.command:
+    cmd: "uptime"
+  changed_when: false
+  register: polystrata_service_host_load
   tags: [verification]
 
 # The authentication tests.
@@ -214,7 +465,7 @@
       temperature: 0
       max_tokens: 16
       stream: false
-  register: polystrata_unauthenticated_response
+  register: polystrata_service_unauthenticated_response
   changed_when: false
   tags: [verification]
 
@@ -235,7 +486,7 @@
       temperature: 0
       max_tokens: 16
       stream: false
-  register: polystrata_wrong_key_response
+  register: polystrata_service_wrong_key_response
   changed_when: false
   tags: [verification]
 
@@ -256,7 +507,7 @@
       temperature: 0
       max_tokens: 16
       stream: false
-  register: polystrata_authenticated_response
+  register: polystrata_service_authenticated_response
   no_log: true
   changed_when: false
   tags: [verification]
@@ -264,8 +515,8 @@
 - name: Require the authenticated completion to carry a nonempty answer
   ansible.builtin.assert:
     that:
-      - polystrata_authenticated_response.json.choices | length > 0
-      - polystrata_authenticated_response.json.choices[0].message.content | default('') | trim | length > 0
+      - polystrata_service_authenticated_response.json.choices | length > 0
+      - polystrata_service_authenticated_response.json.choices[0].message.content | default('') | trim | length > 0
     fail_msg: >-
       The authenticated completion did not carry a nonempty answer. The API
       key was accepted but the inference produced nothing.
@@ -294,8 +545,10 @@
             doctest examples. Explain the time complexity in a comment.
       temperature: 0
       max_tokens: 256
+      chat_template_kwargs:
+        enable_thinking: false
       stream: false
-  register: polystrata_coding_response
+  register: polystrata_service_coding_response
   no_log: true
   changed_when: false
   tags: [verification]
@@ -303,14 +556,14 @@
 - name: Require the coding completion to carry at least 256 generated tokens
   ansible.builtin.assert:
     that:
-      - polystrata_coding_response.json.choices | length > 0
-      - polystrata_coding_response.json.choices[0].message.content | default('') | trim | length > 0
+      - polystrata_service_coding_response.json.choices | length > 0
+      - polystrata_service_coding_response.json.choices[0].message.content | default('') | trim | length > 0
       - >-
-        (polystrata_coding_response.json.usage.completion_tokens | default(0) | int) >= 256
+        (polystrata_service_coding_response.json.usage.completion_tokens | default(0) | int) >= 256
     fail_msg: >-
       The coding completion did not generate at least 256 tokens. The
       reported usage was
-      {{ polystrata_coding_response.json.usage | default({}) }}.
+      {{ polystrata_service_coding_response.json.usage | default({}) }}.
   tags: [verification]
 
 # A structured tool call. The schema of the answer is checked against the
@@ -334,8 +587,11 @@
         - role: user
           content: >-
             What is the weather in Saint Petersburg? Use the tool to find out.
+            Use the unit celsius.
       temperature: 0
       max_tokens: 256
+      chat_template_kwargs:
+        enable_thinking: false
       stream: false
       tools:
         - type: function
@@ -353,45 +609,52 @@
                   enum: [celsius, fahrenheit]
               required: [city]
       tool_choice: auto
-  register: polystrata_tool_call_response
+  register: polystrata_service_tool_call_response
   no_log: true
   changed_when: false
   tags: [verification]
 
 - name: Parse the arguments of the returned tool call
   ansible.builtin.set_fact:
-    polystrata_tool_call_arguments: >-
-      {{ polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.arguments
+    polystrata_service_tool_call_arguments: >-
+      {{ polystrata_service_tool_call_response.json.choices[0].message.tool_calls[0].function.arguments
          | from_json }}
   tags: [verification]
 
 - name: Require the tool call to match the documented schema
   ansible.builtin.assert:
     that:
-      - polystrata_tool_call_response.json.choices | length > 0
+      - polystrata_service_tool_call_response.json.choices | length > 0
       - >-
-        polystrata_tool_call_response.json.choices[0].message.tool_calls
+        polystrata_service_tool_call_response.json.choices[0].message.tool_calls
         | default([]) | length > 0
       - >-
-        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].id
+        polystrata_service_tool_call_response.json.choices[0].message.tool_calls[0].id
         | default('') | length > 0
       - >-
-        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].type
+        polystrata_service_tool_call_response.json.choices[0].message.tool_calls[0].type
         | default('') == 'function'
       - >-
-        polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name
+        polystrata_service_tool_call_response.json.choices[0].message.tool_calls[0].function.name
         | default('') | length > 0
-      - polystrata_tool_call_arguments is mapping
-      - polystrata_tool_call_arguments | length > 0
+      - polystrata_service_tool_call_arguments is mapping
+      - polystrata_service_tool_call_arguments | length > 0
+      # Every field that the schema declares as required has to be present,
+      # and it has to carry the type that the schema declares.
+      - polystrata_service_tool_call_arguments.city | default('') | length > 0
+      - polystrata_service_tool_call_arguments.city is string
+      - polystrata_service_tool_call_arguments.unit | default('') | length > 0
+      - polystrata_service_tool_call_arguments.unit is string
       - >-
-        polystrata_tool_call_arguments.city | default('') | length > 0
+        polystrata_service_tool_call_arguments.unit
+        in ['celsius', 'fahrenheit']
       - >-
-        polystrata_tool_call_response.json.choices[0].finish_reason
+        polystrata_service_tool_call_response.json.choices[0].finish_reason
         | default('') == 'tool_calls'
     fail_msg: >-
       The tool-call request did not return a call that matches the documented
       schema. The response was
-      {{ polystrata_tool_call_response.json }}
+      {{ polystrata_service_tool_call_response.json }}
   tags: [verification]
 
 # A long prompt of at least 8K tokens. The prompt is built from the
@@ -400,7 +663,7 @@
 # answered within the model's context.
 - name: Build a prompt of at least 8K tokens
   ansible.builtin.set_fact:
-    polystrata_long_prompt: >-
+    polystrata_service_long_prompt: >-
       {% for paragraph in range(240) %}
       Paragraph {{ paragraph }} of the long prompt. The PolyStrata inference
       server answers an OpenAI-compatible chat completion. The request
@@ -427,11 +690,13 @@
       model: "{{ polystrata_model_name | lower }}"
       messages:
         - role: user
-          content: "{{ polystrata_long_prompt }}\n\nIn one sentence, what is the last paragraph number?"
+          content: "{{ polystrata_service_long_prompt }}\n\nIn one sentence, what is the last paragraph number?"
       temperature: 0
       max_tokens: 64
+      chat_template_kwargs:
+        enable_thinking: false
       stream: false
-  register: polystrata_long_prompt_response
+  register: polystrata_service_long_prompt_response
   no_log: true
   changed_when: false
   tags: [verification]
@@ -439,14 +704,14 @@
 - name: Require the long prompt to have been read in full
   ansible.builtin.assert:
     that:
-      - polystrata_long_prompt_response.json.choices | length > 0
-      - polystrata_long_prompt_response.json.choices[0].message.content | default('') | trim | length > 0
+      - polystrata_service_long_prompt_response.json.choices | length > 0
+      - polystrata_service_long_prompt_response.json.choices[0].message.content | default('') | trim | length > 0
       - >-
-        (polystrata_long_prompt_response.json.usage.prompt_tokens | default(0) | int) >= 8000
+        (polystrata_service_long_prompt_response.json.usage.prompt_tokens | default(0) | int) >= 8000
     fail_msg: >-
       The request with the long prompt did not read at least 8,000 prompt
       tokens. The reported usage was
-      {{ polystrata_long_prompt_response.json.usage | default({}) }}.
+      {{ polystrata_service_long_prompt_response.json.usage | default({}) }}.
   tags: [verification]
 
 # The secret must not appear in the unit's arguments, in the unit file or in
@@ -456,21 +721,21 @@
   ansible.builtin.command:
     cmd: systemctl show polystrata.service --property=ExecStart --no-pager
   changed_when: false
-  register: polystrata_exec_start
+  register: polystrata_service_exec_start
   tags: [verification]
 
 - name: Read the deployed PolyStrata unit file
   ansible.builtin.slurp:
     src: /etc/systemd/system/polystrata.service
-  register: polystrata_unit_file_raw
+  register: polystrata_service_unit_file_raw
   tags: [verification]
 
 - name: Require the API key to be absent from the unit arguments and the unit file
   ansible.builtin.assert:
     that:
-      - polystrata_api_key not in polystrata_exec_start.stdout
+      - polystrata_api_key not in polystrata_service_exec_start.stdout
       - polystrata_api_key
-        not in (polystrata_unit_file_raw.content | b64decode)
+        not in (polystrata_service_unit_file_raw.content | b64decode)
     fail_msg: >-
       The PolyStrata API key appears in the unit's ExecStart= arguments or in
       the unit file. The key must be delivered only through the systemd
@@ -481,54 +746,58 @@
 - name: Read the existing verification evidence
   ansible.builtin.stat:
     path: /var/lib/polystrata/verification.json
-  register: polystrata_evidence_stat
+  register: polystrata_service_evidence_stat
   tags: [verification]
 
 - name: Read the existing verification evidence content
   ansible.builtin.slurp:
     src: /var/lib/polystrata/verification.json
-  register: polystrata_evidence_raw
-  when: polystrata_evidence_stat.stat.exists
+  register: polystrata_service_evidence_raw
+  when: polystrata_service_evidence_stat.stat.exists
   tags: [verification]
 
 - name: Assemble the verification evidence payload
   ansible.builtin.set_fact:
-    polystrata_evidence_content: |
+    polystrata_service_evidence_content: |
       {
         "verified_at": "{{ ansible_date_time.iso8601 }}",
-        "health": {{ polystrata_health.json | to_nice_json }},
-        "models": {{ polystrata_models.json | to_nice_json }},
-        "inference": {{ inference_response.json | to_nice_json }},
+        "health": {{ polystrata_service_health.json | to_nice_json }},
+        "models": {{ polystrata_service_models.json | to_nice_json }},
+        "inference": {{ polystrata_service_inference_response.json | to_nice_json }},
+        "inference_timings": {{ polystrata_service_inference_response.json.timings | default({}) | to_nice_json }},
         "authentication": {
-          "unauthenticated_status": {{ polystrata_unauthenticated_response.status | default(0) }},
-          "wrong_key_status": {{ polystrata_wrong_key_response.status | default(0) }},
-          "authenticated_status": {{ polystrata_authenticated_response.status | default(0) }}
+          "unauthenticated_status": {{ polystrata_service_unauthenticated_response.status | default(0) }},
+          "wrong_key_status": {{ polystrata_service_wrong_key_response.status | default(0) }},
+          "authenticated_status": {{ polystrata_service_authenticated_response.status | default(0) }}
         },
         "coding_completion": {
-          "completion_tokens": {{ polystrata_coding_response.json.usage.completion_tokens | default(0) }},
-          "prompt_tokens": {{ polystrata_coding_response.json.usage.prompt_tokens | default(0) }},
-          "finish_reason": "{{ polystrata_coding_response.json.choices[0].finish_reason | default('') }}"
+          "completion_tokens": {{ polystrata_service_coding_response.json.usage.completion_tokens | default(0) }},
+          "prompt_tokens": {{ polystrata_service_coding_response.json.usage.prompt_tokens | default(0) }},
+          "finish_reason": "{{ polystrata_service_coding_response.json.choices[0].finish_reason | default('') }}"
         },
         "tool_call": {
-          "finish_reason": "{{ polystrata_tool_call_response.json.choices[0].finish_reason | default('') }}",
-          "tool_name": "{{ polystrata_tool_call_response.json.choices[0].message.tool_calls[0].function.name | default('') }}",
-          "tool_arguments": {{ polystrata_tool_call_arguments | to_nice_json }}
+          "finish_reason": "{{ polystrata_service_tool_call_response.json.choices[0].finish_reason | default('') }}",
+          "tool_name": "{{ polystrata_service_tool_call_response.json.choices[0].message.tool_calls[0].function.name | default('') }}",
+          "tool_arguments": {{ polystrata_service_tool_call_arguments | to_nice_json }},
+          "tool_argument_types": {{ polystrata_service_tool_call_arguments | dict2items | map(attribute='value') | map('type_debug') | list | to_nice_json }}
         },
         "long_prompt": {
-          "prompt_tokens": {{ polystrata_long_prompt_response.json.usage.prompt_tokens | default(0) }},
-          "completion_tokens": {{ polystrata_long_prompt_response.json.usage.completion_tokens | default(0) }}
+          "prompt_tokens": {{ polystrata_service_long_prompt_response.json.usage.prompt_tokens | default(0) }},
+          "completion_tokens": {{ polystrata_service_long_prompt_response.json.usage.completion_tokens | default(0) }}
         },
-        "gpu_before_inference": "{{ gpu_before_inference.stdout }}",
-        "gpu_after_inference": "{{ gpu_after_inference.stdout }}"
+        "polystrata_service_gpu_before_inference": "{{ polystrata_service_gpu_before_inference.stdout }}",
+        "polystrata_service_gpu_after_inference": "{{ polystrata_service_gpu_after_inference.stdout }}",
+        "host_memory_after_inference": "{{ polystrata_service_host_memory.stdout }}",
+        "host_load_after_inference": "{{ polystrata_service_host_load.stdout }}"
       }
   tags: [verification]
 
 - name: Assess whether the managed configuration changed
   ansible.builtin.set_fact:
-    polystrata_evidence_decision: >-
-      {{ (polystrata_evidence_raw.content | b64decode
-          if polystrata_evidence_stat.stat.exists else None)
-         | evidence_change_required(polystrata_evidence_content) }}
+    polystrata_service_evidence_decision: >-
+      {{ (polystrata_service_evidence_raw.content | b64decode
+          if polystrata_service_evidence_stat.stat.exists else None)
+         | evidence_change_required(polystrata_service_evidence_content) }}
   tags: [verification]
 
 - name: Record functional verification evidence
@@ -537,6 +806,6 @@
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
     mode: "0640"
-    content: "{{ polystrata_evidence_content }}"
-  when: polystrata_evidence_decision.write_required
+    content: "{{ polystrata_service_evidence_content }}"
+  when: polystrata_service_evidence_decision.write_required
   tags: [verification]

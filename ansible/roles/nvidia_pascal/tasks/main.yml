@@ -6,7 +6,7 @@
       - policy
       - "{{ item }}"
   changed_when: false
-  register: nvidia_apt_policy
+  register: nvidia_pascal_nvidia_apt_policy
   loop: "{{ nvidia_driver_packages }}"
   tags: [nvidia]
 
@@ -19,13 +19,13 @@
                       'nvidia-utils-580-server'])
         | length) == 0
       - >-
-        (nvidia_apt_policy.results
+        (nvidia_pascal_nvidia_apt_policy.results
         | map(attribute='stdout')
         | select('search', 'Candidate: 580\.')
         | list
         | length) == (nvidia_driver_packages | length)
       - >-
-        (nvidia_apt_policy.results
+        (nvidia_pascal_nvidia_apt_policy.results
         | map(attribute='stdout')
         | select('search', '-open')
         | list
@@ -33,7 +33,7 @@
     fail_msg: >-
       The proprietary NVIDIA 580 server packages are unavailable or resolve
       unexpectedly. Refusing to substitute an open driver or another branch.
-      apt-cache output: {{ nvidia_apt_policy.results | map(attribute='stdout') | list }}
+      apt-cache output: {{ nvidia_pascal_nvidia_apt_policy.results | map(attribute='stdout') | list }}
   tags: [nvidia]
 
 - name: Install proprietary NVIDIA 580 server driver
@@ -41,7 +41,7 @@
     name: "{{ nvidia_driver_packages }}"
     state: present
     install_recommends: true
-  register: nvidia_driver_install
+  register: nvidia_pascal_nvidia_driver_install
   tags: [nvidia]
 
 - name: Pin the supported NVIDIA 580 server branch
@@ -52,25 +52,25 @@
     mode: "0644"
     content: |
       # Managed by Ansible: proprietary NVIDIA 580 server branch for Tesla P40.
-      {{ nvidia_driver_pin | join('\n') }}
+      {{ nvidia_pascal_nvidia_driver_pin | join('\n') }}
   tags: [nvidia]
 
 - name: Probe the NVIDIA driver readiness
   ansible.builtin.command:
     cmd: nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader
   changed_when: false
-  register: nvidia_probe
+  register: nvidia_pascal_nvidia_probe
   failed_when: false
   tags: [nvidia]
 
 - name: Assess the NVIDIA driver activation state
   ansible.builtin.set_fact:
-    nvidia_activation: >-
-      {{ nvidia_probe.rc
+    nvidia_pascal_nvidia_activation: >-
+      {{ nvidia_pascal_nvidia_probe.rc
          | nvidia_activation_state(
-             nvidia_driver_install.changed | default(false),
+             nvidia_pascal_nvidia_driver_install.changed | default(false),
              false,
-             nvidia_reboots_performed | default(0)
+             nvidia_pascal_nvidia_reboots_performed | default(0)
            ) }}
   tags: [nvidia]
 
@@ -79,60 +79,60 @@
     reboot_timeout: 900
     connect_timeout: 300
     post_reboot_delay: 15
-  register: nvidia_reboot
-  when: nvidia_activation.reboot_required
+  register: nvidia_pascal_nvidia_reboot
+  when: nvidia_pascal_nvidia_activation.reboot_required
   tags: [nvidia]
 
 - name: Record the performed driver activation reboot
   ansible.builtin.set_fact:
-    nvidia_reboots_performed: "{{ (nvidia_reboots_performed | default(0)) | int + 1 }}"
-  when: nvidia_reboot is changed
+    nvidia_pascal_nvidia_reboots_performed: >-
+      {{ (nvidia_pascal_nvidia_reboots_performed | default(0)) | int
+         + (1 if nvidia_pascal_nvidia_reboot is changed else 0) }}
   tags: [nvidia]
 
 - name: Read NVIDIA driver state after activation
   ansible.builtin.command:
     cmd: nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader
   changed_when: false
-  register: nvidia_gpu_query
+  register: nvidia_pascal_nvidia_gpu_query
   failed_when: false
   tags: [nvidia]
 
 - name: Parse NVIDIA driver state after activation
   ansible.builtin.set_fact:
-    parsed_nvidia_gpu_rows: >-
-      {{ nvidia_gpu_query.stdout | nvidia_gpu_rows
-         if nvidia_gpu_query.rc == 0 else [] }}
+    nvidia_pascal_parsed_nvidia_gpu_rows: >-
+      {{ nvidia_pascal_nvidia_gpu_query.stdout | nvidia_gpu_rows
+         if nvidia_pascal_nvidia_gpu_query.rc == 0 else [] }}
   tags: [nvidia]
 
 - name: Require a healthy proprietary driver on the Tesla P40
   ansible.builtin.assert:
     that:
-      - nvidia_gpu_query.rc == 0
-      - parsed_nvidia_gpu_rows | length == 1
-      - "'Tesla P40' in parsed_nvidia_gpu_rows[0].name"
-      - parsed_nvidia_gpu_rows[0].driver_major == 580
-      - parsed_nvidia_gpu_rows[0].compute_capability == '6.1'
-      - parsed_nvidia_gpu_rows[0].memory_mib >= 23000
+      - nvidia_pascal_nvidia_gpu_query.rc == 0
+      - nvidia_pascal_parsed_nvidia_gpu_rows | length == 1
+      - "'Tesla P40' in nvidia_pascal_parsed_nvidia_gpu_rows[0].name"
+      - nvidia_pascal_parsed_nvidia_gpu_rows[0].driver_major == 580
+      - nvidia_pascal_parsed_nvidia_gpu_rows[0].compute_capability == '6.1'
+      - nvidia_pascal_parsed_nvidia_gpu_rows[0].memory_mib >= 23000
     fail_msg: >-
       NVIDIA driver validation failed. Expected Tesla P40, approximately 24 GiB,
       proprietary 580 branch and compute capability 6.1. Output:
-      {{ nvidia_gpu_query.stdout }}
-      {{ nvidia_gpu_query.stderr | default('') }}
+      {{ nvidia_pascal_nvidia_gpu_query.stdout }}
+      {{ nvidia_pascal_nvidia_gpu_query.stderr | default('') }}
   tags: [nvidia]
 
 - name: Read proprietary module binding for the P40
   ansible.builtin.command:
     cmd: lspci -nnk -d 10de:1b38
   changed_when: false
-  register: p40_kernel_binding
+  register: nvidia_pascal_p40_kernel_binding
   tags: [nvidia]
 
 - name: Require the proprietary NVIDIA kernel module
   ansible.builtin.assert:
     that:
-      - p40_kernel_binding.stdout | pci_kernel_driver == 'nvidia'
+      - nvidia_pascal_p40_kernel_binding.stdout | pci_kernel_driver == 'nvidia'
     fail_msg: >-
       The Tesla P40 is not bound to the proprietary NVIDIA module:
-      {{ p40_kernel_binding.stdout }}
+      {{ nvidia_pascal_p40_kernel_binding.stdout }}
   tags: [nvidia]
-

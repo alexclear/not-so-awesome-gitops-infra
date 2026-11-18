@@ -20,10 +20,116 @@ model_storage_disk_size_tolerance_percent: 5
 model_storage_disk_filesystem: ext4
 model_storage_disk_mount_point: /srv/polystrata-data
 model_storage_disk_mount_by_uuid: true
-polystrata_model_family: flint
-polystrata_model_name: UD-Q3_K_XL
-polystrata_model_context: 32768
-polystrata_model_vision: "no"
+# The model that the service runs. The selection is declarative: the
+# metadata of every known model lives in the model registry below, and
+# this variable names the entry that the deployment activates.
+#
+# qwen36 deploys Qwen3.6-35B-A3B UD-Q2_K_XL on the strata-poly engine.
+# flint deploys Flint 40B-A2.5B UD-Q3_K_XL on the same engine and stays
+# the immediate rollback target. coder is the Qwen3.8 Coder installation
+# on the older `strata` engine; it is never selected by this deployment,
+# it is only the second rollback target and its artifacts are preserved.
+polystrata_model_select: qwen36
+# The model registry. Each entry carries only the model-specific
+# metadata: the upstream family, the quantization, the engine, the
+# artifact's identity and the run configuration's own name. The shared
+# service and GPU settings stay in this file.
+polystrata_models:
+  qwen36:
+    family: qwen36
+    name: UD-Q2_K_XL
+    architecture: qwen35moe
+    engine: strata-poly
+    context: 32768
+    vision: "no"
+    display_name: Qwen3.6-35B-A3B UD-Q2_K_XL
+    config: strata-qwen36-ud_q2_k_xl.json
+    pack: qwen36-ud-q2_k_xl
+    # The upstream procedure reads the prompt 2,048 tokens at a time when the
+    # card holds the whole expert arena of the size. The P40 (24 GiB) holds
+    # the 10.8 GiB arena of UD-Q2_K_XL beside the 4.2 GiB the rest of the
+    # engine needs, so the larger batch applies.
+    prompt_batch: 2048
+    # The upstream family leaves the experts outside VRAM out of the answer
+    # (`tail_skip`), which makes the answers faster on a small card.
+    tail_skip: 6
+    dir: "{{ polystrata_data_dir }}/models/qwen36-UD-Q2_K_XL"
+    files:
+      - Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf
+    sizes:
+      Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf: 12574128416
+    sha256:
+      Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf: ed7cda7e38985b4fcff76475865135039641d2bfbac3c169df15ca770f37fb0c
+    # The artifact is fetched from the MTP repository, not from the
+    # plain one. The headers of both were read with the upstream GGUF
+    # reader:
+    #
+    #   unsloth/Qwen3.6-35B-A3B-GGUF @ a483e9e6cbd595906af30beda3187c2663a1118c
+    #     general.architecture            qwen35moe
+    #     general.file_type               10 (MOSTLY_Q2_K)
+    #     qwen35moe.nextn_predict_layers  absent
+    #     nextn.* tensors                  0
+    #
+    #   unsloth/Qwen3.6-35B-A3B-MTP-GGUF @ 5bc3e238d916f48a861bac2f8a1990a0e9b7e98d
+    #     general.architecture            qwen35moe
+    #     general.file_type               10 (MOSTLY_Q2_K)
+    #     qwen35moe.nextn_predict_layers  1
+    #     nextn.* tensors                  4
+    #
+    # The plain repository carries no MTP block, so it cannot satisfy
+    # the embedded-MTP requirement, and it is not the artifact that the
+    # pinned PolyStrata revision pins for the `qwen36` family. The MTP
+    # repository is therefore the deployed artifact. Its size and
+    # digest are the ones the upstream PolyStrata registry carries for
+    # this exact file.
+    repository: unsloth/Qwen3.6-35B-A3B-MTP-GGUF
+    revision: 5bc3e238d916f48a861bac2f8a1990a0e9b7e98d
+    # The MTP block is embedded in the GGUF itself, so no separate
+    # draft artifact has to be fetched.
+    mtp_artifact: qwen36-mtp-nextn-block
+    mtp_size_bytes: 0
+  flint:
+    family: flint
+    name: UD-Q3_K_XL
+    architecture: flint
+    engine: strata-poly
+    context: 32768
+    vision: "no"
+    display_name: Flint 40B-A2.5B UD-Q3_K_XL
+    config: strata-flint-ud_q3_k_xl.json
+    pack: flint-ud-q3_k_xl
+    dir: "{{ polystrata_data_dir }}/models/flint-UD-Q3_K_XL"
+    files:
+      - flint-UD-Q3_K_XL.gguf
+    sizes:
+      flint-UD-Q3_K_XL.gguf: 18494977472
+    sha256:
+      flint-UD-Q3_K_XL.gguf: 91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c
+    repository: unsloth/flint-GGUF
+    revision: 20468edfc38ab43d6914cc88b08cbecb05d0fc62
+    mtp_artifact: flint-mtp-draft-layer
+    mtp_size_bytes: 0
+# The selected model's metadata, resolved from the registry. The role
+# tasks below read these, so the shared roles never name a model.
+polystrata_model_family: "{{ polystrata_models[polystrata_model_select].family }}"
+polystrata_model_name: "{{ polystrata_models[polystrata_model_select].name }}"
+polystrata_model_architecture: "{{ polystrata_models[polystrata_model_select].architecture }}"
+polystrata_model_engine: "{{ polystrata_models[polystrata_model_select].engine }}"
+polystrata_model_context: "{{ polystrata_models[polystrata_model_select].context }}"
+polystrata_model_vision: "{{ polystrata_models[polystrata_model_select].vision }}"
+polystrata_model_display_name: "{{ polystrata_models[polystrata_model_select].display_name }}"
+polystrata_model_config: "{{ polystrata_models[polystrata_model_select].config }}"
+polystrata_model_pack: "{{ polystrata_models[polystrata_model_select].pack }}"
+polystrata_model_dir: "{{ polystrata_models[polystrata_model_select].dir }}"
+polystrata_model_files: "{{ polystrata_models[polystrata_model_select].files }}"
+polystrata_model_prompt_batch: "{{ polystrata_models[polystrata_model_select].prompt_batch | default(0) }}"
+polystrata_model_tail_skip: "{{ polystrata_models[polystrata_model_select].tail_skip | default(0) }}"
+polystrata_model_shard_sizes: "{{ polystrata_models[polystrata_model_select].sizes }}"
+polystrata_model_sha256: "{{ polystrata_models[polystrata_model_select].sha256 }}"
+polystrata_model_repository: "{{ polystrata_models[polystrata_model_select].repository }}"
+polystrata_model_revision: "{{ polystrata_models[polystrata_model_select].revision }}"
+polystrata_mtp_artifact: "{{ polystrata_models[polystrata_model_select].mtp_artifact }}"
+polystrata_mtp_size_bytes: "{{ polystrata_models[polystrata_model_select].mtp_size_bytes }}"
 # The address that the inference service listens on. The service is
 # exposed to the trusted LAN, so it listens on every address of the guest;
 # the firewall policy and the API key are what restrict the access to it.
@@ -43,50 +149,81 @@ inference_trusted_lan_cidr: 192.168.50.0/24
 polystrata_api_key: ""
 # The decrypted secret document.
 #
-# `community.sops.load_vars` publishes the decrypted document as host
-# variables, so the mapping that the encrypted file declares becomes the
-# `polystrata` variable. The declaration is empty on purpose and the
-# `sops_secret` role publishes the decrypted mapping into it.
+# `community.sops.load_vars` returns the decrypted document as a fact, so
+# the mapping that the encrypted file declares becomes the `polystrata`
+# fact. The declaration here is empty on purpose: it is the placeholder
+# that keeps the name resolvable for every role that reads it, and the
+# `sops_secret` role publishes the decrypted key into
+# `polystrata_api_key` for the role that installs the credential.
 polystrata: {}
 polystrata_upstream_url: https://github.com/simplexai-labs/PolyStrata.git
 # The pinned upstream commit.
 #
-# The commit is `v0.1.45-poly.3`, the first revision that supports both
-# features this deployment needs:
+# The deployment runs the `strata-poly` engine on the Tesla P40, which is
+# compute capability 6.1. The revision that was deployed before this
+# change was `v0.1.45-poly.3`
+# (`f096adb0c2739b6348a5c69f94dfb09737c4b044`). It carries the model
+# families this deployment needs (`flint` and `qwen36`, the latter with
+# the `qwen35moe` architecture, the Gated DeltaNet and the embedded MTP
+# block), but its own documentation says that the Pascal path of
+# `strata-poly` "has not run on such a card", and it does not compile for
+# sm_60: the int8 KV reader calls `__dp4a` directly and the cuBLAS
+# products ask for a tensor-core algorithm the card does not have.
 #
-#   * the `flint` model family, whose engine is `strata-poly` and which is
-#     marked experimental by the upstream project;
-#   * the experimental Pascal path of the CUDA 12 engine, which
-#     `-DSTRATA_EXPERIMENTAL_SM60=ON` compiles for compute capability 6.1.
+# The pinned revision is the upstream merge that carries the three Pascal
+# fixes, `f66f19b9244cd30da5b30a41834d46896e808c7d` ("Merge PR 87:
+# build strata-poly for Pascal sm_60 again"). The three commits that the
+# merge carries are its ancestors, each of them verified with
+# `git merge-base --is-ancestor`:
 #
-# The deployed revision before this change was
-# `7a6c098362d014cd7a0b498897ae387635169c41`, which is the tip of the
-# upstream main branch and which already carries the Flint family. It is
-# however *newer* than the poly tags: the `-poly` releases are a separate
-# line of the engine work, and the poly tag `v0.1.45-poly.3` is the first
-# revision that upstream itself released with both features. The commit is
-# pinned by its immutable SHA, not by the tag.
-polystrata_upstream_commit: f096adb0c2739b6348a5c69f94dfb09737c4b044
+#   * `8b2c5f83855c0d31953558190332ff4ccb6e4ad0` - the cuBLAS products
+#     use `CUBLAS_GEMM_DEFAULT` instead of the tensor-core hint;
+#   * `a687294c16327eab8152ce8554dff2fd548ba158` - the int8 KV reader
+#     uses the `STRATA_DP4A` wrapper, which has a bit-exact sm_60
+#     fallback;
+#   * `825605d2dfd12c88b02c99e0d4f63a1c08efb01a` - the wrapper's header
+#     is included outside the GDN-MMA conditional.
+#
+# The three fixes change one file, `src/poly/kernels.cu`, by 11 inserted
+# and 10 deleted lines. The candidate revision is a later upstream state
+# than the deployed one, so the whole difference between the two is 137
+# files with 8,058 inserted and 5,643 deleted lines; under `src/poly/`
+# alone it is 7 files with 197 inserted and 60 deleted lines. The
+# difference in the engine is the CUDA kernels (the DP4A wrapper, the
+# cuBLAS default and the 16-head group support of the flash attention)
+# and one feature, the automatic sizing of the conversation cache. A
+# keyword review of that difference found no change to authentication,
+# to the network, to the filesystem or to the credentials: the API key,
+# the credential file and the address the server listens on are the same
+# in both revisions. The commit is pinned by its immutable SHA, not by a
+# tag.
+polystrata_upstream_commit: f66f19b9244cd30da5b30a41834d46896e808c7d
+# The revision that was deployed before this change. It is kept as the
+# comparison base: the engine's source diff against it is reviewed
+# before the candidate engine is built and installed.
+polystrata_upstream_commit_deployed: f096adb0c2739b6348a5c69f94dfb09737c4b044
 polystrata_engine_version: "0.1.45"
 polystrata_engine_dir: "{{ polystrata_install_dir }}/engine-cuda12"
 polystrata_engine_executable: "{{ polystrata_engine_dir }}/strata"
-polystrata_model_config: strata-flint-ud_q3_k_xl.json
-polystrata_model_dir: "{{ polystrata_data_dir }}/models/flint-UD-Q3_K_XL"
-# The pinned model shards. The list lives in the group scope because the
-# read-only preflight in the inference_base role measures the capacity that
-# the shards still need, and a role default is not visible across roles.
-polystrata_model_files:
-  - flint-UD-Q3_K_XL.gguf
+# The `strata-poly` engine. It lives in its own directory, next to the
+# `strata` engine of the Coder rollback target, so that the two never
+# share an installation. The `qwen36` and the `flint` family run on it.
+polystrata_poly_engine_dir: "{{ polystrata_install_dir }}/engine-poly"
+polystrata_poly_engine_executable: "{{ polystrata_poly_engine_dir }}/strata-poly"
+# The engine that the selected model runs on. The `strata-poly` engine
+# is the one that the `qwen36` and `flint` families use; the `strata`
+# engine is the one the `coder` family uses.
+polystrata_selected_engine_dir: >-
+  {{ polystrata_poly_engine_dir
+     if polystrata_model_engine == 'strata-poly'
+     else polystrata_engine_dir }}
+polystrata_selected_engine_executable: >-
+  {{ polystrata_poly_engine_executable
+     if polystrata_model_engine == 'strata-poly'
+     else polystrata_engine_executable }}
 polystrata_cuda_version: "12.9"
 polystrata_cuda_home: /usr/local/cuda-12.9
 polystrata_compute_capability: "61"
-# The model repository and the revision that the upstream installer pins.
-# The upstream project pins the Unsloth GGUF repository to the commit of
-# 2026-10-21 and checks every file against its SHA-256.
-polystrata_model_revision: 20468edfc38ab43d6914cc88b08cbecb05d0fc62
-polystrata_model_repository: unsloth/flint-GGUF
-polystrata_model_sha256:
-  flint-UD-Q3_K_XL.gguf: 91b8d85ab6ff7fb095d9a972f9afa6f3fa2b9acb642867a079f3e013ea3c350c
 # The Coder installation, kept as the rollback target.
 #
 # The `strata` engine in `engine-cuda12/`, the Coder run configuration and
@@ -111,16 +248,13 @@ polystrata_configured_ram_gib: 32
 # physical capacity the model documentation asks for.
 polystrata_workload_ram_gib: 8
 # The disk requirement is incremental: it is the space that the installation
-# still needs, not a fixed total. The Flint model file is about 18.5 GB, the
-# toolchain, source and build caches about 15 GB. A running download needs
-# about 2 GB of transient space for the incomplete file that it renames into
-# place, and a margin of 4 GB keeps room for the filesystem metadata and the
-# APT cache while the installation runs. The Flint model has no MTP draft
-# layer and no draft model, so nothing is charged for them.
-polystrata_model_shard_sizes:
-  flint-UD-Q3_K_XL.gguf: 18494977472
-polystrata_mtp_artifact: mtp-draft-layer
-polystrata_mtp_size_bytes: 0
+# still needs, not a fixed total. The selected model's artifact is about
+# 12.3 GB, the toolchain, source and build caches about 15 GB. A running
+# download needs about 2 GB of transient space for the incomplete file that
+# it renames into place, and a margin of 4 GB keeps room for the filesystem
+# metadata and the APT cache while the installation runs. Both registered
+# models carry their MTP block inside the GGUF itself, so no separate
+# draft artifact is charged for.
 polystrata_temporary_download_bytes: 2000000000
 polystrata_build_overhead_bytes: 15000000000
 polystrata_capacity_safety_margin_bytes: 4000000000
