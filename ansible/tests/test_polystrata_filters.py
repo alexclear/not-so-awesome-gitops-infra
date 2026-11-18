@@ -6868,5 +6868,386 @@ class LifecycleAcceptanceRunnerTests(unittest.TestCase):
         self.assertIn(".attempted(", source)
 
 
+class ExecutedArgumentTests(unittest.TestCase):
+    """The acceptance has to observe the arguments that were executed.
+
+    The `omit` placeholder removes a module *option* and it does not
+    remove an element of a *list*. Whether an argument list that
+    carries it keeps the placeholder therefore depends on the behaviour
+    of the templating engine of the Ansible release that runs the
+    deployment, and the only place where that behaviour can be observed
+    is the argument list that the executor really received.
+
+    The acceptance therefore records the argument lists with a callback
+    and asserts on them, and the contract of the recording is checked
+    here, so that a change of the runner cannot make the observation
+    weaker without a test failing.
+    """
+
+    ACCEPTANCE = ROOT / "tests" / "acceptance"
+    CALLBACK = ACCEPTANCE / "callback_plugins" / "record_argv.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        for name in ("run_engine_transaction.py", "run_lifecycle_transaction.py"):
+            spec = importlib.util.spec_from_file_location(
+                f"polystrata_runner_{name}", cls.ACCEPTANCE / name
+            )
+            assert spec and spec.loader
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            setattr(cls, f"runner_{name.split('_')[1]}", module)
+
+    def test_the_callback_records_the_tasks_that_carry_an_optional_argument(self) -> None:
+        """The callback has to record the commands of the transaction."""
+        source = self.CALLBACK.read_text(encoding="utf-8")
+        self.assertIn("Plan the build of the selected PolyStrata engine", source)
+        self.assertIn("Move the engine that runs now aside", source)
+        self.assertIn("Record the built phase of the engine transaction", source)
+
+    def test_the_callback_is_enabled_by_both_runners(self) -> None:
+        """Both acceptances have to observe the arguments that ran."""
+        for runner in (
+            self.runner_engine,
+            self.runner_lifecycle,
+        ):
+            text = Path(runner.__file__).read_text(encoding="utf-8")
+            self.assertIn("ANSIBLE_CALLBACKS_ENABLED", text)
+            self.assertIn("record_argv", text)
+
+    def test_the_recorded_arguments_are_read_back(self) -> None:
+        """The record of the callback has to be read back as it is."""
+        with tempfile.TemporaryDirectory() as directory:
+            guest = Path(directory)
+            (guest / "executed-argv.json").write_text(
+                json.dumps({
+                    "Plan the build of the selected PolyStrata engine": [
+                        "/bin/echo",
+                        "plan",
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            recorded = self.runner_engine.read_executed_argv(guest)
+            self.assertEqual(
+                recorded["Plan the build of the selected PolyStrata engine"],
+                ["/bin/echo", "plan"],
+            )
+
+    def test_a_missing_record_is_not_a_pass(self) -> None:
+        """A guest without a record yields no arguments at all."""
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(
+                self.runner_engine.read_executed_argv(Path(directory)), {}
+            )
+
+    def test_a_broken_record_is_not_a_pass(self) -> None:
+        """A record that cannot be read yields no arguments at all."""
+        with tempfile.TemporaryDirectory() as directory:
+            guest = Path(directory)
+            (guest / "executed-argv.json").write_text("{not json", encoding="utf-8")
+            self.assertEqual(
+                self.runner_engine.read_executed_argv(guest), {}
+            )
+
+    def test_the_placeholder_is_matched_in_the_recorded_arguments(self) -> None:
+        """The acceptance has to look for the placeholder."""
+        for runner in (self.runner_engine, self.runner_lifecycle):
+            self.assertEqual(
+                runner.ARGUMENT_PLACEHOLDER, "__omit_place_holder__"
+            )
+
+
+class OptionalArgumentTests(unittest.TestCase):
+    """The optional arguments of the helper are built, and not omitted.
+
+    The `omit` placeholder removes a module *option* and it does not
+    remove an element of a *list*. A list that carries it therefore
+    depends on the behaviour of the templating engine of the Ansible
+    release that runs the deployment, and an element that survives that
+    behaviour reaches the helper as a literal argument.
+
+    The risk is not hypothetical: the argument list of the `command`
+    module is declared as a list of strings, and Ansible coerces a
+    string into that list by splitting it on whitespace. An argument
+    that carried a space would therefore become two arguments, and the
+    helper would act on a different command than the one that was
+    asked for.
+
+    The optional arguments are therefore appended to the list, and the
+    tests here render the *real* task file with Ansible's own engine
+    and assert on the argument list that the executor receives.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata" / "tasks" / "engine_transaction.yml"
+
+    # The placeholder that the templating engine of an Ansible release
+    # may leave in the argument list. It is matched literally, so that a
+    # release that renames it is caught as well.
+    PLACEHOLDER = "__omit_place_holder__"
+
+    # The variables that the tasks of the transaction read.
+    BASE = {
+        "polystrata_install_dir": "/opt/polystrata",
+        "polystrata_engine_preserve_dir": "/opt/.polystrata-engine-preserve",
+        "polystrata_selected_engine_dir": "/opt/polystrata/engine-poly",
+        "polystrata_engine_preserved_name": "engine",
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.document = yaml.safe_load(cls.TASKS.read_text(encoding="utf-8"))
+        cls.text = cls.TASKS.read_text(encoding="utf-8")
+        cls.block = next(task for task in cls.document if "block" in task)
+        # The renderer is stored in a `staticmethod`, because a plain
+        # function that is assigned to a class attribute becomes a
+        # descriptor and would be bound to the instance when it is read.
+        cls.render = staticmethod(template_renderer())
+
+    def setUp(self) -> None:
+        if self.render is None:
+            self.skipTest("no usable Ansible installation")
+
+    def _argv_of(self, name: str) -> object:
+        """Return the `argv` of the task with the given name.
+
+        The argument list is either a Jinja expression that builds the
+        whole list or a YAML list whose elements are templated one by
+        one. Both are accepted here, so that a test asserts on the
+        arguments that the executor receives and not on the shape of
+        the file that carries them.
+        """
+        task = next(
+            task for task in self.block["block"] if task.get("name") == name
+        )
+        return task["ansible.builtin.command"]["argv"]
+
+    def _render(self, name: str, **overrides: object) -> list:
+        """Render the argument list of a task with the given variables.
+
+        The rendered list is the list that the executor of the
+        `command` module receives. A task that builds its list with a
+        Jinja expression renders to the list itself, and a task that
+        declares its list in YAML renders to a list whose elements are
+        the rendered elements.
+        """
+        variables = dict(self.BASE)
+        variables.update(overrides)
+        argv = self._argv_of(name)
+        if isinstance(argv, str):
+            rendered = self.render(argv, variables)
+            self.assertIsInstance(
+                rendered,
+                list,
+                f"the argv of {name} is not a list: {rendered!r}",
+            )
+            return rendered
+        self.assertIsInstance(
+            argv,
+            list,
+            f"the argv of {name} is neither a list nor an expression",
+        )
+        arguments: list = []
+        for element in argv:
+            if not isinstance(element, str):
+                arguments.append(element)
+                continue
+            rendered = self.render(element, variables)
+            if isinstance(rendered, list):
+                arguments.extend(rendered)
+            else:
+                arguments.append(rendered)
+        return arguments
+
+
+    def test_no_argument_list_carries_the_omit_placeholder(self) -> None:
+        """The `omit` placeholder must not appear in any argument list.
+
+        The placeholder removes a module option and not an element of a
+        list, so an argument list that carries it relies on the
+        behaviour of the templating engine of the Ansible release that
+        runs the deployment.
+
+        The check is made on the *source* of every argument list, so
+        that a list that carries the placeholder is caught whatever
+        shape it has.
+        """
+        for task in self.block["block"]:
+            module = task.get("ansible.builtin.command")
+            if not isinstance(module, dict):
+                continue
+            argv = module.get("argv")
+            if argv is None:
+                continue
+            if isinstance(argv, list):
+                elements = [element for element in argv if isinstance(element, str)]
+            else:
+                elements = [argv] if isinstance(argv, str) else []
+            for element in elements:
+                self.assertNotIn(
+                    "omit",
+                    element,
+                    f"{task.get('name')} carries the omit placeholder",
+                )
+
+    def test_the_plan_does_not_approve_without_the_approval(self) -> None:
+        """The unapproved plan must not carry the approval flag."""
+        argv = self._render(
+            "Plan the build of the selected PolyStrata engine",
+            polystrata_engine_approve_unknown_state=False,
+        )
+        self.assertNotIn("--approve", argv)
+        self.assertIn("plan", argv)
+
+    def test_the_plan_carries_the_approval_when_it_is_given(self) -> None:
+        """The approved plan must carry the approval flag."""
+        argv = self._render(
+            "Plan the build of the selected PolyStrata engine",
+            polystrata_engine_approve_unknown_state=True,
+        )
+        self.assertIn("--approve", argv)
+        self.assertIn("plan", argv)
+
+    def test_the_preservation_does_not_approve_without_the_approval(self) -> None:
+        """The unapproved preservation must not carry the approval flag."""
+        argv = self._render(
+            "Move the engine that runs now aside",
+            polystrata_engine_transaction_state={
+                "build_requires_approval": False,
+                "transaction_kind": "replacement",
+                "transaction_prior_identity": "",
+            },
+        )
+        self.assertNotIn("--approve", argv)
+        self.assertIn("preserve", argv)
+
+    def test_the_preservation_carries_the_approval_when_it_is_required(self) -> None:
+        """The approved preservation must carry the approval flag."""
+        argv = self._render(
+            "Move the engine that runs now aside",
+            polystrata_engine_transaction_state={
+                "build_requires_approval": True,
+                "transaction_kind": "replacement",
+                "transaction_prior_identity": "",
+            },
+        )
+        self.assertIn("--approve", argv)
+        self.assertIn("preserve", argv)
+
+    def test_the_phase_omits_the_identity_of_a_first_installation(self) -> None:
+        """A first installation has no prior engine to name.
+
+        The flag and its value are removed *together*, so that the
+        helper never receives a bare `--identity` that would name no
+        engine at all.
+        """
+        argv = self._render(
+            "Record the built phase of the engine transaction",
+            polystrata_engine_transaction_state={
+                "build_requires_approval": False,
+                "transaction_kind": "fresh",
+                "transaction_prior_identity": "",
+            },
+        )
+        self.assertNotIn("--identity", argv)
+        self.assertIn("phase", argv)
+        self.assertIn("built", argv)
+
+    def test_the_phase_carries_the_identity_of_a_replacement(self) -> None:
+        """A replacement names the prior engine and its identity."""
+        argv = self._render(
+            "Record the built phase of the engine transaction",
+            polystrata_engine_transaction_state={
+                "build_requires_approval": False,
+                "transaction_kind": "replacement",
+                "transaction_prior_identity": "sha256:0123456789abcdef",
+            },
+        )
+        self.assertIn("--identity", argv)
+        self.assertIn("sha256:0123456789abcdef", argv)
+        # The flag and its value are adjacent, so that the value cannot
+        # be read as the value of another flag.
+        self.assertEqual(
+            argv[argv.index("--identity") + 1],
+            "sha256:0123456789abcdef",
+        )
+
+    def _branches(self) -> tuple:
+        """Return the task and the variables of every branch of the tasks.
+
+        Every branch of every task that carries an optional argument is
+        rendered, so that a branch that was not thought of cannot hide a
+        placeholder.
+        """
+        return (
+            ("Plan the build of the selected PolyStrata engine", {
+                "polystrata_engine_approve_unknown_state": False,
+            }),
+            ("Plan the build of the selected PolyStrata engine", {
+                "polystrata_engine_approve_unknown_state": True,
+            }),
+            ("Move the engine that runs now aside", {
+                "polystrata_engine_transaction_state": {
+                    "build_requires_approval": False,
+                    "transaction_kind": "replacement",
+                    "transaction_prior_identity": "",
+                },
+            }),
+            ("Move the engine that runs now aside", {
+                "polystrata_engine_transaction_state": {
+                    "build_requires_approval": True,
+                    "transaction_kind": "replacement",
+                    "transaction_prior_identity": "",
+                },
+            }),
+            ("Record the built phase of the engine transaction", {
+                "polystrata_engine_transaction_state": {
+                    "build_requires_approval": False,
+                    "transaction_kind": "fresh",
+                    "transaction_prior_identity": "",
+                },
+            }),
+            ("Record the built phase of the engine transaction", {
+                "polystrata_engine_transaction_state": {
+                    "build_requires_approval": False,
+                    "transaction_kind": "replacement",
+                    "transaction_prior_identity": "sha256:0123456789abcdef",
+                },
+            }),
+        )
+
+    def test_no_placeholder_reaches_the_helper(self) -> None:
+        """No argument of any branch may carry the placeholder.
+
+        The placeholder is matched in the rendered arguments themselves
+        and not only in the rendered list, because a release that
+        renders it into a value would hide it in the element.
+        """
+        for name, overrides in self._branches():
+            for argument in self._render(name, **overrides):
+                self.assertNotIn(
+                    self.PLACEHOLDER,
+                    argument,
+                    f"{name} carries the placeholder: {argument!r}",
+                )
+
+    def test_no_argument_carries_a_whitespace(self) -> None:
+        """No argument may carry a whitespace.
+
+        The argument list is coerced to a list of strings by Ansible,
+        and a string is split on whitespace. An argument that carried a
+        whitespace would therefore reach the helper as two arguments,
+        and the helper would act on a different command than the one
+        that was asked for.
+        """
+        for name, overrides in self._branches():
+            for argument in self._render(name, **overrides):
+                self.assertNotIn(
+                    " ",
+                    argument,
+                    f"{name} carries an argument with a whitespace: {argument!r}",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

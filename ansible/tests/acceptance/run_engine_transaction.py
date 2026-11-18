@@ -218,6 +218,38 @@ def parse_task_outcomes(output: str) -> dict[str, dict]:
     return outcomes
 
 
+# The placeholder that the templating engine of an Ansible release may
+# leave in an argument list. The `omit` placeholder removes a module
+# option and not an element of a list, so an argument list that carries
+# it depends on the behaviour of the release that runs the deployment.
+ARGUMENT_PLACEHOLDER = "__omit_place_holder__"
+
+
+def read_executed_argv(guest_root: Path) -> dict[str, list]:
+    """Return the argument lists that the executor really received.
+
+    The callback of the acceptance records the argument list of every
+    command of the transaction that ran. The lists are therefore observed
+    where they were executed and not in the source of the task file,
+    which is the only place where the behaviour of the templating
+    engine of the Ansible release can be observed.
+    """
+    recorded = guest_root / "executed-argv.json"
+    if not recorded.is_file():
+        return {}
+    try:
+        payload = json.loads(recorded.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        name: value
+        for name, value in payload.items()
+        if isinstance(value, list)
+    }
+
+
 def build_guest(root: Path) -> None:
     """Build the simulated guest with a working engine and a unit."""
     install = root / "opt" / "polystrata"
@@ -680,6 +712,15 @@ def run_playbook(
         "POLYSTRATA_ACCEPTANCE_ENGINE_DIR",
         str(guest_root / "opt" / "polystrata" / "engine-poly"),
     )
+    # The callback that records the argument lists that the executor
+    # received. The records are written into the sandbox of the guest,
+    # so that the acceptance can assert on the arguments that were
+    # really passed to the helper.
+    environment["ANSIBLE_CALLBACK_PLUGINS"] = str(ACCEPTANCE / "callback_plugins")
+    environment["ANSIBLE_CALLBACKS_ENABLED"] = "record_argv"
+    environment["POLYSTRATA_ACCEPTANCE_ARGV_RECORD"] = str(
+        guest_root / "executed-argv.json"
+    )
     # The control host has no service manager. The fake `systemctl` of
     # the acceptance is put first on the PATH, so that the roles reach
     # the service manager instead of failing on its absence. A guest
@@ -900,6 +941,60 @@ def main() -> int:
         check(
             "the engine of the failed build was cleaned up",
             not (guest / "opt" / ".polystrata-engine-preserve" / "engine.failed").exists(),
+        )
+
+        # 1b. The argument lists that the executor received. The optional
+        #     arguments of the helper are built by the task file and they
+        #     are the ones that a release of the templating engine can
+        #     carry into the list as a literal placeholder. The lists
+        #     are observed where they were executed.
+        #
+        #     The guest of this scenario carries an engine and no
+        #     transaction record, so the build was approved explicitly.
+        #     The approval is therefore expected in the plan and in the
+        #     preservation, and the prior identity is absent, because
+        #     the guest has no prior engine to name.
+        # 1b. The argument lists that the executor received. The optional
+        #     arguments of the helper are built by the task file and they
+        #     are the ones that a release of the templating engine can
+        #     carry into the list as a literal placeholder. The lists
+        #     are observed where they were executed.
+        #
+        #     The guest of this scenario carries an engine and no
+        #     transaction record, so the build was approved explicitly.
+        #     The approval is therefore expected in the plan and in the
+        #     preservation.
+        #
+        #     The phase of the transaction is *not* part of this
+        #     scenario: the proof of the build fails before the phase is
+        #     recorded, and the acceptance of the lifecycle covers it.
+        executed = read_executed_argv(guest)
+        check(
+            "the executor received the argument lists of the transaction",
+            set(executed) == {
+                "Plan the build of the selected PolyStrata engine",
+                "Move the engine that runs now aside",
+            },
+        )
+        for name, arguments in executed.items():
+            for argument in arguments:
+                check(
+                    f"the {name} argument list carries no placeholder",
+                    ARGUMENT_PLACEHOLDER not in str(argument),
+                )
+                check(
+                    f"the {name} argument list carries no whitespace",
+                    " " not in str(argument),
+                )
+        plan = executed.get("Plan the build of the selected PolyStrata engine", [])
+        preservation = executed.get("Move the engine that runs now aside", [])
+        check(
+            "the plan carried the approval that the guest required",
+            "--approve" in plan,
+        )
+        check(
+            "the preservation carried the approval that the guest required",
+            "--approve" in preservation,
         )
 
         # 2. The failure during the restoration.

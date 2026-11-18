@@ -510,6 +510,15 @@ def run_playbook(
         "POLYSTRATA_ACCEPTANCE_ENGINE_DIR",
         str(guest_root / "opt" / "polystrata" / "engine-poly"),
     )
+    # The callback that records the argument lists that the executor
+    # received. The records are written into the sandbox of the guest,
+    # so that the acceptance can assert on the arguments that were
+    # really passed to the helper.
+    environment["ANSIBLE_CALLBACK_PLUGINS"] = str(ACCEPTANCE / "callback_plugins")
+    environment["ANSIBLE_CALLBACKS_ENABLED"] = "record_argv"
+    environment["POLYSTRATA_ACCEPTANCE_ARGV_RECORD"] = str(
+        guest_root / "executed-argv.json"
+    )
     # The systemd shim switches the simulated service to the new model
     # when the deployment restarts the service with the new unit. The
     # paths of the control directory tell it where to write the model
@@ -628,6 +637,36 @@ def read_transaction(guest: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+# The placeholder that the templating engine of an Ansible release may
+# leave in an argument list. The `omit` placeholder removes a module
+# option and not an element of a list, so an argument list that carries
+# it depends on the behaviour of the release that runs the deployment.
+ARGUMENT_PLACEHOLDER = "__omit_place_holder__"
+
+
+def read_executed_argv(guest: Path) -> dict[str, list]:
+    """Return the argument lists that the executor really received.
+
+    The callback of the acceptance records the argument list of every
+    command of the transaction that ran. The lists are therefore observed
+    where they were executed and not in the source of the task file,
+    which is the only place where the behaviour of the templating
+    engine of the Ansible release can be observed.
+    """
+    recorded = guest / "executed-argv.json"
+    try:
+        payload = json.loads(recorded.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        name: value
+        for name, value in payload.items()
+        if isinstance(value, list)
+    }
 
 
 def interrupt_preservation(guest: Path) -> None:
@@ -1000,6 +1039,38 @@ def main() -> int:
                 record1.get("kind") == "fresh",
                 str(record1),
             )
+            # The argument lists that the executor received. The guest
+            # carries no engine at all, so the transaction is a fresh
+            # installation: the prior identity is absent, and the helper
+            # must not receive a bare `--identity` that would name no
+            # engine.
+            executed1 = read_executed_argv(guest1)
+            phase1 = executed1.get(
+                "Record the built phase of the engine transaction", []
+            )
+            check(
+                "the executor recorded the phase of the transaction",
+                bool(phase1),
+                str(sorted(executed1)),
+            )
+            for name, arguments in executed1.items():
+                for argument in arguments:
+                    check(
+                        f"the {name} argument list carries no placeholder",
+                        ARGUMENT_PLACEHOLDER not in str(argument),
+                    )
+                    check(
+                        f"the {name} argument list carries no whitespace",
+                        " " not in str(argument),
+                    )
+            check(
+                "the phase of a fresh installation named no identity",
+                "--identity" not in phase1,
+            )
+            check(
+                "the phase of a fresh installation carries no bare identity flag",
+                not (phase1 and phase1[-1] == "--identity"),
+            )
         finally:
             api1.stop()
 
@@ -1075,6 +1146,50 @@ def main() -> int:
                 result2,
                 "Require a preserved engine that is executable",
                 "ok",
+            )
+            # The argument lists that the executor received. The guest
+            # carries the engine of the previous model, so the
+            # transaction is a replacement: the phase names the prior
+            # engine, and the flag and its value have to be there
+            # *together*.
+            executed2 = read_executed_argv(guest2)
+            phase2 = executed2.get(
+                "Record the built phase of the engine transaction", []
+            )
+            check(
+                "the executor recorded the phase of the replacement",
+                bool(phase2),
+                str(sorted(executed2)),
+            )
+            for name, arguments in executed2.items():
+                for argument in arguments:
+                    check(
+                        f"the {name} argument list carries no placeholder",
+                        ARGUMENT_PLACEHOLDER not in str(argument),
+                    )
+                    check(
+                        f"the {name} argument list carries no whitespace",
+                        " " not in str(argument),
+                    )
+            check(
+                "the phase of a replacement named the prior engine",
+                "--identity" in phase2,
+            )
+            check(
+                "the phase of a replacement carries the identity of the "
+                "prior engine next to its flag",
+                (
+                    len(phase2) > 1
+                    and phase2[phase2.index("--identity") + 1] != "--identity"
+                ),
+            )
+            # The identity that the helper recorded has to be the
+            # identity of the engine that ran before the deployment.
+            record2 = read_transaction(guest2)
+            check(
+                "the record of the replacement names the prior identity",
+                bool(record2.get("prior_identity")),
+                str(record2),
             )
         finally:
             api2.stop()

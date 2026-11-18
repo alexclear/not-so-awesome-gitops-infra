@@ -338,6 +338,62 @@ The consequences of that are the following.
   interrupted write, and it is preserved for a forensic inspection
   instead of being overwritten.
 
+### The argument lists of the helper are built, and not omitted
+
+The helper is called with an argument list, and the list carries
+arguments that are **optional**: the approval of a replacement whose
+state could not be established, and the identity of the prior engine of
+a replacement. These arguments used to be *omitted* from the list when
+they were not wanted, with the `omit` placeholder of Ansible.
+
+That is not a safe contract. The `omit` placeholder removes a **module
+option**, and it does not remove an **element of a list**. Whether an
+argument list that carries it keeps the placeholder therefore depends on
+the behaviour of the templating engine of the Ansible release that runs
+the deployment, and on Ansible Core 2.21 the element is dropped
+silently. A release whose engine renders the placeholder into a literal
+would hand it to the helper as an ordinary argument, and the helper
+would act on a command that nobody asked for.
+
+The optional arguments are therefore **appended** to the list, and the
+list is built completely:
+
+```yaml
+argv: >-
+  {{
+    [
+      polystrata_install_dir ~ '/.venv/bin/python',
+      polystrata_install_dir ~ '/engine_preserve.py',
+      'phase',
+      '--phase',
+      'built',
+    ]
+    + (['--identity', polystrata_engine_transaction_state.transaction_prior_identity]
+       if (polystrata_engine_transaction_state.transaction_prior_identity | default(''))
+       else [])
+  }}
+```
+
+Two properties follow from this, and both of them are checked.
+
+* **The flag and its value are added together.** The helper never
+  receives a bare `--identity` that names no engine at all: an empty
+  value collapses into a bare flag, which stops the deployment at the
+  task that records the phase, even when the build and its proof have
+  succeeded.
+
+* **No argument carries a whitespace.** The argument list of the
+  `command` module is declared as a list of strings, and Ansible
+  coerces a string into that list by splitting it on whitespace. An
+  argument that carried a whitespace would therefore reach the helper as
+  two arguments.
+
+The acceptance observes the argument lists **where they were
+executed**: a callback of the acceptance records the `cmd` of every
+command of the transaction, and the acceptance asserts on the recorded
+lists. The observation is therefore a property of the Ansible release
+that runs the deployment and not of the source of the task file.
+
 ### No recovery artifact is touched without authorization
 
 Every operation of the helper obeys one invariant:

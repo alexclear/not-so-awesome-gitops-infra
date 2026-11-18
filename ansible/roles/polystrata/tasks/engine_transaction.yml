@@ -93,17 +93,33 @@
         # The arguments are a list and not a command string, so that an
         # optional argument cannot be split or swallowed by the shell
         # that the string form would need.
-        argv:
-          - "{{ polystrata_install_dir }}/.venv/bin/python"
-          - "{{ polystrata_install_dir }}/engine_preserve.py"
-          - "plan"
-          - "--preserve-dir"
-          - "{{ polystrata_engine_preserve_dir }}"
-          - "--engine-dir"
-          - "{{ polystrata_selected_engine_dir }}"
-          - "--preserved-name"
-          - "{{ polystrata_engine_preserved_name }}"
-          - "{{ '--approve' if (polystrata_engine_approve_unknown_state | default(false) | bool) else omit }}"
+        #
+        # The optional arguments are *appended* to the list and they are
+        # not templated into a single element of it. The `omit`
+        # placeholder removes a module option and not an element of a
+        # list, so a list that carries it depends on the behaviour of the
+        # templating engine of the Ansible release that runs the
+        # deployment, and an element that survives that behaviour is
+        # passed to the helper as a literal argument. The list is
+        # therefore built completely, and the acceptance inspects the
+        # command that was executed.
+        argv: >-
+          {{
+            [
+              polystrata_install_dir ~ '/.venv/bin/python',
+              polystrata_install_dir ~ '/engine_preserve.py',
+              'plan',
+              '--preserve-dir',
+              polystrata_engine_preserve_dir,
+              '--engine-dir',
+              polystrata_selected_engine_dir,
+              '--preserved-name',
+              polystrata_engine_preserved_name,
+            ]
+            + (['--approve']
+               if (polystrata_engine_approve_unknown_state | default(false) | bool)
+               else [])
+          }}
         chdir: "{{ polystrata_install_dir }}"
       become: true
       become_user: "{{ polystrata_service_user }}"
@@ -172,17 +188,33 @@
         # The arguments are a list and not a command string, so that the
         # optional approval cannot be split or swallowed by the shell
         # that the string form would need.
-        argv:
-          - "{{ polystrata_install_dir }}/.venv/bin/python"
-          - "{{ polystrata_install_dir }}/engine_preserve.py"
-          - "preserve"
-          - "--preserve-dir"
-          - "{{ polystrata_engine_preserve_dir }}"
-          - "--engine-dir"
-          - "{{ polystrata_selected_engine_dir }}"
-          - "--preserved-name"
-          - "{{ polystrata_engine_preserved_name }}"
-          - "{{ '--approve' if (polystrata_engine_transaction_state.build_requires_approval | default(false) | bool) else omit }}"
+        #
+        # The optional approval is *appended* to the list and it is not
+        # templated into a single element of it. The `omit` placeholder
+        # removes a module option and not an element of a list, so a list
+        # that carries it depends on the behaviour of the templating
+        # engine of the Ansible release that runs the deployment, and an
+        # element that survives that behaviour is passed to the helper as
+        # a literal argument. The list is therefore built completely, and
+        # the acceptance inspects the command that was executed.
+        argv: >-
+          {{
+            [
+              polystrata_install_dir ~ '/.venv/bin/python',
+              polystrata_install_dir ~ '/engine_preserve.py',
+              'preserve',
+              '--preserve-dir',
+              polystrata_engine_preserve_dir,
+              '--engine-dir',
+              polystrata_selected_engine_dir,
+              '--preserved-name',
+              polystrata_engine_preserved_name,
+            ]
+            + (['--approve']
+               if (polystrata_engine_transaction_state.build_requires_approval
+                   | default(false) | bool)
+               else [])
+          }}
         chdir: "{{ polystrata_install_dir }}"
       become: true
       become_user: "{{ polystrata_service_user }}"
@@ -348,25 +380,45 @@
     # the string form would need.
     - name: Record the built phase of the engine transaction
       ansible.builtin.command:
-        argv:
-          - "{{ polystrata_install_dir }}/.venv/bin/python"
-          - "{{ polystrata_install_dir }}/engine_preserve.py"
-          - "phase"
-          - "--preserve-dir"
-          - "{{ polystrata_engine_preserve_dir }}"
-          - "--engine-dir"
-          - "{{ polystrata_selected_engine_dir }}"
-          - "--preserved-name"
-          - "{{ polystrata_engine_preserved_name }}"
-          - "--phase"
-          - "built"
-          - "--kind"
-          - "{{ polystrata_engine_transaction_state.transaction_kind | default('replacement') }}"
-          - "{{ '--identity' if (polystrata_engine_transaction_state.transaction_prior_identity | default('')) else omit }}"
-          - "{{ polystrata_engine_transaction_state.transaction_prior_identity
-              | default('')
-              if (polystrata_engine_transaction_state.transaction_prior_identity | default(''))
-              else omit }}"
+        # The arguments are a list and not a command string, so that the
+        # optional identity cannot be split or swallowed by the shell
+        # that the string form would need.
+        #
+        # The optional identity is *appended* to the list and it is not
+        # templated into a single element of it. The `omit` placeholder
+        # removes a module option and not an element of a list, so a list
+        # that carries it depends on the behaviour of the templating
+        # engine of the Ansible release that runs the deployment, and an
+        # element that survives that behaviour is passed to the helper as
+        # a literal argument.
+        #
+        # The flag and its value are appended *together*, so that the
+        # helper never receives a bare `--identity` that would name no
+        # engine at all. The list is therefore built completely, and the
+        # acceptance inspects the command that was executed.
+        argv: >-
+          {{
+            [
+              polystrata_install_dir ~ '/.venv/bin/python',
+              polystrata_install_dir ~ '/engine_preserve.py',
+              'phase',
+              '--preserve-dir',
+              polystrata_engine_preserve_dir,
+              '--engine-dir',
+              polystrata_selected_engine_dir,
+              '--preserved-name',
+              polystrata_engine_preserved_name,
+              '--phase',
+              'built',
+              '--kind',
+              polystrata_engine_transaction_state.transaction_kind
+                | default('replacement'),
+            ]
+            + (['--identity', polystrata_engine_transaction_state.transaction_prior_identity]
+               if (polystrata_engine_transaction_state.transaction_prior_identity
+                   | default(''))
+               else [])
+          }}
         chdir: "{{ polystrata_install_dir }}"
       become: true
       become_user: "{{ polystrata_service_user }}"

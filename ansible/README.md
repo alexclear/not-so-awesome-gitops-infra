@@ -106,6 +106,25 @@ manufactures a commit out of an uncommitted deployment and an orphan
 recovery directory that is accepted as a rollback target each have to
 turn the acceptance red.
 
+### The argument lists that the executor received
+
+Both acceptances observe the argument lists of the helper **where they
+were executed**. A callback of the acceptance
+(`tests/acceptance/callback_plugins/record_argv.py`) records the `cmd`
+of every command of the transaction, and the acceptance asserts on the
+recorded lists: no argument may carry the `omit` placeholder, and no
+argument may carry a whitespace.
+
+The observation matters because the optional arguments of the helper
+used to be *omitted* from the argument list with the `omit` placeholder
+of Ansible. The placeholder removes a module **option** and not an
+**element of a list**, so whether it removes an element of the list
+depends on the behaviour of the templating engine of the Ansible
+release that runs the deployment. The optional arguments are appended to
+the list instead, and the flag and its value are appended together, so
+that the helper never receives a bare `--identity` that names no engine
+at all.
+
 ## SOPS and age
 
 The PolyStrata API key is a managed secret. It is encrypted with SOPS
