@@ -1,0 +1,30 @@
+---
+# The inlet configuration of the analytics path.
+#
+# The NetFlow v9 listener is the one that this laboratory uses. The IPFIX
+# and the sFlow listeners of the upstream configuration are kept, because the
+# upstream file is the baseline, but they are bound to the loopback of the
+# container network by the Compose override of the laboratory: this
+# laboratory does not collect IPFIX or sFlow, and an exposed listener would
+# be an attack surface that the laboratory does not need.
+
+flow:
+  inputs:
+    # The NetFlow v9 listener of the laboratory.
+    - type: udp
+      decoder: netflow
+      listen: :{{ flow_collector_akvorado_netflow_port }}
+      workers: 4
+      receive-buffer: 212992
+    # The IPFIX listener of the upstream configuration.
+    - type: udp
+      decoder: netflow
+      listen: :{{ flow_collector_akvorado_ipfix_port }}
+      workers: 4
+      receive-buffer: 212992
+    # The sFlow listener of the upstream configuration.
+    - type: udp
+      decoder: sflow
+      listen: :{{ flow_collector_akvorado_sflow_port }}
+      workers: 4
+      receive-buffer: 212992

@@ -1,0 +1,13 @@
+---
+# The handlers of the archive path.
+#
+# The handler restarts the archive path after the unit changed. The restart
+# is deliberate: the unit carries the mount dependency and the service
+# identity, and a changed unit has to be picked up by the running service.
+
+- name: Restart the archive path
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_nfdump_service_name }}"
+    state: restarted
+    daemon_reload: true
+  failed_when: false

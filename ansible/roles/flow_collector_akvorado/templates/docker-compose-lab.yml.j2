@@ -1,0 +1,202 @@
+---
+# The Compose override of the NetFlow laboratory.
+#
+# The file overrides the upstream Compose file of the release
+# {{ flow_collector_akvorado_release }}. It does not recreate the
+# dependencies of the upstream configuration; it pins them, binds them and
+# bounds them.
+#
+# What the override does:
+#
+#   * every image is pinned by its **immutable digest**, so that a mutable
+#     tag cannot change what runs;
+#   * the ClickHouse HTTP interface, the Kafka listener and the outlet are
+#     bound to the loopback or to the private container network only;
+#   * the console is bound to the loopback only, and the unauthenticated
+#     default user of the upstream configuration is removed;
+#   * every container carries an explicit memory limit, an explicit restart
+#     policy and a bounded log driver;
+#   * the persistent data lives on the dedicated data disk.
+
+services:
+  kafka:
+    image: "{{ flow_collector_akvorado_images.kafka.repository }}@{{ flow_collector_akvorado_images.kafka.digest }}"
+    restart: unless-stopped
+    # The Kafka image runs as the account `appuser` (uid 1000). The
+    # deployment does not assume that the image can run as the `flow`
+    # account of the host, so the service declares the user that its own
+    # image expects and the data directory is owned by exactly that user.
+    user: "{{ flow_collector_akvorado_kafka_user }}"
+    ports: []
+    volumes:
+      - {{ flow_collector_akvorado_kafka_dir }}:/var/lib/kafka/data
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_kafka }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+  # The Kafka UI of the upstream configuration exposes the topic browser of
+  # the internal Kafka cluster. The laboratory does not use it, and it would
+  # expose the internal structure of the laboratory, so it is put into an
+  # unused profile and never starts.
+  kafka-ui:
+    image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
+    profiles: [disabled]
+    restart: unless-stopped
+
+  clickhouse:
+    image: "{{ flow_collector_akvorado_images.clickhouse.repository }}@{{ flow_collector_akvorado_images.clickhouse.digest }}"
+    restart: unless-stopped
+    # The ClickHouse image runs as the account `clickhouse` (uid 101).
+    user: "{{ flow_collector_akvorado_clickhouse_user }}"
+    ports: []
+    volumes:
+      - {{ flow_collector_akvorado_clickhouse_dir }}:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_clickhouse }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+  redis:
+    image: "{{ flow_collector_akvorado_images.valkey.repository }}@{{ flow_collector_akvorado_images.valkey.digest }}"
+    restart: unless-stopped
+    # The Valkey image runs as root and drops the privileges of its own
+    # worker process.
+    user: "{{ flow_collector_akvorado_valkey_user }}"
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_valkey }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+  akvorado-orchestrator:
+    image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
+    restart: unless-stopped
+    volumes:
+      - {{ flow_collector_akvorado_config_dir }}:/etc/akvorado:ro
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_akvorado }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+  akvorado-console:
+    image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
+    restart: unless-stopped
+    environment:
+      AKVORADO_CFG_CONSOLE_DATABASE_DSN: /run/akvorado/console.sqlite
+      AKVORADO_CFG_CONSOLE_BRANDING: "false"
+      # The unauthenticated default user of the upstream configuration is
+      # removed. An empty login refuses an unauthenticated request.
+      AKVORADO_CFG_CONSOLE_AUTH_DEFAULTUSER_LOGIN: ""
+    volumes:
+      - {{ flow_collector_akvorado_console_db_dir }}:/run/akvorado
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_akvorado }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+  akvorado-inlet:
+    image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
+    restart: unless-stopped
+    ports:
+      # The NetFlow v9 listener of the laboratory. It is the only listener
+      # that the laboratory exposes to the network, and the exporters of the
+      # laboratory have to reach it.
+      #
+      # The IPFIX and the sFlow listeners of the upstream configuration are
+      # **not** published on the host: the upstream file publishes them on
+      # every interface, and this laboratory does not collect them. The
+      # baseline that the role installs does not publish them, so the
+      # published ports of this override are the complete list.
+      - "{{ flow_collector_akvorado_netflow_port }}:{{ flow_collector_akvorado_netflow_port }}/udp"
+    volumes:
+      - {{ flow_collector_akvorado_run_dir }}:/run/akvorado
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_akvorado }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+  akvorado-outlet:
+    image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports: []
+    volumes:
+      - {{ flow_collector_akvorado_run_dir }}:/run/akvorado
+      - {{ flow_collector_akvorado_geoip_dir }}:/usr/share/GeoIP:ro
+    environment:
+      AKVORADO_CFG_OUTLET_METADATA_CACHEPERSISTFILE: /run/akvorado/metadata.cache
+      AKVORADO_CFG_OUTLET_FLOW_STATEPERSISTFILE: /run/akvorado/flow.state
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_akvorado }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+  traefik:
+    image: "{{ flow_collector_akvorado_images.traefik.repository }}@{{ flow_collector_akvorado_images.traefik.digest }}"
+    restart: unless-stopped
+    ports:
+      # The private entry point exposes the ClickHouse interface and the
+      # configuration. It is bound to the loopback: the management path of
+      # the laboratory is the SSH access to the collector.
+      - "{{ flow_collector_akvorado_private_entrypoint_bind_address }}:{{ flow_collector_akvorado_private_entrypoint_port }}:8080/tcp"
+      # The public entry point carries the console. It is bound to the
+      # loopback as well, because the console must not be reachable from an
+      # untrusted host.
+      #
+      # The console of the laboratory is published on the loopback only.
+      #
+      # Compose *merges* the published ports of an override with the
+      # published ports of the baseline, so the upstream entry that
+      # publishes the console on the host port 8081 on **every** interface
+      # would stay published. The baseline that the role installs does not
+      # publish it, so the published ports of this override are the
+      # complete list.
+      - "{{ flow_collector_akvorado_console_bind_address }}:{{ flow_collector_akvorado_console_port }}:8081/tcp"
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_collector_akvorado_memory_limit_traefik }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_collector_akvorado_log_max_size }}"
+        max-file: "{{ flow_collector_akvorado_log_max_file }}"

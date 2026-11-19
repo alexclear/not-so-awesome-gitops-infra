@@ -1,0 +1,97 @@
+---
+# The construction of the command line of the exporter.
+#
+# The command line is built in one place, so that the validation and the
+# running service use exactly the same configuration. The service unit reads
+# the result from the environment file that this file writes.
+
+- name: Build the destination list of the exporter
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_destination_list: >-
+      {{ flow_exporter_softflowd_destinations
+         | map(attribute='host') | zip(
+             flow_exporter_softflowd_destinations
+             | map(attribute='port')) | map('join', ':') | list }}
+  check_mode: false
+  tags: [exporter]
+
+- name: Assert that the two destinations are independent and complete
+  ansible.builtin.assert:
+    that:
+      - flow_exporter_softflowd_destination_list | unique | length == 2
+      - flow_exporter_softflowd_destinations[0].port != flow_exporter_softflowd_destinations[1].port
+    fail_msg: >-
+      The two destinations of the exporter are not two independent and
+      complete destinations:
+      {{ flow_exporter_softflowd_destination_list | join(', ') }}. A single
+      destination would make the archive and the analytics two views of one
+      pipeline, and the failure of one receiver would stop the other.
+      The two destinations of the laboratory are the two *collection paths*
+      of the collector, and they differ in their port: the archive path
+      listens on 9995/udp and the analytics path on 2055/udp.
+  tags: [exporter]
+
+- name: Build the exporter address option of the command line
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_exporter_address_option: >-
+      {{ '-e ' ~ flow_exporter_softflowd_exporter_address
+         if (flow_exporter_softflowd_supports_exporter_address | default(false) | bool)
+         else '' }}
+  check_mode: false
+  tags: [exporter]
+
+- name: Build the command line of the exporter
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_command_line: >-
+      -v {{ flow_exporter_softflowd_netflow_version }}
+      -T {{ flow_exporter_softflowd_track_level }}
+      -N
+      -s {{ flow_exporter_softflowd_sampling_rate }}
+      -m {{ flow_exporter_softflowd_max_flows }}
+      -B {{ flow_exporter_softflowd_pcap_buffer_bytes }}
+      {{ flow_exporter_softflowd_exporter_address_option }}
+      -p {{ flow_exporter_softflowd_pid_file }}
+      -c {{ flow_exporter_softflowd_control_socket }}
+      -t general={{ flow_exporter_softflowd_timeout_general }}
+      -t tcp={{ flow_exporter_softflowd_timeout_tcp }}
+      -t udp={{ flow_exporter_softflowd_timeout_udp }}
+      -t maxlife={{ flow_exporter_softflowd_timeout_maxlife }}
+      -t expint={{ flow_exporter_softflowd_timeout_expint }}
+      -i {{ flow_exporter_softflowd_interface_index }}:{{ flow_exporter_softflowd_interface }}
+      -n {{ flow_exporter_softflowd_destination_list | join(',') }}
+      {{ flow_exporter_softflowd_capture_filter }}
+  check_mode: false
+  tags: [exporter]
+
+- name: Assert that the command line carries no load-balancing option
+  ansible.builtin.assert:
+    that:
+      - "' -l ' not in flow_exporter_softflowd_command_line"
+      - "' -l' not in flow_exporter_softflowd_command_line.split()"
+    fail_msg: >-
+      The command line of the exporter carries the load-balancing option.
+      The two destinations of the laboratory have to receive every flow each,
+      so that the archive and the analytics are independent of each other.
+  tags: [exporter]
+
+- name: Assert that the capture filter excludes the export traffic
+  ansible.builtin.assert:
+    that:
+      - "'not (udp' in flow_exporter_softflowd_capture_filter"
+      - >-
+        flow_exporter_softflowd_capture_filter_hosts | length > 0
+    fail_msg: >-
+      The capture filter of the exporter does not exclude the flow export
+      traffic. Without that exclusion, the exporter observes its own NetFlow
+      datagrams and exports them, which creates an unbounded feedback loop.
+  tags: [exporter]
+
+- name: Install the environment file of the exporter
+  ansible.builtin.template:
+    src: softflowd.env.j2
+    dest: "/etc/default/{{ flow_exporter_softflowd_service_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the exporter
+  tags: [exporter]

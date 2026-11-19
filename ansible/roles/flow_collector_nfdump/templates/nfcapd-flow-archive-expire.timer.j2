@@ -1,0 +1,16 @@
+[Unit]
+Description=Run the NetFlow laboratory archive retention cleanup hourly
+Documentation=man:nfexpire(1)
+
+[Timer]
+# The cleanup runs hourly. The retention target is enforced by `nfexpire`
+# itself, which only expires the files whose age exceeds the target, so the
+# frequency of the run does not change the retention.
+OnCalendar=hourly
+AccuracySec=1min
+RandomizedDelaySec=120
+Persistent=true
+Unit={{ flow_collector_nfdump_expire_service_name }}
+
+[Install]
+WantedBy=timers.target

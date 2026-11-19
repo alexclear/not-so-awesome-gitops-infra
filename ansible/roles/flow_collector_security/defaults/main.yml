@@ -1,0 +1,36 @@
+---
+# The defaults of the security policy of the NetFlow laboratory collector.
+#
+# The role manages the firewall of the collector: it opens exactly the two
+# collection ports towards the authorized exporters, keeps the management
+# path, and refuses everything else.
+#
+# The firewall is **not** applied to the exporters. The exporters only send
+# datagrams; they do not listen. The role therefore only touches the
+# collector.
+
+# The trusted network of the laboratory. The exporters are inside it.
+flow_collector_security_trusted_cidr: 192.168.50.0/24
+
+# The collection ports of the laboratory. They are opened for the trusted
+# network only.
+flow_collector_security_collection_ports:
+  - 9995
+  - 2055
+
+# The management path of the laboratory: SSH from the trusted network.
+flow_collector_security_ssh_port: 22
+
+# The ports that the management path of the *private* interfaces uses. The
+# ClickHouse HTTP interface, the Kafka listener, the console and the private
+# Traefik entry point are bound to the loopback by the Compose override of
+# the laboratory, so they never appear on an external interface and need no
+# firewall rule.
+flow_collector_security_loopback_only_ports:
+  - 8123
+  - 9092
+  - 9000
+  - 8080
+
+# The firewall stack that the role manages.
+flow_collector_security_firewall_backend: ufw

@@ -97,3 +97,31 @@ flow_collector_base_packages:
   - iproute2
   - procps
   - ethtool
+
+# --- The authoritative preflight (ACT-NETFLOW-LAB-02) ----------------------
+#
+# The preflight role proves the identity of the guest before any mutating
+# task runs. These values are the ones that it verifies; they are declared
+# here so that the preflight, the storage role and the base role read one
+# source of truth.
+#
+# The machine ID is the SMBIOS UUID that Proxmox assigned to VM 201. It is
+# the value that `smbios1: uuid=` carries in the VM configuration and what
+# `/etc/machine-id` in the guest contains.
+flow_collector_preflight_expected_hostname: ubuntu-flow-collector-01
+flow_collector_preflight_expected_machine_id: b9f899878d7348528b23eae821685657
+flow_collector_preflight_expected_os: Ubuntu
+flow_collector_preflight_expected_os_version: "24.04"
+flow_collector_preflight_expected_architecture: x86_64
+flow_collector_preflight_required_cpu_flag: avx2
+flow_collector_preflight_expected_vcpus: 6
+flow_collector_preflight_expected_ram_mib: 16384
+flow_collector_preflight_data_disk_serial: flow-collector-data
+flow_collector_preflight_data_disk_size_gb: 128
+flow_collector_preflight_data_disk_size_tolerance_percent: 5
+flow_collector_preflight_data_disk_filesystem: ext4
+flow_collector_preflight_data_disk_mount_point: /srv/flow-data
+# The filesystem UUID of the data disk. It is read from `/etc/fstab` when it
+# is empty, which is the case before the storage role has mounted the disk.
+flow_collector_preflight_data_disk_uuid: ""
+flow_collector_preflight_expected_root_fstype: ext4

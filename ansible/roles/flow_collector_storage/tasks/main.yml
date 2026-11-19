@@ -28,6 +28,16 @@
 # one task that is *not* executed in check mode: `community.general.filesystem`
 # reports what it would do without touching the disk.
 
+# The role is **mutating**: it formats a disk and mounts it. It therefore
+# begins with the authoritative preflight of the current run, which is the
+# P0 correction of ACT-NETFLOW-LAB-01. The preflight proves the identity of
+# the guest before this role touches anything.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
 - name: Read the block devices of the guest
   ansible.builtin.command:
     cmd: >-

@@ -87,7 +87,11 @@ resource "proxmox_virtual_environment_vm" "flow_collector" {
 
   started         = true
   stop_on_destroy = true
-  on_boot         = false
+  # The collector is a **persistent** laboratory service: it holds the
+  # seven-day archive and the analytics stack, and it has to come back after
+  # a reboot of the node. The boot policy of the inference VM (VM 200) is
+  # unchanged; this attribute belongs to the collector alone.
+  on_boot = true
 
   machine    = "q35"
   bios       = "ovmf"
@@ -183,6 +187,23 @@ resource "proxmox_virtual_environment_vm" "flow_collector" {
   # every boot once both halves exist.
   agent {
     enabled = true
+    # The provider waits for the guest agent to report the address of the
+    # guest before the apply can finish. The wait is restricted to the
+    # IPv4 address, because the collector receives its address over DHCP
+    # and the agent reports that address; the wait for the IPv6 address
+    # would never be satisfied.
+    #
+    # ACT-NETFLOW-LAB-01 stalled on that wait, because the guest agent was
+    # not yet installed in the freshly created guest: the agent could only
+    # be installed by connecting to the guest, which the stall prevented.
+    # The resolution is the `ipwaitcloudinit` mechanism of the Proxmox
+    # cloud-init: the guest waits for the agent that it installs for
+    # itself. The provider passes the IP configuration of the guest to the
+    # cloud-init drive, and the cloud-init of the guest installs the agent
+    # and then signals it.
+    wait_for_ip {
+      ipv4 = true
+    }
   }
 
   # No `hostpci` block: the collector gets no GPU passthrough. It is a

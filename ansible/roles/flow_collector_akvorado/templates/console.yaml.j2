@@ -1,0 +1,29 @@
+---
+# The console configuration of the analytics path.
+#
+# The console must not be reachable without an authentication. The upstream
+# configuration carries a `default-user`, which lets an unauthenticated
+# request in as a default user. The laboratory removes it: the `login` of
+# the default user is empty, so an unauthenticated request is refused.
+#
+# The console is bound to the loopback by the Compose override of the
+# laboratory, and the management path of the laboratory is the SSH access to
+# the collector, which the upstream Traefik `private` entry point provides.
+
+http:
+  cache:
+    type: redis
+    server: redis:6379
+
+database:
+  saved-filters:
+{% for filter in flow_collector_akvorado_console_filters %}
+    - description: {{ filter.description | quote }}
+      content: >-
+        {{ filter.content }}
+{% endfor %}
+
+auth:
+  # An unauthenticated request is refused: the default user has no login.
+  default-user:
+    login: ""

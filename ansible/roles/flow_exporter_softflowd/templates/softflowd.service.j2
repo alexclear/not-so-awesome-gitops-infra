@@ -1,0 +1,76 @@
+[Unit]
+Description=NetFlow laboratory exporter (softflowd)
+Documentation=man:softflowd(8)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# The exporter daemonises itself, so the unit is a forking unit and the
+# command line does **not** carry the `-d` option, which would keep the
+# process in the foreground.
+Type=forking
+User={{ flow_exporter_softflowd_user }}
+Group={{ flow_exporter_softflowd_group }}
+EnvironmentFile=/etc/default/{{ flow_exporter_softflowd_service_name }}
+Environment=SOFTFLOWD_USER={{ flow_exporter_softflowd_user }}
+Environment=SOFTFLOWD_GROUP={{ flow_exporter_softflowd_group }}
+ExecStart=/usr/sbin/softflowd $OPTIONS
+PIDFile={{ flow_exporter_softflowd_pid_file }}
+# The PID file and the control socket live in the runtime directory of the
+# unit, and systemd removes that directory when the unit stops. A stale
+# control socket therefore never survives a restart of the exporter, and the
+# exporter never fails to start because of a leftover of an earlier run.
+RuntimeDirectory=softflowd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=no
+# softflowd 1.1.0 changes the working directory of its daemonised child into
+# a chroot directory that is compiled into the binary. The directory is
+# created here, before the exporter starts, and it belongs to the service
+# account.
+ExecStartPre=/usr/bin/install -d -m 0750 -o ${SOFTFLOWD_USER} -g ${SOFTFLOWD_GROUP} {{ flow_exporter_softflowd_chroot_directory }}
+Restart=on-failure
+RestartSec=10
+# The bound on the resource consumption of the exporter. The exporter is a
+# passive observer of a host that runs other work; its own consumption has to
+# stay bounded so that it cannot disturb that work.
+MemoryMax={{ flow_exporter_softflowd_memory_max_bytes }}
+CPUQuota={{ flow_exporter_softflowd_cpu_quota_percent }}%
+# The exporter binds an unprivileged socket and observes one interface.
+#
+# It needs three capabilities:
+#
+#   * CAP_NET_RAW for the capture of the packets;
+#   * CAP_NET_ADMIN for the promiscuous-mode control of the interface; and
+#   * CAP_SYS_CHROOT for the chroot into the working directory that
+#     softflowd 1.1.0 performs in its daemonised child. Without it, the
+#     child exits with "Unable to chroot to directory" and the unit fails;
+#   * CAP_SETGID for the `setgroups` call that the daemon makes before it
+#     drops its privileges. Without it, the child exits with "Couldn't
+#     setgroups" and the unit fails; and
+#   * CAP_SETUID for the `setuid` call that the daemon makes when it drops
+#     the privileges of its own child. Without it, the child exits with
+#     "Couldn't set uid" and the unit fails.
+#
+# The daemon drops the privileges of its own child to the `nobody` account
+# (uid 65534), which is the behaviour of softflowd 1.1.0 and is not changed
+# by this deployment.
+#
+# The chroot only confines the exporter further; it does not grant it
+# anything that the bounding set does not already contain.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_CHROOT CAP_SETGID CAP_SETUID
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_CHROOT CAP_SETGID CAP_SETUID
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/softflowd
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK AF_PACKET
+RestrictNamespaces=true
+LockPersonality=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

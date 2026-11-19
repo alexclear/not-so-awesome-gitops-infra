@@ -14,6 +14,11 @@
 # makes a check-mode run able to prove the identity of the guest instead
 # of skipping the whole verification.
 
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
 - name: Gather guest preflight facts
   ansible.builtin.setup:
     gather_subset:
@@ -30,34 +35,6 @@
   changed_when: false
   check_mode: false
   register: flow_collector_base_sudo_check
-  tags: [preflight]
-
-- name: Assert the guest is Ubuntu 24.04 on x86_64
-  ansible.builtin.assert:
-    that:
-      - ansible_facts.distribution == flow_collector_expected_os
-      - ansible_facts.distribution_version == flow_collector_expected_os_version
-      - ansible_facts.architecture == flow_collector_expected_architecture
-    fail_msg: >-
-      Unsupported guest: {{ ansible_facts.distribution }}
-      {{ ansible_facts.distribution_version }}/{{ ansible_facts.architecture }}.
-      This playbook supports Ubuntu {{ flow_collector_expected_os_version }}
-      {{ flow_collector_expected_architecture }} only.
-  tags: [preflight]
-
-- name: Assert the guest is the collector that OpenTofu provisioned
-  ansible.builtin.assert:
-    that:
-      - ansible_facts.hostname == flow_collector_expected_hostname
-      - ansible_facts.machine_id == flow_collector_expected_machine_id
-    fail_msg: >-
-      This guest is not the collector that OpenTofu provisioned. The
-      hostname is {{ ansible_facts.hostname | default('') }} and the machine
-      ID is {{ ansible_facts.machine_id | default('') }}, while the
-      collector is {{ flow_collector_expected_hostname }} with the machine
-      ID {{ flow_collector_expected_machine_id }}. The machine ID is the
-      SMBIOS UUID that Proxmox assigned to the VM, so it proves the
-      identity of the guest rather than its name.
   tags: [preflight]
 
 - name: Assert cloud-init completed successfully

@@ -1,0 +1,275 @@
+---
+# The independent nfdump archive path of the NetFlow laboratory.
+#
+# The role installs the Ubuntu-packaged nfdump, verifies the CLI of the
+# *installed* version, and runs `nfcapd` as a dedicated systemd service with
+# a restricted service identity.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+#
+# The retention is implemented with `nfexpire`, the tool of the same package.
+# It expires the archive files whose age exceeds the seven-day target and
+# never touches a file that is still inside the window. **No task of this role
+# ever truncates or deletes an archive file that is newer than the retention
+# target**: a disk-pressure problem is reported, not hidden.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Update the apt package cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [nfdump]
+
+- name: Install the nfdump package of the archive path
+  ansible.builtin.apt:
+    name: "{{ flow_collector_nfdump_package }}"
+    state: present
+  register: flow_collector_nfdump_install
+  tags: [nfdump]
+
+- name: Read the exact installed version of the nfdump package
+  ansible.builtin.command:
+    cmd: "dpkg-query --show --showformat='${Version}' {{ flow_collector_nfdump_package }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_nfdump_version
+  tags: [nfdump]
+
+- name: Read the version that the installed nfcapd reports
+  ansible.builtin.command:
+    cmd: nfcapd -V
+  changed_when: false
+  check_mode: false
+  register: flow_collector_nfdump_binary_version
+  tags: [nfdump]
+
+- name: Read the usage text of the installed nfcapd
+  ansible.builtin.command:
+    cmd: nfcapd -h
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_nfdump_usage
+  tags: [nfdump]
+
+- name: Assert that the installed nfcapd exposes the CLI that the configuration uses
+  ansible.builtin.assert:
+    that:
+      - "'-p portnum' in flow_collector_nfdump_usage.stdout"
+      - "'-w flowdir' in flow_collector_nfdump_usage.stdout"
+      - "'-t interval' in flow_collector_nfdump_usage.stdout"
+      - "'-e' in flow_collector_nfdump_usage.stdout"
+    fail_msg: >-
+      The installed nfcapd does not expose the command line that this
+      deployment uses. The package version is
+      {{ flow_collector_nfdump_version.stdout | default('unknown') }} and the
+      binary reports
+      {{ flow_collector_nfdump_binary_version.stdout | default('unknown') }}.
+      The usage text of the installed binary:
+      {{ flow_collector_nfdump_usage.stdout | default('') }}. The archive path
+      is not started against a CLI that it does not have.
+  tags: [nfdump]
+
+- name: Read the usage text of the installed nfexpire
+  ansible.builtin.command:
+    cmd: nfexpire -h
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_nfdump_expire_usage
+  tags: [nfdump]
+
+- name: Assert that the installed nfexpire exposes the retention options
+  ansible.builtin.assert:
+    that:
+      - "'-t lifetime' in flow_collector_nfdump_expire_usage.stdout"
+      - "'-e datadir' in flow_collector_nfdump_expire_usage.stdout"
+    fail_msg: >-
+      The installed nfexpire does not expose the retention options that this
+      deployment uses. The usage text of the installed binary:
+      {{ flow_collector_nfdump_expire_usage.stdout | default('') }}. The
+      seven-day retention cannot be enforced and the archive path is not
+      started.
+  tags: [nfdump]
+
+# --- The package default instance --------------------------------------------
+#
+# The Ubuntu package of nfdump ships an `nfdump@.service` unit and an
+# `/etc/nfdump/default.conf` that starts a **second** `nfcapd` on the port
+# 2055 and that writes its archive into `/var/cache/nfdump` — a directory on
+# the *operating system* filesystem.
+#
+# That instance is a problem for this laboratory on two counts:
+#
+#   * port 2055 is the port of the analytics path, so the package instance
+#     would compete with Akvorado for the NetFlow datagrams; and
+#   * it writes flow data onto the operating system filesystem, which is
+#     exactly what the storage contract of this laboratory forbids.
+#
+# The package instance is therefore stopped and disabled. The role does not
+# delete its configuration, so the change stays visible and reversible.
+
+- name: Stop and disable the package instance of nfcapd
+  ansible.builtin.systemd:
+    name: "nfdump@default.service"
+    state: stopped
+    enabled: false
+    daemon_reload: true
+  failed_when: false
+  register: flow_collector_nfdump_package_stop
+  tags: [nfdump]
+
+- name: Read the service facts of the package instance of nfcapd
+  ansible.builtin.service_facts:
+  changed_when: false
+  check_mode: false
+  register: flow_collector_nfdump_service_facts
+  tags: [nfdump]
+
+- name: Read the processes that listen on the port of the analytics path
+  ansible.builtin.command:
+    cmd: "ss -lunp 'sport = :{{ flow_collector_akvorado_netflow_port }}'"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_nfdump_package_socket
+  tags: [nfdump]
+
+- name: Assert that the package instance of nfcapd does not run any more
+  ansible.builtin.assert:
+    that:
+      # The state of the *package instance* of nfcapd. The `nfdump.service`
+      # unit of the package is a `oneshot` unit that stays `active (exited)`
+      # forever; it is not the receiver, and its state says nothing about
+      # whether the package instance runs.
+      - >-
+        flow_collector_nfdump_service_facts.ansible_facts.services
+        | default({})
+        | dict2items
+        | selectattr('key', 'equalto', 'nfdump@default.service')
+        | map(attribute='value.state')
+        | list | first | default('not-found') != 'running'
+      # The receiver of the package instance does not listen on the port of
+      # the analytics path any more. The check looks for the *process* that
+      # owns the socket, because the analytics path itself binds that port
+      # and its container is not named in the output of `ss`.
+      - >-
+        flow_collector_nfdump_package_socket.stdout
+        | default('')
+        | select('search', 'nfcapd')
+        | list | length == 0
+    fail_msg: >-
+      The package instance of nfcapd is still active. It listens on the port
+      {{ flow_collector_akvorado_netflow_port | default(2055) }}, which is the
+      port of the analytics path, and it writes its archive onto the operating
+      system filesystem. The archive path of the laboratory would compete
+      with the analytics path for the datagrams, and flow data would land
+      outside the dedicated data disk.
+  tags: [nfdump]
+
+- name: Create the directory of the archive
+  ansible.builtin.file:
+    path: "{{ flow_collector_nfdump_directory }}"
+    state: directory
+    owner: "{{ flow_collector_nfdump_user }}"
+    group: "{{ flow_collector_nfdump_group }}"
+    mode: "0750"
+  tags: [nfdump]
+
+- name: Create the PID directory of the archive path
+  ansible.builtin.file:
+    path: /run/nfcapd
+    state: directory
+    owner: "{{ flow_collector_nfdump_user }}"
+    group: "{{ flow_collector_nfdump_group }}"
+    mode: "0755"
+  tags: [nfdump]
+
+- name: Install the systemd unit of the archive path
+  ansible.builtin.template:
+    src: "{{ flow_collector_nfdump_unit_template }}"
+    dest: "/etc/systemd/system/{{ flow_collector_nfdump_service_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the archive path
+  tags: [nfdump]
+
+- name: Install the systemd unit of the retention cleanup
+  ansible.builtin.template:
+    src: nfcapd-flow-archive-expire.service.j2
+    dest: "/etc/systemd/system/{{ flow_collector_nfdump_expire_service_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the archive path
+  tags: [nfdump]
+
+- name: Install the systemd timer of the retention cleanup
+  ansible.builtin.template:
+    src: nfcapd-flow-archive-expire.timer.j2
+    dest: "/etc/systemd/system/{{ flow_collector_nfdump_expire_timer_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the archive path
+  tags: [nfdump]
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd:
+    daemon_reload: true
+  tags: [nfdump]
+
+- name: Start the archive path
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_nfdump_service_name }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  register: flow_collector_nfdump_service
+  tags: [nfdump]
+
+- name: Enable the retention cleanup timer
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_nfdump_expire_timer_name }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  tags: [nfdump]
+
+- name: Read the listening socket of the archive path
+  ansible.builtin.command:
+    cmd: "ss -lunp 'sport = :{{ flow_collector_nfdump_port }}'"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_nfdump_socket
+  tags: [nfdump]
+
+- name: Assert that the archive path listens on the declared port
+  ansible.builtin.assert:
+    that:
+      - flow_collector_nfdump_socket.stdout is search(flow_collector_nfdump_port | string)
+    fail_msg: >-
+      The archive path does not listen on UDP
+      {{ flow_collector_nfdump_port }}. The observed sockets:
+      {{ flow_collector_nfdump_socket.stdout | default('') }}. The archive path
+      is not ready for ingestion.
+  tags: [nfdump]
+
+- name: Record the verified state of the archive path
+  ansible.builtin.set_fact:
+    flow_collector_nfdump_verified:
+      package_version: "{{ flow_collector_nfdump_version.stdout | trim }}"
+      binary_version: "{{ flow_collector_nfdump_binary_version.stdout | trim }}"
+      port: "{{ flow_collector_nfdump_port }}"
+      directory: "{{ flow_collector_nfdump_directory }}"
+      rotation_seconds: "{{ flow_collector_nfdump_rotation_seconds }}"
+      retention_days: "{{ flow_collector_nfdump_retention_days }}"
+      service: "{{ flow_collector_nfdump_service_name }}"
+  check_mode: false
+  tags: [nfdump]

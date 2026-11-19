@@ -1,0 +1,341 @@
+---
+# The identity preflight of the flow collector.
+#
+# The role is the P0 correction of ACT-NETFLOW-LAB-01. The identity checks
+# used to live inside `flow_collector_base`, which runs *after*
+# `flow_collector_storage` — and `flow_collector_storage` formats a disk. A
+# wrong guest therefore reached a mutating role before anybody had proved
+# which guest it was.
+#
+# The role is the **first** role of the collector playbook, and every
+# mutating role requires the authoritative result that this role produces in
+# the current run. The result is a fact that carries the identity of the
+# current run, so a cached fact from an earlier run cannot satisfy it.
+#
+# Every check reads the guest and never changes it. The read-only tasks
+# carry `check_mode: false`, so a `--check` run still proves the identity of
+# the guest instead of skipping the verification.
+
+- name: Gather the facts of the collector for the preflight
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+      - hardware
+      - date_time
+  changed_when: false
+  check_mode: false
+  tags: [always, preflight]
+- name: Assert that passwordless sudo is available
+  ansible.builtin.command:
+    cmd: sudo -n true
+  changed_when: false
+  check_mode: false
+  register: flow_collector_preflight_sudo_check
+  tags: [always, preflight]
+- name: Assert that the guest is the declared operating system and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == flow_collector_preflight_expected_os
+      - ansible_facts.distribution_version == flow_collector_preflight_expected_os_version
+      - ansible_facts.architecture == flow_collector_preflight_expected_architecture
+    fail_msg: >-
+      Unsupported guest: {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}/{{ ansible_facts.architecture }}.
+      The collector supports Ubuntu {{ flow_collector_preflight_expected_os_version }}
+      {{ flow_collector_preflight_expected_architecture }} only.
+  tags: [always, preflight]
+- name: Assert that the guest carries the declared hostname
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.hostname == flow_collector_preflight_expected_hostname
+    fail_msg: >-
+      This guest is not the collector. Its hostname is
+      {{ ansible_facts.hostname | default('') }}, while the collector is
+      {{ flow_collector_preflight_expected_hostname }}. Nothing is changed on a
+      guest that carries the wrong name.
+  tags: [always, preflight]
+- name: Assert that the guest carries the expected machine ID
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.machine_id == flow_collector_preflight_expected_machine_id
+    fail_msg: >-
+      This guest is not the collector that OpenTofu provisioned. Its machine
+      ID is {{ ansible_facts.machine_id | default('') }}, while the collector
+      is {{ flow_collector_preflight_expected_machine_id }}. The machine ID is
+      the SMBIOS UUID that Proxmox assigned to the VM, so it proves the
+      identity of the guest rather than its name. A wrong machine ID is a
+      different guest, and a different guest is never mutated.
+  when: flow_collector_preflight_expected_machine_id | length > 0
+  tags: [always, preflight]
+- name: Read the CPU capabilities of the guest
+  ansible.builtin.command:
+    cmd: lscpu
+  changed_when: false
+  check_mode: false
+  register: flow_collector_preflight_lscpu
+  tags: [always, preflight]
+- name: Assert that the guest exposes the required CPU capability
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_preflight_required_cpu_flag in (
+          flow_collector_preflight_lscpu.stdout_lines
+          | select('match', '^Flags:')
+          | first
+          | default('')
+        ).split()
+    fail_msg: >-
+      The guest CPU does not expose
+      {{ flow_collector_preflight_required_cpu_flag }}. The OpenTofu
+      configuration declares `cpu { type = "host" }` for the collector, so the
+      physical CPU model of the node is passed through. A guest without the
+      capability means that the virtual CPU configuration does not expose it,
+      and the collector must not be declared ready.
+  tags: [always, preflight]
+- name: Read the number of online CPUs and the total memory of the guest
+  ansible.builtin.command:
+    cmd: nproc
+  changed_when: false
+  check_mode: false
+  register: flow_collector_preflight_nproc
+  tags: [always, preflight]
+- name: Assert that the guest exposes the declared number of vCPU
+  ansible.builtin.assert:
+    that:
+      - flow_collector_preflight_nproc.stdout | int == flow_collector_preflight_expected_vcpus
+    fail_msg: >-
+      The guest exposes {{ flow_collector_preflight_nproc.stdout | int }} online
+      CPUs, while the collector is declared with
+      {{ flow_collector_preflight_expected_vcpus }} vCPU.
+  tags: [always, preflight]
+- name: Read the total memory of the guest
+  ansible.builtin.command:
+    cmd: grep -E '^MemTotal:' /proc/meminfo
+  changed_when: false
+  check_mode: false
+  register: flow_collector_preflight_meminfo
+  tags: [always, preflight]
+- name: Assert that the guest exposes the declared memory
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_preflight_memtotal_kib | int >=
+        (flow_collector_preflight_expected_ram_mib | int
+         * 1024 * (100 - flow_collector_preflight_ram_tolerance_percent) / 100)
+    fail_msg: >-
+      The guest exposes {{ flow_collector_preflight_memtotal_kib | int }} kB of
+      total memory, while the collector is declared with
+      {{ flow_collector_preflight_expected_ram_mib }} MiB.
+  vars:
+    flow_collector_preflight_memtotal_kib: >-
+      {{ flow_collector_preflight_meminfo.stdout_lines[0].split()[1] }}
+  tags: [always, preflight]
+
+# --- The identity of the data disk -----------------------------------------
+#
+# The disk is identified by the serial that OpenTofu sets on it, never by its
+# device name. The checks below are the *identity* checks; the *state* checks
+# (blank or already managed) belong to the storage role, because they decide
+# whether the disk may be formatted.
+- name: Read the block devices of the guest
+  ansible.builtin.command:
+    cmd: >-
+      lsblk --pairs --bytes --output NAME,PATH,SIZE,TYPE,FSTYPE,UUID,SERIAL,MOUNTPOINTS
+  changed_when: false
+  check_mode: false
+  register: flow_collector_preflight_lsblk
+  tags: [always, preflight]
+- name: Read the root device of the guest
+  ansible.builtin.command:
+    cmd: findmnt --noheadings --output SOURCE --target /
+  changed_when: false
+  check_mode: false
+  register: flow_collector_preflight_root_source
+  tags: [always, preflight]
+- name: Read the mounted filesystems of the guest
+  ansible.builtin.command:
+    cmd: findmnt --noheadings --output SOURCE,TARGET --list
+  changed_when: false
+  check_mode: false
+  register: flow_collector_preflight_mounts
+  tags: [always, preflight]
+- name: Read the persistent mount configuration of the data filesystem
+  ansible.builtin.command:
+    cmd: "grep -F ' {{ flow_collector_preflight_data_disk_mount_point }} ' /etc/fstab"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_preflight_fstab
+  tags: [always, preflight]
+- name: Parse the block devices of the guest
+  ansible.builtin.set_fact:
+    flow_collector_preflight_devices: >-
+      {{ flow_collector_preflight_lsblk.stdout_lines
+         | parse_lsblk_disk(
+             columns=['NAME', 'PATH', 'SIZE', 'TYPE', 'FSTYPE', 'UUID',
+                      'SERIAL', 'MOUNTPOINTS']) }}
+  check_mode: false
+  tags: [always, preflight]
+- name: Select the data disk by its configured serial
+  ansible.builtin.set_fact:
+    flow_collector_preflight_candidates: >-
+      {{ flow_collector_preflight_devices
+         | model_disk_candidates(
+             flow_collector_preflight_data_disk_serial,
+             minimum_bytes=flow_collector_preflight_minimum_bytes,
+             maximum_bytes=flow_collector_preflight_maximum_bytes) }}
+  vars:
+    flow_collector_preflight_nominal_bytes: >-
+      {{ flow_collector_preflight_data_disk_size_gb | int * 1024 * 1024 * 1024 }}
+    flow_collector_preflight_tolerance_bytes: >-
+      {{ ((flow_collector_preflight_data_disk_size_gb | int * 1024 * 1024 * 1024)
+          * (flow_collector_preflight_data_disk_size_tolerance_percent | int) / 100) | int }}
+    flow_collector_preflight_minimum_bytes: >-
+      {{ (flow_collector_preflight_nominal_bytes | int
+          - flow_collector_preflight_tolerance_bytes | int) }}
+    flow_collector_preflight_maximum_bytes: >-
+      {{ (flow_collector_preflight_nominal_bytes | int
+          + flow_collector_preflight_tolerance_bytes | int) }}
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Assert that exactly one disk carries the expected serial
+  ansible.builtin.assert:
+    that:
+      - flow_collector_preflight_candidates | length == 1
+    fail_msg: >-
+      The data disk could not be identified unambiguously. The disk that
+      carries the serial {{ flow_collector_preflight_data_disk_serial }} is the
+      only accepted identity; the device name is never assumed. Candidates:
+      {{ flow_collector_preflight_candidates | to_json }}. Every block device:
+      {{ flow_collector_preflight_devices | to_json }}.
+  tags: [always, preflight]
+- name: Read the declared filesystem UUID of the data filesystem
+  ansible.builtin.set_fact:
+    flow_collector_preflight_declared_uuid: "{{ flow_collector_preflight_uuid_result }}"
+  vars:
+    flow_collector_preflight_uuid_result: >-
+      {{ flow_collector_preflight_data_disk_uuid
+         | default('', true)
+         | ternary(
+             flow_collector_preflight_data_disk_uuid,
+             flow_collector_preflight_fstab.stdout
+               | regex_findall('UUID=(?P<uuid>[0-9a-fA-F-]+)')
+               | first
+               | default('', true)) }}
+  check_mode: false
+  tags: [always, preflight]
+- name: Assess the identity of the data disk
+  ansible.builtin.set_fact:
+    flow_collector_preflight_identity: >-
+      {{ flow_collector_preflight_candidates
+         | model_disk_identity(flow_collector_preflight_identity_options) }}
+  vars:
+    flow_collector_preflight_identity_options:
+      root_device: "{{ flow_collector_preflight_root_source.stdout | trim }}"
+      mounted_paths: >-
+        {{ flow_collector_preflight_mounts.stdout_lines
+           | map('regex_replace', '^\S+\s+(?P<target>.*)$', '\g<target>')
+           | list }}
+      mounted_sources: "{{ flow_collector_preflight_mounts.stdout_lines }}"
+      expected_mount_point: "{{ flow_collector_preflight_data_disk_mount_point }}"
+      expected_uuid: "{{ flow_collector_preflight_declared_uuid }}"
+  check_mode: false
+  tags: [always, preflight]
+- name: Assert that the data disk is the intended disk
+  ansible.builtin.assert:
+    that:
+      - flow_collector_preflight_identity.ok
+    fail_msg: >-
+      The data disk is not the disk that the deployment manages. Reasons:
+      {{ flow_collector_preflight_identity.reasons | join('; ') }}. The disk:
+      {{ flow_collector_preflight_identity.device | to_json }}. Nothing is
+      formatted and nothing is mounted until the identity of the disk is
+      proven.
+  tags: [always, preflight]
+- name: Assert that the root filesystem is not the data filesystem
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_preflight_root_source.stdout | trim
+        != flow_collector_preflight_identity.device.path
+    fail_msg: >-
+      The data disk {{ flow_collector_preflight_identity.device.path }} is the
+      root device of the guest. The flow data would then land on the operating
+      system filesystem, and the collector must not be declared ready.
+  tags: [always, preflight]
+- name: Assert that the data disk carries the expected filesystem
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_preflight_identity.device.fstype | default('')
+        == flow_collector_preflight_data_disk_filesystem
+    fail_msg: >-
+      The data disk {{ flow_collector_preflight_identity.device.path }} carries
+      the filesystem
+      {{ flow_collector_preflight_identity.device.fstype | default('none') }},
+      while the collector manages a
+      {{ flow_collector_preflight_data_disk_filesystem }} filesystem. A disk
+      that carries another filesystem holds data that this deployment does not
+      own, and it is never reused and never reformatted.
+  when: flow_collector_preflight_declared_uuid | length > 0
+  tags: [always, preflight]
+- name: Assert that the data filesystem is mounted at the declared mount point
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_preflight_data_disk_mount_point
+        in flow_collector_preflight_mounts.stdout
+      - >-
+        flow_collector_preflight_identity.device.uuid | default('')
+        == flow_collector_preflight_declared_uuid
+    fail_msg: >-
+      The data filesystem is not mounted at
+      {{ flow_collector_preflight_data_disk_mount_point }} with the expected
+      filesystem UUID. The mounted filesystems:
+      {{ flow_collector_preflight_mounts.stdout | default('') }}. The declared
+      UUID: {{ flow_collector_preflight_declared_uuid | default('') }}. The
+      observed UUID:
+      {{ flow_collector_preflight_identity.device.uuid | default('') }}. The
+      collector services are not allowed to run against a data filesystem that
+      is not the one that the deployment mounted.
+  when: flow_collector_preflight_declared_uuid | length > 0
+  tags: [always, preflight]
+- name: Record the authoritative preflight result of the current run
+  ansible.builtin.set_fact:
+    flow_collector_preflight_result:
+      run_id: "{{ flow_collector_preflight_run_id }}"
+      verified: true
+      hostname: "{{ ansible_facts.hostname }}"
+      machine_id: "{{ ansible_facts.machine_id }}"
+      os: "{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+      architecture: "{{ ansible_facts.architecture }}"
+      vcpus: "{{ flow_collector_preflight_nproc.stdout | int }}"
+      cpu_flag: "{{ flow_collector_preflight_required_cpu_flag }}"
+      data_disk:
+        path: "{{ flow_collector_preflight_identity.device.path }}"
+        serial: "{{ flow_collector_preflight_identity.device.serial }}"
+        size_bytes: "{{ flow_collector_preflight_identity.device.size_bytes | int }}"
+        fstype: "{{ flow_collector_preflight_identity.device.fstype | default('') }}"
+        uuid: "{{ flow_collector_preflight_identity.device.uuid | default('') }}"
+        mount_point: "{{ flow_collector_preflight_data_disk_mount_point }}"
+      storage_verified: "{{ flow_collector_preflight_declared_uuid | length > 0 }}"
+  vars:
+    # The identifier of this run. A fact that carries it cannot have been
+    # produced by an earlier run, so a mutating role that demands it can
+    # never be satisfied by a cached fact.
+    flow_collector_preflight_run_id: "{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%S%N') }}-{{ ansible_facts.machine_id }}"
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Assert that the authoritative preflight result is present
+  ansible.builtin.assert:
+    that:
+      - flow_collector_preflight_result is defined
+      - flow_collector_preflight_result.verified | bool
+      - flow_collector_preflight_result.run_id | length > 0
+    fail_msg: >-
+      The authoritative preflight result is missing. A mutating role must
+      never run without the proof that this guest is the collector, produced
+      by the current run.
+  tags: [always, preflight]

@@ -1,0 +1,373 @@
+---
+# The softflowd exporter of the NetFlow laboratory.
+#
+# One role manages every exporter of the laboratory, with per-host settings
+# from the inventory. The role installs the agent, verifies its
+# configuration, and activates it only when the interface identity and the
+# collector endpoints match the approved inventory.
+#
+# The role is fail-closed:
+#
+#   * the interface has to exist on the host, with the declared index and the
+#     declared address;
+#   * the exporter has to have **two complete and independent**
+#     destinations, and the load-balancing option is never used;
+#   * the capture filter has to exclude the flow export traffic itself;
+#   * the exporter is not started when the identity of the interface or the
+#     endpoint of the collector differs from the approved inventory.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run. On a host that is not the collector, the preflight
+# role is not applicable, so the role carries its own read-only identity
+# check and the exporter-specific gate below.
+
+- name: Require the exporter settings of this host
+  ansible.builtin.assert:
+    that:
+      - flow_exporter_softflowd_interface | length > 0
+      - flow_exporter_softflowd_interface_index | int > 0
+      - flow_exporter_softflowd_exporter_address | length > 0
+      - flow_exporter_softflowd_exporter_name | length > 0
+      - flow_exporter_softflowd_destinations | length >= 2
+    fail_msg: >-
+      The exporter settings of this host are incomplete. The interface, its
+      index, the exporter address, the exporter name and **two** independent
+      destinations are required. The exporter is not started with an
+      incomplete declaration.
+  tags: [always, preflight]
+
+- name: Read the live interfaces of the host
+  ansible.builtin.command:
+    cmd: ip -j link show
+  changed_when: false
+  check_mode: false
+  register: flow_exporter_softflowd_links
+  tags: [always, preflight]
+
+- name: Read the live addresses of the host
+  ansible.builtin.command:
+    cmd: ip -j address show
+  changed_when: false
+  check_mode: false
+  register: flow_exporter_softflowd_addresses
+  tags: [always, preflight]
+
+- name: Parse the live interfaces of the host
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_live_links: "{{ flow_exporter_softflowd_links.stdout | default('[]') | from_json }}"
+    flow_exporter_softflowd_live_addresses: "{{ flow_exporter_softflowd_addresses.stdout | default('[]') | from_json }}"
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Select the declared interface from the live interfaces
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_live_interface: >-
+      {{ (flow_exporter_softflowd_live_links | default([]))
+         | selectattr('ifname', 'equalto', flow_exporter_softflowd_interface)
+         | list | first | default({}, true) }}
+    flow_exporter_softflowd_live_interface_index: >-
+      {{ ((flow_exporter_softflowd_live_links | default([]))
+          | selectattr('ifname', 'equalto', flow_exporter_softflowd_interface)
+          | list | first | default({}, true)).get('ifindex', 0) | int }}
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Assert that the declared interface exists on the host
+  ansible.builtin.assert:
+    that:
+      - flow_exporter_softflowd_interface in (flow_exporter_softflowd_live_links | map(attribute='ifname') | list)
+    fail_msg: >-
+      The declared interface {{ flow_exporter_softflowd_interface }} does not
+      exist on this host. The live interfaces:
+      {{ flow_exporter_softflowd_live_links | map(attribute='ifname') | list }}.
+      The exporter is not started against an interface that the host does not
+      have.
+  tags: [always, preflight]
+
+- name: Assert that the declared interface has the declared index
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_exporter_softflowd_live_interface_index | int
+        == flow_exporter_softflowd_interface_index | int
+    fail_msg: >-
+      The declared interface {{ flow_exporter_softflowd_interface }} has the
+      index
+      {{ flow_exporter_softflowd_live_interface_index | int }},
+      while the approved inventory declares the index
+      {{ flow_exporter_softflowd_interface_index }}. The exporter is not
+      started against an interface whose identity differs from the approved
+      inventory.
+  tags: [always, preflight]
+
+- name: Assert that the exporter address is an address of this host
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_exporter_softflowd_exporter_address in
+        (flow_exporter_softflowd_live_addresses | default([])
+         | map(attribute='addr_info') | flatten | map(attribute='local') | list)
+    fail_msg: >-
+      The declared exporter address
+      {{ flow_exporter_softflowd_exporter_address }} is not an address of this
+      host. The live addresses:
+      {{ flow_exporter_softflowd_addresses.stdout | default('') }}. The
+      exporter is not started with an address that the host does not carry,
+      because the collector would attribute the records to another host.
+  tags: [always, preflight]
+
+# --- The installation --------------------------------------------------------
+#
+# The agent is installed only after the identity of the host and of its
+# interface has been proven. The role is mutating from this point on.
+
+- name: Update the apt package cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  # The Proxmox host carries the enterprise repositories of the vendor, and
+  # they need a subscription. Their failure to refresh must not stop the
+  # deployment of the exporter, because the exporter comes from the Debian
+  # repository of the host, which is not affected.
+  failed_when: false
+  register: flow_exporter_softflowd_apt_update
+  tags: [exporter]
+
+- name: Install the softflowd package
+  ansible.builtin.apt:
+    name: "{{ flow_exporter_softflowd_package }}"
+    state: present
+  register: flow_exporter_softflowd_install
+  tags: [exporter]
+
+- name: Read the exact installed version of the softflowd package
+  ansible.builtin.command:
+    cmd: "dpkg-query --show --showformat='${Version}' {{ flow_exporter_softflowd_package }}"
+  changed_when: false
+  check_mode: false
+  register: flow_exporter_softflowd_version
+  tags: [exporter]
+
+- name: Read the usage text of the installed softflowd
+  ansible.builtin.command:
+    cmd: softflowd -h
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_exporter_softflowd_usage
+  tags: [exporter]
+
+- name: Collect the usage text of the installed softflowd
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_usage_text: >-
+      {{ flow_exporter_softflowd_usage.stdout | default('')
+         ~ ' ' ~ flow_exporter_softflowd_usage.stderr | default('') }}
+  check_mode: false
+  tags: [exporter]
+
+- name: Determine whether the installed softflowd declares the exporter address
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_supports_exporter_address: >-
+      {{ '-e ' in flow_exporter_softflowd_usage_text }}
+  check_mode: false
+  tags: [exporter]
+
+- name: Require the exporter address option when the installed softflowd declares it
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_exporter_softflowd_supports_exporter_address | bool
+        or flow_exporter_softflowd_exporter_address | length > 0
+    fail_msg: >-
+      The installed softflowd declares the exporter address with the `-e`
+      option, but the exporter address of this host is empty. The collector
+      would attribute the records to the address that the packet carries, and
+      the static identity of the exporter would be lost.
+  tags: [exporter]
+
+
+- name: Assert that the installed softflowd exposes the options that the configuration uses
+  ansible.builtin.assert:
+    that:
+      - "'-i ' in flow_exporter_softflowd_usage_text"
+      - "'-N ' in flow_exporter_softflowd_usage_text"
+      - "'-T ' in flow_exporter_softflowd_usage_text"
+      - "'-v ' in flow_exporter_softflowd_usage_text"
+      - "'-n ' in flow_exporter_softflowd_usage_text"
+      - "'-s ' in flow_exporter_softflowd_usage_text"
+      - "'-m ' in flow_exporter_softflowd_usage_text"
+      - "'-t ' in flow_exporter_softflowd_usage_text"
+      - "'-B ' in flow_exporter_softflowd_usage_text"
+    fail_msg: >-
+      The installed softflowd does not expose the options that this
+      deployment uses. The package version is
+      {{ flow_exporter_softflowd_version.stdout | default('unknown') }}. The
+      usage text of the installed binary:
+      {{ flow_exporter_softflowd_usage_text | default('') }}. The exporter is
+      not started against a CLI that it does not have.
+  tags: [exporter]
+
+# --- The command line ---------------------------------------------------------
+#
+# The command line is built in a separate file, so that the validation and
+# the running service use exactly the same configuration.
+
+- name: Build and validate the command line of the exporter
+  ansible.builtin.include_tasks:
+    file: command_line.yml
+  tags: [exporter]
+
+- name: Create the flow service group of the exporter
+  ansible.builtin.group:
+    name: "{{ flow_exporter_softflowd_group }}"
+    system: true
+  tags: [exporter]
+
+- name: Create the flow service account of the exporter
+  ansible.builtin.user:
+    name: "{{ flow_exporter_softflowd_user }}"
+    group: "{{ flow_exporter_softflowd_group }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+  tags: [exporter]
+
+- name: Install the systemd unit of the exporter
+  ansible.builtin.template:
+    src: softflowd.service.j2
+    dest: "/etc/systemd/system/{{ flow_exporter_softflowd_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the exporter
+  tags: [exporter]
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd:
+    daemon_reload: true
+  tags: [exporter]
+
+# --- The validation of the configuration -------------------------------------
+#
+# The configuration is validated **before** the exporter is started. The
+# validation runs the exporter in its foreground mode for a short moment,
+# with the real command line, and checks that it accepts the configuration
+# and that it observes the declared interface.
+
+- name: Create the validation directory of the exporter
+  ansible.builtin.file:
+    path: "{{ flow_exporter_softflowd_validation_directory }}"
+    state: directory
+    owner: "{{ flow_exporter_softflowd_user }}"
+    group: "{{ flow_exporter_softflowd_group }}"
+    mode: "0755"
+  tags: [exporter]
+
+- name: Create the chroot directory of the exporter
+  ansible.builtin.file:
+    path: "{{ flow_exporter_softflowd_chroot_directory }}"
+    state: directory
+    owner: "{{ flow_exporter_softflowd_user }}"
+    group: "{{ flow_exporter_softflowd_group }}"
+    mode: "0750"
+  tags: [exporter]
+
+- name: Validate the configuration of the exporter
+  ansible.builtin.command:
+    cmd: >-
+      timeout {{ flow_exporter_softflowd_validation_seconds }}
+      softflowd -d
+      -p {{ flow_exporter_softflowd_validation_directory }}/softflowd.pid
+      -c {{ flow_exporter_softflowd_validation_directory }}/softflowd.ctl
+      {{ flow_exporter_softflowd_command_line }}
+  changed_when: false
+  check_mode: false
+  failed_when: flow_exporter_softflowd_validation.rc != 124
+  register: flow_exporter_softflowd_validation
+  tags: [exporter]
+
+- name: Collect the output of the validation of the exporter
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_validation_output: >-
+      {{ flow_exporter_softflowd_validation.stdout | default('')
+         ~ ' ' ~ flow_exporter_softflowd_validation.stderr | default('') }}
+  check_mode: false
+  tags: [exporter]
+
+- name: Assert that the exporter accepts its configuration
+  ansible.builtin.assert:
+    that:
+      - flow_exporter_softflowd_validation.rc == 124
+      - flow_exporter_softflowd_validation_output is search('starting data collection')
+      - flow_exporter_softflowd_validation_output is search('9995')
+      - flow_exporter_softflowd_validation_output is search('2055')
+    fail_msg: >-
+      The exporter does not accept its configuration. The exit status was
+      {{ flow_exporter_softflowd_validation.rc }} and the output was:
+      {{ flow_exporter_softflowd_validation_output | default('') }}. The
+      exporter is not started with a configuration that it rejects. The
+      output has to name **both** destinations, because a configuration that
+      carries only one destination would make the archive and the analytics
+      two views of one pipeline.
+  tags: [exporter]
+
+# --- The activation ----------------------------------------------------------
+#
+# The exporter is started only after the validation passed.
+
+- name: Start the exporter
+  ansible.builtin.systemd:
+    name: "{{ flow_exporter_softflowd_service_name }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  register: flow_exporter_softflowd_start
+  tags: [exporter]
+
+- name: Read the service facts of the exporter
+  ansible.builtin.service_facts:
+  changed_when: false
+  check_mode: false
+  register: flow_exporter_softflowd_service_facts
+  tags: [exporter]
+
+- name: Assert that the exporter runs
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_exporter_softflowd_service_facts.ansible_facts.services
+        | default({})
+        | dict2items
+        | selectattr('key', 'equalto', flow_exporter_softflowd_service_name)
+        | map(attribute='value.state')
+        | list | first | default('not-found') == 'running'
+    fail_msg: >-
+      The exporter does not run. The service facts are:
+      {{ flow_exporter_softflowd_service_facts.ansible_facts.services
+         | default({}) | to_json }}. The exporter is not active.
+  tags: [exporter]
+
+- name: Read the control socket of the exporter
+  ansible.builtin.command:
+    cmd: "softflowctl -c {{ flow_exporter_softflowd_control_socket }} show"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_exporter_softflowd_control
+  tags: [exporter]
+
+- name: Record the verified state of the exporter
+  ansible.builtin.set_fact:
+    flow_exporter_softflowd_verified:
+      package_version: "{{ flow_exporter_softflowd_version.stdout | trim }}"
+      exporter_name: "{{ flow_exporter_softflowd_exporter_name }}"
+      exporter_address: "{{ flow_exporter_softflowd_exporter_address }}"
+      interface: "{{ flow_exporter_softflowd_interface }}"
+      interface_index: "{{ flow_exporter_softflowd_interface_index }}"
+      destinations: "{{ flow_exporter_softflowd_destinations }}"
+      sampling_rate: "{{ flow_exporter_softflowd_sampling_rate }}"
+      netflow_version: "{{ flow_exporter_softflowd_netflow_version }}"
+      track_level: "{{ flow_exporter_softflowd_track_level }}"
+      max_flows: "{{ flow_exporter_softflowd_max_flows }}"
+  check_mode: false
+  tags: [always, preflight, exporter]

@@ -1,0 +1,58 @@
+---
+# The defaults of the capacity protection of the collector.
+#
+# The role watches the utilization of the data filesystem and protects the
+# laboratory against a full filesystem.
+#
+# The thresholds are declared in the order in which they are crossed:
+#
+#   * the **warning** threshold at 70 %: the operator is told that the
+#     filesystem is filling up and that the retention will start to expire
+#     files earlier than the target;
+#   * the **critical** threshold at 80 %: the situation is an incident and
+#     the operator is told that the ingestion is at risk;
+#   * the **suspension** threshold: the pilot ingestion is suspended, so
+#     that the filesystem cannot fill up completely. The suspension stops the
+#     *receivers*, not the exporters, and it never deletes an archive that is
+#     newer than the retention target.
+#
+# The suspension is the last line of defence. It exists because the
+# seven-day retention does **not** fit on the provisioned 128 GiB disk, and
+# the laboratory must fail in a controlled way instead of filling the
+# filesystem.
+
+# The filesystem that is watched.
+flow_collector_observability_capacity_mount_point: /srv/flow-data
+
+# The warning threshold, in per cent of the filesystem.
+flow_collector_observability_capacity_warning_percent: 70
+
+# The critical threshold, in per cent of the filesystem.
+flow_collector_observability_capacity_critical_percent: 80
+
+# The suspension threshold, in per cent of the filesystem. It is above the
+# critical threshold, so that the operator has a window in which the
+# critical alarm is visible before the ingestion is suspended.
+flow_collector_observability_capacity_suspend_percent: 85
+
+# The minimum free space that the filesystem has to keep, in bytes. It is a
+# second, independent guard: a filesystem whose free space falls below it is
+# suspended even when its *percentage* is below the threshold, which happens
+# on a filesystem that is small enough for the percentage to be misleading.
+flow_collector_observability_capacity_minimum_free_bytes: 10737418240
+
+# The units that the timer uses.
+flow_collector_observability_capacity_timer_name: flow-collector-capacity.timer
+flow_collector_observability_capacity_service_name: flow-collector-capacity.service
+
+# The unit that suspends the pilot ingestion. The suspension stops the
+# receivers of the laboratory; the exporters keep running and keep sending,
+# so that the receivers catch up when the suspension is lifted.
+flow_collector_observability_capacity_suspend_units:
+  - nfcapd-flow-archive.service
+  - akvorado-stack.service
+
+# The state file that records the last decision of the watcher. The state
+# makes the watcher idempotent: a repeated run does not restart a service
+# that is already suspended.
+flow_collector_observability_capacity_state_file: /srv/flow-data/.capacity-state

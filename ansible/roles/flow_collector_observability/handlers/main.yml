@@ -1,0 +1,9 @@
+---
+# The handlers of the capacity protection.
+
+- name: Restart the capacity guard
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_observability_capacity_timer_name }}"
+    state: restarted
+    daemon_reload: true
+  failed_when: false

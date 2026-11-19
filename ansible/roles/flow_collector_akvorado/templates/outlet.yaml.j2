@@ -1,0 +1,62 @@
+---
+# The outlet configuration of the analytics path.
+#
+# The metadata provider of the upstream configuration is replaced by the
+# **static** provider, which carries the declared exporter and interface
+# metadata of the laboratory. The SNMP provider of the upstream file is not
+# installed: the exporters of the laboratory are static, and a network
+# request to every exporter would be an unnecessary exposure.
+
+geoip:
+  optional: true
+  asn-database:
+    - /usr/share/GeoIP/asn.mmdb
+  geo-database:
+    - /usr/share/GeoIP/country.mmdb
+
+metadata:
+  providers:
+    # The static provider carries the exporter identity and the interface
+    # metadata of every exporter of the laboratory. Each exporter is declared
+    # with its own /32, so that no exporter inherits the metadata of another
+    # one.
+    - type: static
+      exporters:
+{% for exporter in flow_collector_akvorado_exporters %}
+        {{ exporter.address }}/32:
+          name: {{ exporter.name }}
+          default:
+            name: {{ exporter.interface_name }}
+            description: {{ exporter.interface_description | quote }}
+            speed: 1000
+          ifindexes:
+            {{ exporter.interface_index }}:
+              name: {{ exporter.interface_name }}
+              description: {{ exporter.interface_description | quote }}
+              speed: 1000
+{% endfor %}
+
+networks:
+  networks:
+    # The internal networks of the laboratory. They are declared explicitly,
+    # so that the console can separate the traffic of the laboratory from
+    # the traffic that crosses the boundary of the network.
+{% for network in flow_collector_akvorado_internal_networks %}
+    {{ network.cidr }}:
+      name: {{ network.name }}
+      role: {{ network.role }}
+      tenant: {{ network.tenant }}
+{% endfor %}
+  network-sources: []
+
+core:
+  exporter-classifiers:
+    # The exporters of the laboratory are classified by their name, which is
+    # the static identity that the metadata provider carries.
+    - ClassifySiteRegex(Exporter.Name, "^(?P<site>ubuntu-inference-01|ubuntu-flow-collector-01|pve)$", "$site")
+    - ClassifyTenant("laboratory")
+    - ClassifyRole("internal")
+  interface-classifiers:
+    # Every interface of the laboratory is internal. The laboratory observes
+    # a single, private segment, and nothing of it is an external boundary.
+    - ClassifyInternal()

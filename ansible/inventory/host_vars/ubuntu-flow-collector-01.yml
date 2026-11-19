@@ -1,0 +1,26 @@
+---
+# The exporter settings of the collector guest (VM 201).
+#
+# The collector observes itself, so that the self-observation of the
+# laboratory is recorded by both collection paths. The capture filter
+# excludes the flow export traffic towards the collector itself, so the
+# exporter does not observe and re-export its own datagrams: without that
+# exclusion the self-observation would be an unbounded feedback loop.
+#
+# The interface and its index were read from the live guest on 2026-11-19:
+#
+#   $ ip -br link show eth0
+#   eth0  UP  bc:24:11:91:c5:8a <BROADCAST,MULTICAST,UP,LOWER_UP>
+#   $ ip -br address show eth0
+#   eth0  UP  192.168.50.69/24
+flow_exporter_softflowd_exporter_name: ubuntu-flow-collector-01
+flow_exporter_softflowd_exporter_address: 192.168.50.69
+flow_exporter_softflowd_interface: eth0
+flow_exporter_softflowd_interface_index: 2
+flow_exporter_softflowd_destinations:
+  - host: 192.168.50.69
+    port: 9995
+    purpose: "Archive path (nfcapd)"
+  - host: 192.168.50.69
+    port: 2055
+    purpose: "Analytics path (Akvorado)"

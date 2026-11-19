@@ -1,0 +1,57 @@
+---
+# The defaults of the flow collector preflight role.
+#
+# The role proves the identity of the guest *before* any mutating task runs.
+# It is the P0 correction of ACT-NETFLOW-LAB-01: the identity checks used to
+# live inside `flow_collector_base`, which runs *after* `flow_collector_storage`.
+# A wrong guest therefore reached the storage role, which formats a disk.
+#
+# The facts that the role verifies are declared here and nowhere else, so the
+# preflight and the mutating roles read one source of truth.
+
+# The hostname that the collector must carry.
+flow_collector_preflight_expected_hostname: ubuntu-flow-collector-01
+
+# The machine ID that the collector must carry. It is the SMBIOS UUID that
+# Proxmox assigned to VM 201, and it is what `/etc/machine-id` in the guest
+# contains. It proves the identity of the *guest*, not only its name.
+flow_collector_preflight_expected_machine_id: ""
+
+# The operating system and the architecture of the collector.
+flow_collector_preflight_expected_os: Ubuntu
+flow_collector_preflight_expected_os_version: "24.04"
+flow_collector_preflight_expected_architecture: x86_64
+
+# The CPU capability that the flow-processing path needs. nfdump compresses
+# and ClickHouse encodes its columns with vectorised code, and the upstream
+# documentation of ClickHouse requires x86-64-v3 (AVX2) on AMD64.
+flow_collector_preflight_required_cpu_flag: avx2
+
+# The number of vCPU and the memory that the collector is declared with.
+flow_collector_preflight_expected_vcpus: 6
+flow_collector_preflight_expected_ram_mib: 16384
+# The guest kernel reserves a part of the physical memory, so the observable
+# `MemTotal` is slightly below the declared allocation. A tolerance of five
+# per cent covers that reservation.
+flow_collector_preflight_ram_tolerance_percent: 5
+
+# The identity of the intended data disk. The serial is the stable
+# identifier that OpenTofu sets on the disk; the device name inside the guest
+# is a function of the virtio enumeration order and is never assumed.
+flow_collector_preflight_data_disk_serial: flow-collector-data
+flow_collector_preflight_data_disk_size_gb: 128
+flow_collector_preflight_data_disk_size_tolerance_percent: 5
+
+# The filesystem of the data disk and the mount point of it.
+flow_collector_preflight_data_disk_filesystem: ext4
+flow_collector_preflight_data_disk_mount_point: /srv/flow-data
+
+# The filesystem UUID that the data disk must carry. The mount is persisted
+# by the UUID, so a disk with a different UUID is not the disk that the
+# deployment manages. The value is read from `/etc/fstab` when it is empty,
+# which is the case on a freshly provisioned guest.
+flow_collector_preflight_data_disk_uuid: ""
+
+# The root filesystem of the guest. The data disk must never be the root
+# disk, and the collector must never write its flow data onto it.
+flow_collector_preflight_expected_root_fstype: ext4

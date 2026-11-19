@@ -1,0 +1,20 @@
+---
+# Stage of the NetFlow laboratory exporter: proxmox.
+#
+# The play targets one stage of the exporter deployment. The stages are
+# separate decisions, and a stage that fails stops the deployment before
+# the next stage begins.
+#
+# The role verifies the identity of the host and of its interface against
+# the approved inventory before it installs anything, and it validates the
+# command line of the exporter before it activates it.
+- name: Install the NetFlow laboratory exporter (proxmox)
+  hosts: flow_exporter_proxmox
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    flow_exporter_target_group: flow_exporter_proxmox
+  roles:
+    - role: flow_exporter_softflowd

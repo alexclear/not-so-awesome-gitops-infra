@@ -1,0 +1,35 @@
+---
+# The application stack of the NetFlow laboratory collector.
+#
+# The play targets the `flow_collectors` group only. It installs the two
+# independent collection paths, the security policy of the collector and the
+# capacity protection of the data disk.
+#
+# The roles are ordered so that the identity of the guest is proven before
+# anything mutating happens:
+#
+#   1. `flow_collector_preflight` proves the identity of the guest and
+#      records the authoritative result of the current run.
+#   2. `flow_collector_storage` and `flow_collector_base` are **not** run
+#      here: they are the bootstrap of the collector and they already ran in
+#      ACT-NETFLOW-LAB-01. The stack requires that the data filesystem is
+#      mounted, and the preflight proves that it is.
+#   3. `flow_collector_nfdump` installs the independent archive path.
+#   4. `flow_collector_akvorado` installs the analytics path.
+#   5. `flow_collector_security` installs the firewall policy.
+#   6. `flow_collector_observability` installs the capacity guard.
+#
+# Every mutating role begins with the gate that requires the authoritative
+# preflight result of the current run, so the preflight cannot be bypassed.
+- name: Install the application stack of the NetFlow laboratory collector
+  hosts: flow_collectors
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_collector_preflight
+    - role: flow_collector_nfdump
+    - role: flow_collector_akvorado
+    - role: flow_collector_security
+    - role: flow_collector_observability

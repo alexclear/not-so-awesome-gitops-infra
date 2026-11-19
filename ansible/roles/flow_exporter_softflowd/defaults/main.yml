@@ -1,0 +1,134 @@
+---
+# The defaults of the softflowd exporter role.
+#
+# One role manages every exporter of the laboratory, with per-host settings.
+# The settings of a host are declared in the host variables of the
+# inventory; the role declares only the settings that are the same everywhere.
+#
+# The command line is the one of the **installed** `softflowd` version, which
+# the role verifies against the running binary:
+#
+#   -i [if_ndx:]iface  the interface to observe, with its explicit index
+#   -N                  do not put the interface into promiscuous mode
+#   -T full             full flow tracking (5-tuple plus protocol)
+#   -v 9                NetFlow v9
+#   -n host:port        the destinations, comma separated
+#   -e address          the exporter address that is declared in the records
+#   -s 1                the sampling rate: every packet is accounted for
+#   -m N                the maximum number of tracked flows
+#   -t name=seconds     the expiry timeouts
+#   -p pidfile          the PID file
+#   -c ctlsock          the control socket
+#   -B size             the libpcap buffer size
+#
+# The two destinations are **complete and independent**: the `-n` option
+# carries both, comma separated, and the load-balancing option `-l` is
+# never used. Every destination therefore receives every flow.
+
+# The package that provides the exporter.
+flow_exporter_softflowd_package: softflowd
+
+# The NetFlow version that the exporter speaks.
+flow_exporter_softflowd_netflow_version: 9
+
+# The tracking level. `full` tracks the source and the destination address,
+# the source and the destination port and the protocol.
+flow_exporter_softflowd_track_level: full
+
+# The sampling rate. A factor of 1 means that every packet is accounted for.
+flow_exporter_softflowd_sampling_rate: 1
+
+# The maximum number of flows that the exporter tracks at the same time.
+flow_exporter_softflowd_max_flows: 65536
+
+# The expiry timeouts of the exporter. The general timeout expires a
+# quiescent flow; the expiry interval groups the expired flows into one
+# export datagram.
+flow_exporter_softflowd_timeout_general: 60s
+flow_exporter_softflowd_timeout_tcp: 120s
+flow_exporter_softflowd_timeout_udp: 60s
+flow_exporter_softflowd_timeout_maxlife: 1800s
+flow_exporter_softflowd_timeout_expint: 5s
+
+# The libpcap buffer size of the exporter, in bytes. A larger buffer absorbs
+# a burst of traffic without dropping packets.
+flow_exporter_softflowd_pcap_buffer_bytes: 4194304
+
+# The service identity of the exporter. The exporter never runs as root: it
+# observes an interface and it sends datagrams, and nothing else.
+flow_exporter_softflowd_user: flow
+flow_exporter_softflowd_group: flow
+
+# The unit of the exporter. One unit per host, because one host observes one
+# interface.
+flow_exporter_softflowd_service_name: softflowd
+
+# The PID file and the control socket of the exporter.
+flow_exporter_softflowd_pid_file: /run/softflowd/softflowd.pid
+flow_exporter_softflowd_control_socket: /run/softflowd/softflowd.ctl
+
+# The chroot directory of the exporter.
+#
+# softflowd 1.1.0 daemonises itself and changes its working directory into
+# a chroot directory that is compiled into the binary. The directory has to
+# exist and has to belong to the service account, otherwise the daemonised
+# child exits with "Unable to chdir to chroot directory" and the unit
+# fails. The directory is created by the unit before the exporter starts.
+flow_exporter_softflowd_chroot_directory: /run/softflowd/chroot
+
+# The runtime directory of the exporter, which holds the PID file, the
+# control socket and the chroot directory.
+flow_exporter_softflowd_runtime_directory: /run/softflowd
+
+# The directory that the *validation* of the configuration uses. The
+# validation runs outside of systemd, where the runtime directory of the
+# unit may not exist, because systemd removes it when the unit stops.
+flow_exporter_softflowd_validation_directory: /run/softflowd-validation
+
+# The bound on the resource consumption of the exporter. The exporter is a
+# passive observer; its own resource use has to stay bounded so that it
+# cannot disturb the workload of the host that it observes.
+flow_exporter_softflowd_memory_max_bytes: 536870912
+flow_exporter_softflowd_cpu_quota_percent: 50
+
+# The capture filter that excludes the flow export traffic itself.
+#
+# Without it, the exporter observes its own NetFlow datagrams and exports
+# them, which creates an unbounded feedback loop: every exported flow
+# produces a new flow that is exported again. The filter excludes the UDP
+# traffic towards the collector endpoints.
+flow_exporter_softflowd_capture_filter: >-
+  not (udp and (dst host {{ flow_exporter_softflowd_capture_filter_hosts | join(' or dst host ') }}))
+
+# The hosts whose NetFlow traffic is excluded from the capture.
+flow_exporter_softflowd_capture_filter_hosts:
+  - 192.168.50.69
+
+# The destinations of the export. They are declared per host, because the
+# collector address is the same but the exporter identity is not.
+#
+# The list has to carry **two complete and independent** destinations: the
+# archive path and the analytics path. A single destination would make the
+# archive and the analytics two views of one pipeline, and the failure of one
+# receiver would stop the other.
+flow_exporter_softflowd_destinations: []
+
+# The identity of the exporter. It is the address that the exporter declares
+# in the records, and it has to be the address that the collector sees.
+flow_exporter_softflowd_exporter_address: ""
+
+# The interface that the exporter observes. The name and the index are both
+# explicit: the role verifies them against the live facts of the host
+# before the exporter is started.
+flow_exporter_softflowd_interface: ""
+flow_exporter_softflowd_interface_index: ""
+
+# The name that the exporter reports in the collector. It is the static
+# identity of the exporter, and it is recorded in the repository.
+flow_exporter_softflowd_exporter_name: ""
+
+# The duration of the configuration validation. The validation runs the
+# exporter in its foreground mode and stops it after this many seconds. A
+# validation that runs longer than this has accepted the configuration: the
+# exporter does not exit on its own, so the timeout is the expected result.
+flow_exporter_softflowd_validation_seconds: 10

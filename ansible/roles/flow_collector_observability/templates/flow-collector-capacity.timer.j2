@@ -1,0 +1,14 @@
+[Unit]
+Description=Watch the data filesystem of the NetFlow laboratory collector
+
+[Timer]
+# The guard runs every minute. The filesystem of a collector that ingests
+# flow records can fill up quickly, and the suspension has to happen before
+# the filesystem is full, not after it.
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit={{ flow_collector_observability_capacity_service_name }}
+
+[Install]
+WantedBy=timers.target

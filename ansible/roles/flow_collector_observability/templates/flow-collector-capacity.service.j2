@@ -1,0 +1,28 @@
+[Unit]
+Description=Capacity guard of the NetFlow laboratory collector
+Documentation=man:nfexpire(1)
+# The guard watches the data filesystem. It runs even when the receivers are
+# suspended, so it must not depend on them.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/flow-capacity-guard \
+    --mount-point {{ flow_collector_observability_capacity_mount_point }} \
+    --warning-percent {{ flow_collector_observability_capacity_warning_percent }} \
+    --critical-percent {{ flow_collector_observability_capacity_critical_percent }} \
+    --suspend-percent {{ flow_collector_observability_capacity_suspend_percent }} \
+    --minimum-free-bytes {{ flow_collector_observability_capacity_minimum_free_bytes }} \
+    --state-file {{ flow_collector_observability_capacity_state_file }} \
+{% for unit in flow_collector_observability_capacity_suspend_units %}
+    --suspend-unit {{ unit }} \
+{% endfor %}
+    ; true
+# The guard reports a critical condition through its exit status and through
+# the journal. A critical condition is not a failed unit: the guard has done
+# its job when it suspends the ingestion.
+SuccessExitStatus=0 3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ flow_collector_observability_capacity_mount_point }} {{ flow_collector_observability_capacity_state_file | dirname }}

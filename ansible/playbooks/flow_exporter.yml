@@ -1,0 +1,30 @@
+---
+# The exporters of the NetFlow laboratory.
+#
+# The play installs and activates the `softflowd` agent on the hosts of the
+# `flow_exporters` group. The three stages of the deployment are separate
+# playbooks, because the stages are separate decisions:
+#
+#   * `flow_exporter_inference.yml` — the inference guest. The host runs the
+#     protected PolyStrata workload, so the exporter is installed, validated
+#     and only then activated, and the workload is verified before and after.
+#   * `flow_exporter_collector.yml` — the collector guest. It is enabled only
+#     after the inference stage has succeeded.
+#   * `flow_exporter_proxmox.yml` — the Proxmox host. It is the highest-risk
+#     exporter, and it requires an explicit host identity check and an
+#     acceptable package-install simulation before the installation.
+#
+# This playbook is the *staged* variant: it takes the group of the stage as
+# a variable, so that the three stages run through the same role and the
+# same checks.
+#
+# The role itself never starts an exporter whose interface identity or whose
+# collector endpoint differs from the approved inventory.
+- name: Install the NetFlow laboratory exporter on one stage
+  hosts: "{{ flow_exporter_target_group | default('flow_exporters') }}"
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_exporter_softflowd

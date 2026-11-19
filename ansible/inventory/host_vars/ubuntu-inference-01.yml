@@ -1,0 +1,28 @@
+---
+# The exporter settings of the inference guest (VM 200).
+#
+# The host runs the PolyStrata inference service, so the exporter observes
+# it and must not disturb it. The sampling rate is 1 (every packet), the
+# tracking level is `full`, and the capture filter excludes the flow export
+# traffic itself.
+#
+# The interface and its index were read from the live guest on 2026-11-19:
+#
+#   $ ip -br link show eth0
+#   eth0  UP  bc:24:11:01:2c:e8 <BROADCAST,MULTICAST,UP,LOWER_UP>
+#   $ ip -br address show eth0
+#   eth0  UP  192.168.50.239/24
+#
+# The exporter address is the address of the guest, and it is the address
+# that the collector observes as the source of the NetFlow datagrams.
+flow_exporter_softflowd_exporter_name: ubuntu-inference-01
+flow_exporter_softflowd_exporter_address: 192.168.50.239
+flow_exporter_softflowd_interface: eth0
+flow_exporter_softflowd_interface_index: 2
+flow_exporter_softflowd_destinations:
+  - host: 192.168.50.69
+    port: 9995
+    purpose: "Archive path (nfcapd)"
+  - host: 192.168.50.69
+    port: 2055
+    purpose: "Analytics path (Akvorado)"

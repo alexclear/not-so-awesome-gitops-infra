@@ -1,0 +1,102 @@
+---
+# The capacity protection and the observability of the NetFlow laboratory
+# collector.
+#
+# The role installs the capacity guard, its systemd units and the timer that
+# runs it, and it installs the metrics collection that observes the disk
+# consumers of the laboratory separately.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Install the capacity guard
+  ansible.builtin.copy:
+    src: flow_capacity_guard.py
+    dest: /usr/local/sbin/flow-capacity-guard
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart the capacity guard
+  tags: [observability]
+
+- name: Install the unit of the capacity guard
+  ansible.builtin.template:
+    src: flow-collector-capacity.service.j2
+    dest: "/etc/systemd/system/{{ flow_collector_observability_capacity_service_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the capacity guard
+  tags: [observability]
+
+- name: Install the timer of the capacity guard
+  ansible.builtin.template:
+    src: flow-collector-capacity.timer.j2
+    dest: "/etc/systemd/system/{{ flow_collector_observability_capacity_timer_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the capacity guard
+  tags: [observability]
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd:
+    daemon_reload: true
+  tags: [observability]
+
+- name: Enable the timer of the capacity guard
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_observability_capacity_timer_name }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  tags: [observability]
+
+- name: Run the capacity guard once in the dry-run mode
+  ansible.builtin.command:
+    cmd: >-
+      /usr/local/sbin/flow-capacity-guard
+      --mount-point {{ flow_collector_observability_capacity_mount_point }}
+      --warning-percent {{ flow_collector_observability_capacity_warning_percent }}
+      --critical-percent {{ flow_collector_observability_capacity_critical_percent }}
+      --suspend-percent {{ flow_collector_observability_capacity_suspend_percent }}
+      --minimum-free-bytes {{ flow_collector_observability_capacity_minimum_free_bytes }}
+      --state-file {{ flow_collector_observability_capacity_state_file }}
+      --dry-run
+  changed_when: false
+  check_mode: false
+  register: flow_collector_observability_capacity_dry_run
+  tags: [observability]
+
+- name: Read the disk usage of the consumers of the data disk
+  ansible.builtin.command:
+    cmd: "du -sb {{ item }}"
+  loop:
+    - "{{ flow_collector_nfdump_directory }}"
+    - "{{ flow_collector_akvorado_kafka_dir }}"
+    - "{{ flow_collector_akvorado_clickhouse_dir }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_observability_capacity_consumers
+  failed_when: false
+  tags: [observability]
+
+- name: Record the observed disk consumers of the data disk
+  ansible.builtin.set_fact:
+    flow_collector_observability_capacity_consumer_sizes: >-
+      {{ dict(flow_collector_observability_capacity_consumers.results
+               | default([])
+               | map(attribute='item')
+               | zip(
+                   flow_collector_observability_capacity_consumers.results
+                   | default([])
+                   | map(attribute='stdout')
+                   | map('regex_replace', '^\s*(\d+).*$', '\1'))
+                 ) }}
+  check_mode: false
+  tags: [observability]

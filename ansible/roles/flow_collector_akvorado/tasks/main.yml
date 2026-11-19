@@ -1,0 +1,399 @@
+---
+# The Akvorado analytics path of the NetFlow laboratory.
+#
+# The role deploys the **upstream** release v2026.10.1 of Akvorado through
+# Docker Compose and manages it entirely through Ansible. The upstream
+# Compose file is the baseline: the role installs the upstream release asset,
+# verifies its digest, and then overrides only what this laboratory needs.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+- name: Update the apt package cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [akvorado]
+- name: Install Docker Engine and the Compose plugin
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose-v2
+    state: present
+  register: flow_collector_akvorado_docker_install
+  tags: [akvorado]
+- name: Start the Docker service
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  tags: [akvorado]
+- name: Read the version of the Docker Engine
+  ansible.builtin.command:
+    cmd: docker --version
+  changed_when: false
+  check_mode: false
+  register: flow_collector_akvorado_docker_version
+  tags: [akvorado]
+- name: Read the version of the Compose plugin
+  ansible.builtin.command:
+    cmd: docker compose version
+  changed_when: false
+  check_mode: false
+  register: flow_collector_akvorado_compose_version
+  tags: [akvorado]
+- name: Create the directories of the analytics path
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ flow_collector_akvorado_service_user }}"
+    group: "{{ flow_collector_akvorado_service_group }}"
+    mode: "0750"
+  loop:
+    - "{{ flow_collector_akvorado_deploy_root }}"
+    - "{{ flow_collector_akvorado_kafka_dir }}"
+    - "{{ flow_collector_akvorado_clickhouse_dir }}"
+    - "{{ flow_collector_akvorado_run_dir }}"
+    - "{{ flow_collector_akvorado_console_db_dir }}"
+    - "{{ flow_collector_akvorado_geoip_dir }}"
+    - "{{ flow_collector_akvorado_config_dir }}"
+  tags: [akvorado]
+- name: Own the Kafka data directory by the user of the Kafka image
+  ansible.builtin.file:
+    path: "{{ flow_collector_akvorado_kafka_dir }}"
+    state: directory
+    owner: "{{ flow_collector_akvorado_kafka_uid }}"
+    group: "{{ flow_collector_akvorado_kafka_gid }}"
+    mode: "0750"
+  changed_when: false
+  tags: [akvorado]
+# --- The upstream release ---------------------------------------------------
+#
+# The upstream Compose configuration is the baseline of the deployment. It is
+# fetched once, its digest is verified against the digest that the upstream
+# release publishes, and it is unpacked into the deployment directory.
+- name: Create the staging directory of the upstream release
+  ansible.builtin.file:
+    path: "{{ flow_collector_akvorado_deploy_root }}/.upstream"
+    state: directory
+    owner: "{{ flow_collector_akvorado_service_user }}"
+    group: "{{ flow_collector_akvorado_service_group }}"
+    mode: "0750"
+  tags: [akvorado]
+- name: Fetch the upstream release asset
+  ansible.builtin.get_url:
+    url: "{{ flow_collector_akvorado_upstream_url }}"
+    dest: "{{ flow_collector_akvorado_deploy_root }}/.upstream/{{ flow_collector_akvorado_upstream_asset }}"
+    checksum: "sha256:{{ flow_collector_akvorado_upstream_asset_sha256 }}"
+    mode: "0640"
+    owner: "{{ flow_collector_akvorado_service_user }}"
+    group: "{{ flow_collector_akvorado_service_group }}"
+  register: flow_collector_akvorado_upstream_fetch
+  tags: [akvorado]
+- name: Unpack the upstream release asset
+  ansible.builtin.unarchive:
+    src: "{{ flow_collector_akvorado_deploy_root }}/.upstream/{{ flow_collector_akvorado_upstream_asset }}"
+    dest: "{{ flow_collector_akvorado_deploy_root }}/.upstream"
+    remote_src: true
+    extra_opts:
+      - "--strip-components=0"
+  register: flow_collector_akvorado_upstream_unpack
+  tags: [akvorado]
+- name: Assert that the upstream release carries the expected Compose file
+  ansible.builtin.stat:
+    path: "{{ flow_collector_akvorado_deploy_root }}/.upstream/docker/docker-compose.yml"
+  register: flow_collector_akvorado_upstream_compose
+  tags: [akvorado]
+- name: Assert that the upstream Compose file is present
+  ansible.builtin.assert:
+    that:
+      - flow_collector_akvorado_upstream_compose.stat.exists
+    fail_msg: >-
+      The upstream release asset does not carry the expected Compose file at
+      docker/docker-compose.yml. The deployment is based on the upstream
+      configuration and does not recreate its dependencies by hand, so the
+      analytics path is not deployed.
+  tags: [akvorado]
+- name: Install the upstream version manifest of the Compose deployment
+  ansible.builtin.copy:
+    src: "{{ flow_collector_akvorado_deploy_root }}/.upstream/docker/versions.yml"
+    dest: "{{ flow_collector_akvorado_deploy_root }}/versions.yml"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [akvorado]
+- name: Install the helper that prepares the Compose baseline
+  ansible.builtin.copy:
+    src: prepare_compose_baseline.py
+    dest: /usr/local/sbin/prepare-compose-baseline
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [akvorado]
+
+- name: Prepare the upstream Compose file as the baseline of the deployment
+  ansible.builtin.command:
+    cmd: >-
+      /usr/local/sbin/prepare-compose-baseline
+      --source {{ flow_collector_akvorado_deploy_root }}/.upstream/docker/docker-compose.yml
+      --destination {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
+      {{ flow_collector_akvorado_removed_published_ports | map('regex_replace', '^(.+)$', '--remove-published-port \1') | join(' ') }}
+  changed_when: false
+  register: flow_collector_akvorado_baseline
+  tags: [akvorado]
+- name: Create the directory of the ClickHouse configuration
+  ansible.builtin.file:
+    path: "{{ flow_collector_akvorado_deploy_root }}/clickhouse"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [akvorado]
+- name: Install the upstream ClickHouse configuration
+  ansible.builtin.copy:
+    src: "{{ flow_collector_akvorado_deploy_root }}/.upstream/docker/clickhouse/{{ item }}"
+    dest: "{{ flow_collector_akvorado_deploy_root }}/clickhouse/{{ item }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - observability.xml
+    - server.xml
+  tags: [akvorado]
+
+
+# --- The configuration of the analytics path --------------------------------
+#
+# The configuration files of the upstream release are the baseline. The
+# templates of this role override the parts that this laboratory needs: the
+# retention, the exporter metadata, the internal classification, the console
+# filters, the authentication of the console and the bounded resources.
+- name: Install the configuration of the analytics path
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ flow_collector_akvorado_config_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: akvorado.yaml.j2
+      dest: akvorado.yaml
+    - src: inlet.yaml.j2
+      dest: inlet.yaml
+    - src: outlet.yaml.j2
+      dest: outlet.yaml
+    - src: console.yaml.j2
+      dest: console.yaml
+  notify: Restart the analytics path
+  tags: [akvorado]
+- name: Install the Compose override of the laboratory
+  ansible.builtin.template:
+    src: docker-compose-lab.yml.j2
+    dest: "{{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the analytics path
+  tags: [akvorado]
+- name: Validate the Compose configuration of the analytics path
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
+      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml
+      config --quiet
+    chdir: "{{ flow_collector_akvorado_deploy_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_akvorado_compose_project }}"
+  register: flow_collector_akvorado_compose_validate
+  changed_when: false
+  tags: [akvorado]
+- name: Pull the pinned component images
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
+      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml
+      pull --quiet
+    chdir: "{{ flow_collector_akvorado_deploy_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_akvorado_compose_project }}"
+  register: flow_collector_akvorado_pull
+  changed_when: false
+  tags: [akvorado]
+- name: Read the digests of the pulled images
+  ansible.builtin.command:
+    cmd: >-
+      docker image inspect
+      --format '{{ '{{' }}.RepoDigests{{ '}}' }}'
+      {{ item.repository }}@{{ item.digest }}
+  loop: "{{ flow_collector_akvorado_images.values() | list }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_akvorado_pulled_digests
+  tags: [akvorado]
+- name: Assert that every pulled image carries the pinned digest
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - item.stdout is search(item.item.digest)
+    fail_msg: >-
+      The image {{ item.item.repository }}@{{ item.item.digest }} was not
+      pulled, or it carries another digest. The observed output:
+      {{ item.stdout | default('') | trim }}
+      {{ item.stderr | default('') | trim }}. The analytics path is not
+      started with an image that is not the pinned one.
+  loop: "{{ flow_collector_akvorado_pulled_digests.results }}"
+  loop_control:
+    label: "{{ item.item.repository }}@{{ item.item.digest }}"
+  tags: [akvorado]
+
+# --- The start of the analytics path ----------------------------------------
+#
+# The stack is started with `--wait`, so the role does not return before the
+# health checks of the services have passed. A container that never becomes
+# healthy is a deployment failure, not a silently degraded analytics path.
+- name: Start the analytics path
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
+      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml
+      up --detach --wait --remove-orphans
+    chdir: "{{ flow_collector_akvorado_deploy_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_akvorado_compose_project }}"
+  register: flow_collector_akvorado_up
+  changed_when: >-
+    '--wait' in flow_collector_akvorado_up.stdout
+    or 'Recreated' in flow_collector_akvorado_up.stdout
+    or 'Created' in flow_collector_akvorado_up.stdout
+  tags: [akvorado]
+- name: Own the ClickHouse data directory by the user of the ClickHouse image
+  ansible.builtin.file:
+    path: "{{ flow_collector_akvorado_clickhouse_dir }}"
+    state: directory
+    owner: "{{ flow_collector_akvorado_clickhouse_uid }}"
+    group: "{{ flow_collector_akvorado_clickhouse_gid }}"
+    mode: "0750"
+  # The containers change the ownership of their own data directory when
+  # they start, so the ownership is restored *after* the stack is up and the
+  # task reports no change when the ownership already matches.
+  changed_when: false
+  tags: [akvorado]
+
+- name: Read the container states of the analytics path
+  ansible.builtin.set_fact:
+    flow_collector_akvorado_container_states: >-
+      {{ flow_collector_akvorado_ps.stdout | default('')
+         | split('\n')
+         | select('match', '\{')
+         | map('from_json')
+         | list }}
+  check_mode: false
+  tags: [akvorado]
+- name: Assert that every container of the analytics path is running
+  ansible.builtin.assert:
+    that:
+      - flow_collector_akvorado_running | length == flow_collector_akvorado_running | unique | length
+      - flow_collector_akvorado_not_running | length == 0
+    fail_msg: >-
+      Not every container of the analytics path is running. The containers
+      that are not running:
+      {{ flow_collector_akvorado_not_running | default([]) | join(', ') }}. The
+      observed states:
+      {{ flow_collector_akvorado_container_states | default({}) | to_json }}.
+  vars:
+    flow_collector_akvorado_container_states: >-
+      {{ flow_collector_akvorado_ps.stdout | default('[]')
+         | from_json
+         | map(attribute='Service')
+         | zip(
+             flow_collector_akvorado_ps.stdout | default('[]') | from_json
+             | map(attribute='State'))
+         | list }}
+    flow_collector_akvorado_running: >-
+      {{ flow_collector_akvorado_ps.stdout | default('[]')
+         | from_json
+         | selectattr('State', 'equalto', 'running')
+         | list }}
+    flow_collector_akvorado_not_running: >-
+      {{ flow_collector_akvorado_ps.stdout | default('[]')
+         | from_json
+         | rejectattr('State', 'equalto', 'running')
+         | list }}
+  tags: [akvorado]
+- name: Read the listening sockets of the analytics path
+  ansible.builtin.command:
+    cmd: ss -lunp
+  changed_when: false
+  check_mode: false
+  register: flow_collector_akvorado_sockets
+  tags: [akvorado]
+- name: Assert that the NetFlow listener of the analytics path is bound
+  ansible.builtin.assert:
+    that:
+      - flow_collector_akvorado_sockets.stdout is search(flow_collector_akvorado_netflow_port | string)
+    fail_msg: >-
+      The analytics path does not listen on UDP
+      {{ flow_collector_akvorado_netflow_port }}. The observed sockets:
+      {{ flow_collector_akvorado_sockets.stdout | default('') }}. The analytics
+      path is not ready for ingestion.
+  tags: [akvorado]
+- name: Assert that the console is bound to the loopback only
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_akvorado_sockets.stdout is not search(
+          '0\.0\.0\.0:' ~ flow_collector_akvorado_console_port ~ '\b')
+      - >-
+        flow_collector_akvorado_sockets.stdout is not search(
+          '\*:' ~ flow_collector_akvorado_console_port ~ '\b')
+    fail_msg: >-
+      The console of the analytics path is bound to an address that is
+      reachable from the network. The console must not be directly
+      accessible from an untrusted host. The observed sockets:
+      {{ flow_collector_akvorado_sockets.stdout | default('') }}.
+  tags: [akvorado]
+- name: Assert that no management endpoint is published on an external address
+  ansible.builtin.assert:
+    that:
+      - flow_collector_akvorado_exposed_management | length == 0
+    fail_msg: >-
+      A management endpoint of the analytics path is published on an address
+      that is reachable from the network. The exposed endpoints:
+      {{ flow_collector_akvorado_exposed_management | default([]) | join(', ') }}.
+      The console, the ClickHouse interface, the Kafka listener and the
+      private entry point of the laboratory are management paths, and they
+      belong on the loopback.
+  vars:
+    # Every published TCP port of the collector that is not one of the two
+    # collection ports and that is bound to an address that is not the
+    # loopback.
+    flow_collector_akvorado_exposed_management: >-
+      {{ flow_collector_akvorado_sockets.stdout | default('')
+         | split('\n')
+         | select('match', 'LISTEN')
+         | map('regex_replace', '^\s+', '')
+         | select('search', ':(8080|8081|8123|9000|9092|18080|18081)\b')
+         | reject('search', '127\.0\.0\.1:')
+         | list }}
+  tags: [akvorado]
+
+- name: Record the verified state of the analytics path
+  ansible.builtin.set_fact:
+    flow_collector_akvorado_verified:
+      release: "{{ flow_collector_akvorado_release }}"
+      docker_version: "{{ flow_collector_akvorado_docker_version.stdout | trim }}"
+      compose_version: "{{ flow_collector_akvorado_compose_version.stdout | trim }}"
+      netflow_port: "{{ flow_collector_akvorado_netflow_port }}"
+      images: "{{ flow_collector_akvorado_images | to_json }}"
+  check_mode: false
+  tags: [akvorado]

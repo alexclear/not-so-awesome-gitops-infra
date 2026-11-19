@@ -1,0 +1,25 @@
+[Unit]
+Description=NetFlow laboratory archive retention cleanup (nfexpire)
+Documentation=man:nfexpire(1)
+# The cleanup reads and removes archive files on the dedicated data disk.
+# It refuses to run when the data filesystem is not mounted, so it can never
+# operate on the operating system filesystem.
+RequiresMountsFor={{ flow_collector_data_root }}
+AssertPathIsMountPoint={{ flow_collector_data_root }}
+
+[Service]
+Type=oneshot
+User={{ flow_collector_nfdump_user }}
+Group={{ flow_collector_nfdump_group }}
+ExecStart=/usr/bin/nfexpire \
+    -e {{ flow_collector_nfdump_directory }} \
+    -t {{ flow_collector_nfdump_retention_spec }} \
+    -w {{ flow_collector_nfdump_expire_watermark_percent }} \
+    -T {{ flow_collector_nfdump_expire_max_runtime_seconds }}
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ flow_collector_nfdump_directory }}
+RestrictNamespaces=true
+LockPersonality=true

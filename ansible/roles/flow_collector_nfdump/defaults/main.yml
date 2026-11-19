@@ -1,0 +1,76 @@
+---
+# The defaults of the independent nfdump archive path.
+#
+# The role installs the Ubuntu-packaged nfdump and runs `nfcapd` as a
+# dedicated systemd service. The CLI syntax is the one of the *installed*
+# package, which the role verifies against the running binary instead of
+# assuming it:
+#
+#   nfcapd -p <port>            the UDP port to listen on
+#   nfcapd -w <flowdir>         the directory that holds the archive
+#   nfcapd -t <interval>        the rotation interval, in seconds
+#   nfcapd -y                   LZ4 compression of the archive files
+#   nfcapd -e                   expire the data at every rotation cycle
+#   nfcapd -I <ident>           the identity string of the archive
+#   nfcapd -P <pidfile>         the PID file
+#   nfcapd -D                   fork to the background
+#
+# The rotation interval of 300 seconds and the retention target of seven days
+# are the requirements of the laboratory. The retention is implemented with
+# `nfexpire`, which is the tool of the package for exactly this purpose; it
+# expires the files whose age exceeds the target and never touches a file
+# that is still inside the retention window.
+
+# The package that provides `nfcapd`, `nfdump` and `nfexpire`. The role
+# records the exact installed version and refuses to continue when the
+# installed version does not expose the CLI that the configuration uses.
+flow_collector_nfdump_package: nfdump
+
+# The port that the archive path listens on. It is the standard Cisco
+# NetFlow port and it is independent of the analytics path.
+flow_collector_nfdump_port: 9995
+
+# The directory that holds the archive, on the dedicated data disk.
+flow_collector_nfdump_directory: /srv/flow-data/nfcapd
+
+# The rotation interval of the archive files, in seconds.
+flow_collector_nfdump_rotation_seconds: 300
+
+# The retention target of the archive, in days.
+flow_collector_nfdump_retention_days: 7
+
+# The retention target expressed in the unit that `nfexpire` accepts.
+flow_collector_nfdump_retention_spec: 7d
+
+# The identity string that the archive carries. It is the name of the
+# collection path, not of an exporter: the archive keeps one file per
+# exporter, and the exporter is identified inside the file.
+flow_collector_nfdump_ident: flow-collector-archive
+
+# The service identity of the archive path. The service never runs as root.
+flow_collector_nfdump_user: flow
+flow_collector_nfdump_group: flow
+
+# The unit of the archive path.
+flow_collector_nfdump_service_name: nfcapd-flow-archive.service
+
+# The socket buffer of the receiver, in bytes. A larger buffer absorbs the
+# burst that a rotation produces without dropping datagrams.
+flow_collector_nfdump_socket_buffer_bytes: 8388608
+
+# The low-water mark that `nfexpire` uses. The tool expires the files when
+# the directory is above the watermark, and it never expires a file that is
+# inside the retention window.
+flow_collector_nfdump_expire_watermark_percent: 0
+
+# The maximum runtime of one `nfexpire` run, in seconds.
+flow_collector_nfdump_expire_max_runtime_seconds: 300
+
+# The systemd unit of the archive path. The unit declares the dependency on
+# the data mount, so the receiver never writes onto the operating system
+# filesystem when the data disk is absent.
+flow_collector_nfdump_unit_template: nfcapd-flow-archive.service.j2
+
+# The timer that runs the retention cleanup.
+flow_collector_nfdump_expire_timer_name: nfcapd-flow-archive-expire.timer
+flow_collector_nfdump_expire_service_name: nfcapd-flow-archive-expire.service

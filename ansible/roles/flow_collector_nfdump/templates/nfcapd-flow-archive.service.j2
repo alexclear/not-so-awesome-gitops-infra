@@ -1,0 +1,55 @@
+[Unit]
+Description=NetFlow laboratory independent archive path (nfcapd)
+Documentation=man:nfcapd(1)
+# The archive lives on the dedicated data disk. The unit therefore depends
+# on that mount explicitly:
+#
+#   RequiresMountsFor=  pulls the mount unit in and orders the service after
+#                       it, so the receiver never starts before the data
+#                       filesystem is mounted;
+#   AssertPathIsMountPoint= refuses the start when the path is an ordinary
+#                       directory, so a missing mount is a *visible startup
+#                       failure* and not a silent fallback to the root
+#                       filesystem.
+#
+# The archive must never be written onto the operating system filesystem.
+RequiresMountsFor={{ flow_collector_data_root }}
+AssertPathIsMountPoint={{ flow_collector_data_root }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+User={{ flow_collector_nfdump_user }}
+Group={{ flow_collector_nfdump_group }}
+PIDFile=/run/nfcapd/nfcapd.pid
+RuntimeDirectory=nfcapd
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/nfcapd -D \
+    -p {{ flow_collector_nfdump_port }} \
+    -w {{ flow_collector_nfdump_directory }} \
+    -t {{ flow_collector_nfdump_rotation_seconds }} \
+    -y \
+    -e \
+    -I {{ flow_collector_nfdump_ident }} \
+    -B {{ flow_collector_nfdump_socket_buffer_bytes }} \
+    -P /run/nfcapd/nfcapd.pid
+Restart=on-failure
+RestartSec=10
+# The receiver needs to bind an unprivileged port and nothing else.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ flow_collector_nfdump_directory }} /run/nfcapd
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

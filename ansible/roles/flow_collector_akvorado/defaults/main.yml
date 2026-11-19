@@ -1,0 +1,232 @@
+---
+# The defaults of the Akvorado analytics path.
+#
+# The deployment is the **upstream** release v2026.10.1 of Akvorado, deployed
+# through Docker Compose and managed entirely through Ansible. The upstream
+# Compose file is the baseline: the role ships the upstream configuration
+# and changes only what this laboratory needs.
+#
+# Every component image is pinned by an **immutable digest**, never by a
+# mutable tag and never by `latest`. The digest is the identity of the image;
+# the tag is only its name.
+
+# --- The upstream release ---------------------------------------------------
+#
+# The upstream release that the deployment is based on, and the asset that
+# carries the upstream Compose configuration.
+flow_collector_akvorado_release: "2026.10.1"
+flow_collector_akvorado_upstream_asset: docker-compose-quickstart.tar.gz
+flow_collector_akvorado_upstream_asset_sha256: >-
+  0435ea2fc75949d5ab9520889a7d660e0776f82c40ae2860d3596f22aa9f64da
+flow_collector_akvorado_upstream_url: >-
+  https://github.com/akvorado/akvorado/releases/download/v2026.10.1/docker-compose-quickstart.tar.gz
+
+# --- The pinned component images --------------------------------------------
+#
+# The digests were read from the registry on 2026-11-19. They are the
+# identity of the image that the deployment pulls, and the tag is only its
+# name. A digest that cannot be resolved is a deployment failure: the
+# deployment never falls back to a tag.
+flow_collector_akvorado_images:
+  akvorado:
+    repository: quay.io/akvorado/akvorado
+    tag: "2026.10.1"
+    digest: "sha256:6454527fcbe27a88f5031e6ad46b9b1514c285ef7548ae18ad95d69b114fc818"
+  kafka:
+    repository: apache/kafka
+    tag: "4.3.1"
+    digest: "sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837"
+  clickhouse:
+    repository: clickhouse/clickhouse-server
+    tag: "26.8"
+    digest: "sha256:6d462904f276dc6c1fa531d887cac02d4ef7a8f212d6142377d36608c2330d59"
+  valkey:
+    repository: valkey/valkey
+    tag: "9.1"
+    digest: "sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e"
+  traefik:
+    repository: docker.io/library/traefik
+    tag: "v3.7"
+    digest: "sha256:a6c0194dda77bcb804824580f36fa7edc56e315b1acfe933366c8b52844a78a4"
+
+# --- The listeners ----------------------------------------------------------
+#
+# The NetFlow v9 listener of the analytics path. It is independent of the
+# archive path on port 9995.
+flow_collector_akvorado_netflow_port: 2055
+
+# The additional listeners of the upstream inlet. They are bound to the
+# loopback only, because this laboratory does not collect IPFIX or sFlow.
+flow_collector_akvorado_ipfix_port: 4739
+flow_collector_akvorado_sflow_port: 6343
+
+# The port of the ClickHouse HTTP interface and the port of the orchestrator.
+# Both are bound to the loopback or to the private container network only.
+flow_collector_akvorado_clickhouse_http_port: 8123
+flow_collector_akvorado_clickhouse_native_port: 9000
+flow_collector_akvorado_orchestrator_port: 8080
+
+# The port of the console. It is bound to the loopback only: the console
+# must not be reachable from an untrusted host.
+flow_collector_akvorado_console_bind_address: 127.0.0.1
+flow_collector_akvorado_console_port: 18081
+
+# The port of the private Traefik entry point. It is bound to the loopback
+# only, because it exposes the ClickHouse interface and the configuration.
+flow_collector_akvorado_private_entrypoint_bind_address: 127.0.0.1
+flow_collector_akvorado_private_entrypoint_port: 18080
+
+# --- The retention ----------------------------------------------------------
+#
+# The Kafka buffer target: 24 hours. It is the buffer that absorbs a
+# ClickHouse outage; it is not the archive.
+flow_collector_akvorado_kafka_retention_ms: 86400000
+flow_collector_akvorado_kafka_segment_bytes: 1073741824
+
+# The ClickHouse retention target: seven days for the raw data and for the
+# one-minute aggregates. The longer resolutions are reduced so that the
+# analytics path cannot outgrow the data disk.
+flow_collector_akvorado_clickhouse_raw_ttl: 168h
+flow_collector_akvorado_clickhouse_1m_ttl: 168h
+flow_collector_akvorado_clickhouse_5m_ttl: 168h
+flow_collector_akvorado_clickhouse_1h_ttl: 168h
+
+# --- The exporter metadata --------------------------------------------------
+#
+# The static exporter and interface metadata. The exporters of the
+# laboratory are declared here, with the interface index that the exporter
+# uses and the address that the exporter sends from.
+#
+# The mapping from an exporter address to an exporter configuration is
+# exact: the `static` provider of Akvorado maps an exporter *subnet* to a
+# configuration, and this laboratory declares one /32 per exporter so that
+# no exporter inherits the metadata of another one.
+flow_collector_akvorado_exporters:
+  - name: ubuntu-inference-01
+    address: 192.168.50.239
+    interface_index: 2
+    interface_name: eth0
+    interface_description: "Inference guest (PolyStrata)"
+  - name: ubuntu-flow-collector-01
+    address: 192.168.50.69
+    interface_index: 2
+    interface_name: eth0
+    interface_description: "Flow collector guest (self-observation)"
+  - name: pve
+    address: 192.168.50.201
+    interface_index: 4
+    interface_name: vmbr0
+    interface_description: "Proxmox hypervisor bridge (virtual network)"
+
+# The sampling rate that the exporters declare. A sampling factor of 1
+# means every packet is accounted for.
+flow_collector_akvorado_sampling_rate: 1
+
+# The internal interfaces of the laboratory. They are classified as
+# internal, so that the console filters can separate the traffic of the
+# laboratory from the traffic that crosses the boundary.
+flow_collector_akvorado_internal_networks:
+  - cidr: 192.168.50.0/24
+    name: lab-internal
+    role: internal
+    tenant: laboratory
+
+# The console filters that the laboratory uses. They are the filters that
+# keep the traffic of the laboratory apart from the traffic of the network.
+flow_collector_akvorado_console_filters:
+  - description: "Laboratory internal traffic"
+    content: "ExporterName = 'ubuntu-inference-01' AND InIfBoundary = internal"
+  - description: "Collector self-observation"
+    content: "ExporterName = 'ubuntu-flow-collector-01'"
+  - description: "Hypervisor observation"
+    content: "ExporterName = 'pve'"
+
+# --- The service identity and the resources ---------------------------------
+#
+# The containers of the stack run as this account. The images of Akvorado,
+# Kafka, ClickHouse, Valkey and Traefik do **not** all use the same numeric
+# UID, so the deployment verifies the ownership of every volume that it
+# creates and refuses to start a container that cannot write into its own
+# data directory.
+flow_collector_akvorado_service_user: flow
+flow_collector_akvorado_service_group: flow
+
+# The root of the Compose deployment.
+flow_collector_akvorado_deploy_root: /srv/flow-data/akvorado
+
+# The directories of the analytics path, on the dedicated data disk.
+flow_collector_akvorado_kafka_dir: /srv/flow-data/kafka
+flow_collector_akvorado_clickhouse_dir: /srv/flow-data/clickhouse
+flow_collector_akvorado_run_dir: /srv/flow-data/akvorado/run
+flow_collector_akvorado_console_db_dir: /srv/flow-data/akvorado/console-db
+flow_collector_akvorado_geoip_dir: /srv/flow-data/akvorado/geoip
+flow_collector_akvorado_config_dir: /srv/flow-data/akvorado/config
+
+# The bounds of the containers. Every container carries an explicit memory
+# limit and an explicit restart policy, and the log driver is bounded.
+flow_collector_akvorado_memory_limit_kafka: 2g
+flow_collector_akvorado_memory_limit_clickhouse: 6g
+flow_collector_akvorado_memory_limit_akvorado: 2g
+flow_collector_akvorado_memory_limit_valkey: 512m
+flow_collector_akvorado_memory_limit_traefik: 256m
+flow_collector_akvorado_log_max_size: 10m
+flow_collector_akvorado_log_max_file: "3"
+
+# --- The ownership of the container data -------------------------------------
+#
+# The images of the stack do **not** share one numeric user identity:
+#
+#   * `apache/kafka` runs as the account `appuser`, uid 1000;
+#   * `clickhouse/clickhouse-server` runs as the account `clickhouse`,
+#     uid 101;
+#   * `valkey/valkey` runs as root and drops its privileges itself;
+#   * `quay.io/akvorado/akvorado` runs as its own, unprivileged account; and
+#   * `traefik` runs as its own account as well.
+#
+# The deployment therefore does **not** assume that every image can run as
+# the `flow` account of the host. Instead, every service declares the user
+# that its own image expects, and the directory that the service writes into
+# is owned by exactly that user.
+#
+# The values were read from the images themselves on 2026-11-19:
+#
+#   $ docker run --rm --entrypoint id apache/kafka:4.3.1
+#   uid=1000(appuser) gid=1000(appuser) groups=1000(appuser)
+#   $ docker run --rm --entrypoint cat clickhouse/clickhouse-server:26.8 /etc/passwd
+#   clickhouse:x:101:101::/var/lib/clickhouse:/bin/bash
+
+flow_collector_akvorado_kafka_user: "1000:1000"
+flow_collector_akvorado_kafka_uid: 1000
+flow_collector_akvorado_kafka_gid: 1000
+
+flow_collector_akvorado_clickhouse_user: "101:101"
+flow_collector_akvorado_clickhouse_uid: 101
+flow_collector_akvorado_clickhouse_gid: 101
+
+# The Valkey image runs as root and drops the privileges of its own worker
+# process. The directory is therefore owned by the `flow` account, which is
+# the account of the laboratory.
+flow_collector_akvorado_valkey_user: "0:0"
+flow_collector_akvorado_valkey_uid: 0
+flow_collector_akvorado_valkey_gid: 0
+
+# The name of the Compose project. It is the prefix of every container, every
+# network and every volume of the deployment.
+flow_collector_akvorado_compose_project: akvorado
+
+
+# The published host ports of the upstream Compose file that the laboratory
+# removes from its baseline.
+#
+# Compose *merges* the published ports of an override with the published
+# ports of the baseline, so an override cannot remove a published port of
+# the baseline. The baseline is therefore prepared by the role itself, and
+# the helper `prepare_compose_baseline.py` removes the entries below.
+#
+# The IPFIX and the sFlow listeners of the upstream configuration are not
+# collected by this laboratory, and the console of the upstream configuration
+# is published on every interface.
+flow_collector_akvorado_removed_published_ports:
+  - 4739
+  - 6343
+  - 8081

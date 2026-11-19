@@ -1,0 +1,89 @@
+---
+# The security policy of the NetFlow laboratory collector.
+#
+# The role opens exactly the two collection ports of the laboratory towards
+# the trusted network, keeps the management path and refuses everything else.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Install the firewall
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+  tags: [security]
+
+- name: Set the default deny policy of the incoming traffic
+  ansible.builtin.command:
+    cmd: ufw default deny incoming
+  changed_when: false
+  tags: [security]
+
+- name: Set the default allow policy of the outgoing traffic
+  ansible.builtin.command:
+    cmd: ufw default allow outgoing
+  changed_when: false
+  tags: [security]
+
+- name: Allow the management path of the laboratory
+  ansible.builtin.command:
+    cmd: >-
+      ufw allow from {{ flow_collector_security_trusted_cidr }}
+      to any port {{ flow_collector_security_ssh_port }} proto tcp
+  changed_when: false
+  tags: [security]
+
+- name: Allow the collection ports of the laboratory
+  ansible.builtin.command:
+    cmd: >-
+      ufw allow from {{ flow_collector_security_trusted_cidr }}
+      to any port {{ item }} proto udp
+  loop: "{{ flow_collector_security_collection_ports }}"
+  changed_when: false
+  tags: [security]
+
+- name: Enable the firewall
+  ansible.builtin.command:
+    cmd: ufw --force enable
+  changed_when: false
+  tags: [security]
+
+- name: Read the effective policy of the firewall
+  ansible.builtin.command:
+    cmd: ufw status verbose
+  changed_when: false
+  check_mode: false
+  register: flow_collector_security_status
+  tags: [security]
+
+- name: Assert that the effective policy is the declared policy
+  ansible.builtin.assert:
+    that:
+      - "'Status: active' in flow_collector_security_status.stdout"
+      - "'Default: deny (incoming)' in flow_collector_security_status.stdout"
+      - "'allow (outgoing)' in flow_collector_security_status.stdout"
+    fail_msg: >-
+      The effective policy of the firewall is not the policy that the
+      laboratory requires. The observed policy:
+      {{ flow_collector_security_status.stdout | default('') }}. The
+      collection ports would not be reachable, or the collector would accept
+      traffic that it must refuse.
+  tags: [security]
+
+- name: Assert that every collection port is open for the trusted network
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_security_status.stdout is search(
+          item ~ '/udp' ~ '.*' ~ flow_collector_security_trusted_cidr)
+    fail_msg: >-
+      The collection port {{ item }}/udp is not open for the trusted network
+      {{ flow_collector_security_trusted_cidr }}. The observed policy:
+      {{ flow_collector_security_status.stdout | default('') }}.
+  loop: "{{ flow_collector_security_collection_ports }}"
+  tags: [security]

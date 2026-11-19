@@ -1,0 +1,32 @@
+---
+# The exporter settings of the Proxmox hypervisor (node `pve`).
+#
+# The hypervisor observes the traffic of the virtual network on the bridge
+# `vmbr0`. It is the highest-risk exporter of the laboratory, because a
+# mistake on the bridge affects every guest of the node, including the
+# protected inference VM.
+#
+# The role never changes the bridge configuration, the promiscuous mode, the
+# firewall forwarding or any kernel networking parameter. The exporter runs
+# in the non-promiscuous mode, so it observes the traffic that the bridge
+# delivers to the host and nothing else.
+#
+# The interface and its index were read from the live host on 2026-11-19:
+#
+#   $ ip -br link show vmbr0
+#   vmbr0  UP  6a:2b:2a:8e:6a <BROADCAST,MULTICAST,UP,LOWER_UP>
+#   $ ip -br address show vmbr0
+#   vmbr0  UP  192.168.50.201/24
+#   $ ip -j link show vmbr0
+#   ifindex: 4
+flow_exporter_softflowd_exporter_name: pve
+flow_exporter_softflowd_exporter_address: 192.168.50.201
+flow_exporter_softflowd_interface: vmbr0
+flow_exporter_softflowd_interface_index: 4
+flow_exporter_softflowd_destinations:
+  - host: 192.168.50.69
+    port: 9995
+    purpose: "Archive path (nfcapd)"
+  - host: 192.168.50.69
+    port: 2055
+    purpose: "Analytics path (Akvorado)"
