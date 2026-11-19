@@ -215,6 +215,15 @@
   # **The copy is not allowed to fail silently.** A failure of the copy
   # is a failure of the task, and the removal of the source below does
   # not run.
+  #
+  # **The copy only runs when the source is there.** The remediation is
+  # idempotent: a second run finds the source already removed and the
+  # archive already in place, and it does not fail on the copy of a
+  # file that is not there any more. The archive is verified below
+  # either way, and the removal of a source that is already absent is
+  # a no-op.
+  when:
+    - flow_collector_nfdump_package_config_source.stat.exists | default(false)
   register: flow_collector_nfdump_package_config_archived
   tags: [nfdump]
 
@@ -238,6 +247,8 @@
         flow_collector_nfdump_package_config_archived_stat.stat.exists
         | default(false)
       - >-
+        (not (flow_collector_nfdump_package_config_source.stat.exists | default(false)))
+        or
         (flow_collector_nfdump_package_config_archived_stat.stat.checksum | default(''))
         ==
         (flow_collector_nfdump_package_config_source.stat.checksum | default(''))
