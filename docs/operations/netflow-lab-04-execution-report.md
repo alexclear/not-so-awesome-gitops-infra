@@ -2012,7 +2012,7 @@ the Engine cannot be read.
 The reboot of the collector remains `NOT_EXECUTED`, and the data gap of
 a suspension remains `NOT_MEASURED`.
 
-## 15. The correction of the review of the sixth correction
+## 15. The correction of the review of the seventh correction
 
 The review of the seventh correction confirmed the architecture of the
 census of the Engine and the falsification control of the NAT-only
@@ -2171,3 +2171,191 @@ of the workload of VM 200.
 
 The reboot of the collector remains `NOT_EXECUTED`, and the data gap of
 a suspension remains `NOT_MEASURED`.
+
+## 16. The live qualification of the corrected commit
+
+The corrected commit was deployed on the collector `192.168.50.69` (VM
+201), and the seven-step qualification of section 12.4 was executed
+against it. The qualification found **four defects**, and every one of
+them is corrected and proven on the live collector.
+
+The commits that close ACT-NETFLOW-LAB-04 are the following, and they
+are all **on top of** `92beccb`:
+
+| Commit | Subject |
+| --- | --- |
+| `f19fe83` | certify a suspension only on a terminal container state |
+| `44e6f68` | defeat the generator that re-enables the package nfcapd |
+| `e3ea0f2` | compare the mount unit in the form that systemd prints it |
+| `7a5eb60` | quote the escaped name of the mount unit |
+| `fdb087a` | do not read a silent census as an empty project |
+
+### 16.1 The defect of the package instance of nfcapd
+
+The collector carried the deployment of ACT-NETFLOW-LAB-03, and the
+analytics path had been **failed** since the boot of the guest:
+
+```
+Process: 1471 ExecStart=/usr/bin/docker compose ... up --detach --remove-orphans
+          (code=exited, status=1/FAILURE)
+Nov 19 21:14:21 docker[1500]: failed to set up container networking:
+          failed to bind host port 0.0.0.0:2055/udp: address already in use
+```
+
+The port 2055 was owned by the **package instance** of nfcapd, the one
+that the Ubuntu package of nfdump ships:
+
+```
+Main PID: 888 (nfcapd)
+   └─888 /usr/bin/nfcapd -D -P /run/nfcapd.default.pid -l /var/cache/nfdump -p 2055
+```
+
+The role stopped and disabled that instance, and the assertion of the
+role passed — at the moment of the deployment. The instance came back.
+
+**The reason is a generator.** The package ships
+`/usr/lib/systemd/system-generators/nfdump-generator`, and it reads
+every file of `/etc/nfdump/` and creates a `nfdump@<instance>.service`
+symlink for each configuration that carries options:
+
+```sh
+SERVICEFILE="/lib/systemd/system/nfdump@.service"
+WANTDIR="$1/nfdump.service.wants"
+...
+for CONFIG in *.conf ; do
+    [ -f "$CONFIG" ] || continue
+    ...
+    LINK="$WANTDIR/nfdump@$INSTANCE.service"
+```
+
+The generator runs on **every** `daemon-reload` and on every boot, and
+it re-creates the symlink that `systemctl disable` has just removed. The
+instance was therefore `enabled-runtime` again a moment later, and it
+took the port of the analytics path.
+
+The correction moves the **configuration** aside, stops and disables the
+**unit**, and **masks** the **instance**. The three mechanisms of the
+package are all addressed, and the assertion of the role still proves
+that the port is free. On the collector:
+
+```
+=== after: unit state ===
+inactive
+disabled
+=== after: generator symlink ===
+/run/systemd/generator/nfdump.service.wants
+=== after: port 2055 ===
+PORT_2055_FREE
+```
+
+
+### 16.2 The defect of the assertion on the mount dependency
+
+The verification of the deployment asserted that the receivers keep
+their dependency on the mount unit, and it **failed** on the collector
+even though both receivers carried the dependency correctly:
+
+```
+Requires=docker.service system.slice -.mount "srv-flow\\x2ddata.mount" sysinit.target
+After=tmp.mount "srv-flow\\x2ddata.mount" sysinit.target -.mount
+```
+
+The assertion compared the **raw** escaped name of the mount unit with
+the property lists of the receiver, and the manager renders the escaped
+name in its property lists with the **backslash doubled**:
+
+| Form | Value |
+| --- | --- |
+| `systemd-escape --path --suffix=mount /srv/flow-data` | `srv-flow\x2ddata.mount` |
+| `systemctl show --property=Requires` | `"srv-flow\\x2ddata.mount"` |
+
+The raw name is therefore **never** a substring of the property list,
+and the assertion was vacuously false. The comparison is now made
+against the name with its backslash doubled, and the two forms are
+declared as **variables**, because a literal backslash inside a Jinja
+expression passes through the YAML parser, the Jinja parser and the
+shell.
+
+The argument of the command that reads the identity of the unit is
+**quoted**: an unquoted shell word eats the backslash, because `\x` is
+an escape sequence, and the name arrived at the manager as
+`srv-flowx2ddata`. The chain was verified end to end on the collector:
+
+```
+escaped repr  : "srv-flow\\x2ddata.mount"
+identity repr : "srv-flow\\x2ddata.mount"
+doubled in Requires: True
+doubled in After   : True
+```
+
+### 16.3 The defect of the silent census
+
+The qualification of the census of the Engine found the **second half**
+of the fail-open defect of the Compose census. `docker compose ps`
+resolves the project by its **name** when `COMPOSE_PROJECT_NAME` is
+set, and it then lists the containers of that name from the labels of
+the daemon — **without reading the Compose files at all**. When the
+files are absent or empty, the query answers with the **status 0** and
+with **no output at all**:
+
+```
+returncode: 0  stdout len: 0  stderr: ''
+```
+
+The census read the empty answer as "the project has no container", the
+census reported eight **missing** services while the containers were
+running, and the fallback of the guard was never reached.
+
+The census therefore verifies that the **configuration** of the project
+is readable before it trusts an empty answer, and it reads it with
+`docker compose config --services`, which fails when the files cannot
+be parsed. The command is only run for an **empty** container list.
+
+
+### 16.4 The seven steps of the qualification
+
+| # | Step | Evidence | Result |
+| --- | --- | --- | --- |
+| 1 | The receivers carry no dependency on the recurring guard | `BindsTo=` is empty for both receivers, and neither `Requires=` nor `After=` names `flow-collector-capacity.service` | **PASS** |
+| 2 | The receivers are gated by the preflight | both receivers carry `ExecStartPre=/usr/local/sbin/flow-startup-preflight ... --expected-filesystem-uuid 2d07393e-...` | **PASS** |
+| 3 | The gate cannot be bypassed | a drop-in override with a wrong UUID: the unit **failed**, and `ss` showed **NO_LISTENER_ON_9995** | **PASS** |
+| 4 | The recurring guard stays transient | `Type=oneshot`, `RemainAfterExit=no`, `ActiveState=inactive` after each run, and six **distinct** PIDs (32136, 33807, 37853, 39707, 40865, 45285) | **PASS** |
+| 5 | The census and the negative controls | the stopped inlet was detected (`running: 7`, `degraded`, *"the containers akvorado-akvorado-inlet-1 are not running"*), and the Engine census certified a suspension with an unreadable configuration | **PASS** |
+| 6 | The restoration and the ingestion | `achieved: healthy`, both receivers healthy, the eight services running, and the archive growing (`nfcapd.202611192300`) | **PASS** |
+| 7 | The conservation of the workload | the PolyStrata service of VM 200 is `active`, the QEMU PID of VM 200 is **13409** and unchanged, and the uptime of VM 200 is 1 h 30 min | **PASS** |
+
+The certification of the suspension with the census of the Engine, on
+the live collector and with an unreadable configuration:
+
+```
+decision: suspend | achieved: suspend
+  nfcapd-flow-archive.service -> suspended | query_failed: False
+      the unit is stopped and no listener is bound
+  akvorado-stack.service -> suspended | query_failed: True
+      the unit is stopped, no listener is bound, and every container of the
+      Compose project is in a terminal state according to the Docker Engine;
+      the Compose project could not be read, and the suspension is certified by
+      the census of the Engine
+```
+
+The restart policy of the managed containers was read back, as the
+review required:
+
+```
+akvorado-akvorado-inlet-1        no max=0
+akvorado-kafka-1                 no max=0
+akvorado-traefik-1               no max=0
+```
+
+### 16.5 The limits that remain
+
+The limits of the qualification are the ones that the review recorded,
+and they are **not** closed by it:
+
+* The **reboot** of the collector is `NOT_EXECUTED`.
+* The **data gap** of a suspension is `NOT_MEASURED`.
+* The **seven-day elapsed retention** is unproven.
+
+The seven steps of the qualification are therefore **proven**, and the
+verdict of ACT-NETFLOW-LAB-04 moves from `HALT_LIVE` to **`GO`**, with
+the three limits above recorded as outstanding observations.
