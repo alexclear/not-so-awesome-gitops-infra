@@ -2836,10 +2836,10 @@ class GuardPackageInstance(GuardTestCase):
             ROOT / "roles" / "flow_collector_nfdump" / "tasks" / "main.yml"
         ).read_text(encoding="utf-8")
 
-    def test_the_configuration_of_the_package_instance_is_moved_aside(self) -> None:
+    def test_the_configuration_of_the_package_instance_is_archived(self) -> None:
         """The generator has nothing to enable.
 
-        The configuration is **moved** and not deleted: the archive is
+        The configuration is **archived** and not deleted: the archive is
         kept, so that the change stays visible and reversible.
         """
         content = self.nfdump_tasks()
@@ -2849,11 +2849,55 @@ class GuardPackageInstance(GuardTestCase):
         # belongs to the operating system filesystem, like the
         # configuration that it replaces.
         self.assertIn("remote_src: true", content)
-        self.assertIn("force: false", content)
         defaults = (
             ROOT / "roles" / "flow_collector_nfdump" / "defaults" / "main.yml"
         ).read_text(encoding="utf-8")
         self.assertIn("flow_collector_nfdump_package_config_archive", defaults)
+
+    def test_the_archive_is_verified_before_the_source_is_removed(self) -> None:
+        """The removal of the source depends on a verified archive.
+
+        The live collector of ACT-NETFLOW-LAB-04 showed what the absence
+        of the verification costs: the copy failed, the failure was
+        suppressed, the removal went on, and the archive was **empty**
+        while the configuration was gone.
+        """
+        content = self.nfdump_tasks()
+        # The checksums of the source and of the archive are read.
+        self.assertIn("checksum_algorithm: sha256", content)
+        self.assertIn("flow_collector_nfdump_package_config_source", content)
+        self.assertIn("flow_collector_nfdump_package_config_backup", content)
+        self.assertIn("flow_collector_nfdump_package_config_archived_stat", content)
+        # The archive is compared with the source **before** the removal,
+        # and the removal is **after** the verification of the copy.
+        self.assertLess(
+            content.index("Assert that the archived configuration matches the source"),
+            content.index("Archive the configuration of the package instance"),
+        )
+        self.assertLess(
+            content.index("Assert that the archived configuration is the configuration"),
+            content.index("Remove the configuration that the package generator reads"),
+        )
+
+    def test_the_copy_and_the_removal_do_not_suppress_their_failures(self) -> None:
+        """A failed archive is a failure of the deployment.
+
+        The failure suppression is what allowed the removal of the only
+        current configuration to go on after the copy had failed.
+        """
+        content = self.nfdump_tasks()
+        for task in (
+            "Archive the configuration of the package instance of nfcapd",
+            "Remove the configuration that the package generator reads",
+            "Mask the package instance of nfcapd",
+        ):
+            with self.subTest(task=task):
+                block = content.split(f"- name: {task}")[1].split("\n- name:")[0]
+                self.assertNotIn(
+                    "failed_when: false",
+                    block,
+                    "the failure of the task is suppressed",
+                )
 
     def test_the_package_instance_is_stopped_disabled_and_masked(self) -> None:
         """The three mechanisms of the package are all addressed."""
@@ -2862,6 +2906,116 @@ class GuardPackageInstance(GuardTestCase):
         self.assertIn("enabled: false", content)
         # The mask is what makes the instance unstartable by hand.
         self.assertIn("masked: true", content)
+
+    def test_the_effective_masked_state_is_verified(self) -> None:
+        """The mask is read back from the manager and asserted.
+
+        The mask is the mechanism that the generator of the package
+        cannot defeat, and a mask that was applied but that the manager
+        does not report is not a mask.
+        """
+        content = self.nfdump_tasks()
+        self.assertIn("flow_collector_nfdump_package_mask_state", content)
+        self.assertIn("LoadState", content)
+        self.assertIn("Assert that the package instance of nfcapd is masked", content)
+
+    def assertion_expression(self) -> str:
+        """Return the expression of the assertion on the state of the unit.
+
+        The expression is taken out of the task file with the **YAML**
+        parser of the repository, and it is the expression that the role
+        runs. The test renders it with Ansible's own engine, and it
+        therefore exercises the **real** expression and not a copy of it.
+        """
+        import yaml
+
+        tasks = yaml.safe_load(self.nfdump_tasks())
+        for task in tasks:
+            if task.get("name") != (
+                "Assert that the package instance of nfcapd does not run any more"
+            ):
+                continue
+            expressions = task["ansible.builtin.assert"]["that"]
+            self.assertTrue(expressions, "the assertion has no expression")
+            # The expression on the state of the unit is the **first**
+            # one, and it is the one that selects the instance.
+            expression = expressions[0]
+            self.assertIn("selectattr", expression)
+            return expression
+        raise AssertionError("the role has no assertion on the package instance")
+
+    def test_the_assertion_fails_on_a_running_package_instance(self) -> None:
+        """The negative control: a running instance has to fail the check.
+
+        The closure review of ACT-NETFLOW-LAB-04 found that the
+        assertion selected the instance with a **nested** template
+        expression inside a string literal. Ansible does not evaluate a
+        template inside a string recursively, and the selection was
+        therefore **empty**: the state was `not-found`, and the
+        assertion was **falsely green** while the instance was running.
+
+        The test renders the expression of the role with Ansible's own
+        engine, against a service dictionary in which the instance
+        **runs**, and it requires the assertion to **fail**.
+        """
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from ansible_template import template_renderer
+
+        renderer = template_renderer()
+        if renderer is None:
+            raise AssertionError(
+                "Ansible is not available, and the assertion cannot be "
+                "rendered. The assertion is a safety contract, and the "
+                "test fails instead of being skipped."
+            )
+        expression = self.assertion_expression()
+        # A service dictionary in which the package instance **runs**.
+        facts = {
+            "flow_collector_nfdump_service_facts": {
+                "ansible_facts": {
+                    "services": {
+                        "nfdump@default.service": {"state": "running"},
+                        "nfcapd-flow-archive.service": {"state": "running"},
+                    }
+                }
+            },
+            "flow_collector_nfdump_package_instance": "default",
+        }
+        rendered = renderer("{{ " + expression + " }}", facts)
+        # The assertion has to FAIL for a running instance.
+        self.assertFalse(
+            rendered,
+            "the assertion accepts a running package instance",
+        )
+
+    def test_the_assertion_accepts_a_stopped_package_instance(self) -> None:
+        """The positive control: a stopped instance has to pass the check."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from ansible_template import template_renderer
+
+        renderer = template_renderer()
+        if renderer is None:
+            raise AssertionError(
+                "Ansible is not available, and the assertion cannot be "
+                "rendered. The assertion is a safety contract, and the "
+                "test fails instead of being skipped."
+            )
+        expression = self.assertion_expression()
+        facts = {
+            "flow_collector_nfdump_service_facts": {
+                "ansible_facts": {
+                    "services": {
+                        "nfdump@default.service": {"state": "inactive"},
+                    }
+                }
+            },
+            "flow_collector_nfdump_package_instance": "default",
+        }
+        rendered = renderer("{{ " + expression + " }}", facts)
+        self.assertTrue(
+            rendered,
+            "the assertion rejects a stopped package instance",
+        )
 
     def test_the_configuration_is_removed_before_the_unit_is_masked(self) -> None:
         """The order of the tasks is the order of the mechanisms.
