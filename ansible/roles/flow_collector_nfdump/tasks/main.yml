@@ -146,22 +146,119 @@
     mode: "0750"
   tags: [nfdump]
 
-- name: Move the configuration of the package instance of nfcapd aside
+- name: Read the checksum of the configuration of the package instance
+  ansible.builtin.stat:
+    path: "/etc/nfdump/{{ flow_collector_nfdump_package_instance_config }}"
+    checksum_algorithm: sha256
+  changed_when: false
+  check_mode: false
+  register: flow_collector_nfdump_package_config_source
+  tags: [nfdump]
+
+- name: Read the checksum of the archived configuration
+  ansible.builtin.stat:
+    path: "{{ flow_collector_nfdump_package_config_archive }}"
+    checksum_algorithm: sha256
+  changed_when: false
+  check_mode: false
+  register: flow_collector_nfdump_package_config_backup
+  tags: [nfdump]
+
+- name: Assert that the archived configuration matches the source
+  ansible.builtin.assert:
+    that:
+      # **The archive has to hold the configuration, and it has to hold
+      # the configuration that is there now.** The live collector of
+      # ACT-NETFLOW-LAB-04 showed what the absence of the check costs: the
+      # copy task failed — the source belongs to `root` and the role
+      # runs as the `ubuntu` user — the failure was suppressed, the
+      # removal of the source went on, and the archive was **empty** while
+      # the configuration was gone.
+      #
+      # The archive is therefore compared with the source **by their
+      # checksums**, and the comparison is made **before** the source is
+      # removed. An archive that already exists and that differs from the
+      # source is a conflict that the role **halts** on: it overwrites
+      # nothing, and it removes nothing.
+      - >-
+        (flow_collector_nfdump_package_config_source.stat.exists | default(false))
+        or
+        (flow_collector_nfdump_package_config_backup.stat.exists | default(false))
+      - >-
+        (not (flow_collector_nfdump_package_config_source.stat.exists | default(false)))
+        or
+        (not (flow_collector_nfdump_package_config_backup.stat.exists | default(false)))
+        or
+        (flow_collector_nfdump_package_config_source.stat.checksum | default(''))
+        ==
+        (flow_collector_nfdump_package_config_backup.stat.checksum | default(''))
+    fail_msg: >-
+      The archived configuration
+      {{ flow_collector_nfdump_package_config_archive }} does not hold the
+      configuration of the package instance, or it holds a **different**
+      one. The source carries the checksum
+      {{ flow_collector_nfdump_package_config_source.stat.checksum | default('none') }}
+      and the archive carries
+      {{ flow_collector_nfdump_package_config_backup.stat.checksum | default('none') }}.
+      The role overwrites neither and removes neither: the conflict is
+      reported, and the configuration of the package instance is left in
+      place.
+  tags: [nfdump]
+
+- name: Archive the configuration of the package instance of nfcapd
   ansible.builtin.copy:
     src: "/etc/nfdump/{{ flow_collector_nfdump_package_instance_config }}"
     dest: "{{ flow_collector_nfdump_package_config_archive }}"
     remote_src: true
-    force: false
+    force: true
     mode: "0644"
-  failed_when: false
+  # **The copy is not allowed to fail silently.** A failure of the copy
+  # is a failure of the task, and the removal of the source below does
+  # not run.
   register: flow_collector_nfdump_package_config_archived
+  tags: [nfdump]
+
+- name: Read back the checksum of the archived configuration
+  ansible.builtin.stat:
+    path: "{{ flow_collector_nfdump_package_config_archive }}"
+    checksum_algorithm: sha256
+  changed_when: false
+  check_mode: false
+  register: flow_collector_nfdump_package_config_archived_stat
+  tags: [nfdump]
+
+- name: Assert that the archived configuration is the configuration
+  ansible.builtin.assert:
+    that:
+      # The archive is verified **after** the copy, and not before it.
+      # The copy has to have produced a file whose checksum is the
+      # checksum of the source, and the removal of the source depends on
+      # this assertion.
+      - >-
+        flow_collector_nfdump_package_config_archived_stat.stat.exists
+        | default(false)
+      - >-
+        (flow_collector_nfdump_package_config_archived_stat.stat.checksum | default(''))
+        ==
+        (flow_collector_nfdump_package_config_source.stat.checksum | default(''))
+    fail_msg: >-
+      The configuration of the package instance was archived, but the
+      archive does not carry the configuration that was archived. The
+      source carries the checksum
+      {{ flow_collector_nfdump_package_config_source.stat.checksum | default('none') }}
+      and the archive carries
+      {{ flow_collector_nfdump_package_config_archived_stat.stat.checksum | default('none') }}.
+      The source is **not** removed, and the package instance is left in
+      place.
   tags: [nfdump]
 
 - name: Remove the configuration that the package generator reads
   ansible.builtin.file:
     path: "/etc/nfdump/{{ flow_collector_nfdump_package_instance_config }}"
     state: absent
-  failed_when: false
+  # **The removal is not allowed to fail silently either.** The archive
+  # has been verified above, and the removal is the last step of the
+  # sequence.
   tags: [nfdump]
 
 - name: Stop and disable the package instance of nfcapd
@@ -179,8 +276,24 @@
     name: "nfdump@{{ flow_collector_nfdump_package_instance }}.service"
     masked: true
     daemon_reload: true
-  failed_when: false
+  # **The mask is not allowed to fail silently.** The mask is the
+  # mechanism that the generator cannot defeat, and a failure of it is a
+  # failure of the remediation.
   register: flow_collector_nfdump_package_mask
+  tags: [nfdump]
+
+- name: Read the effective state of the package instance of nfcapd
+  ansible.builtin.command:
+    cmd: >-
+      systemctl show
+      --property=LoadState
+      --property=UnitFileState
+      --value
+      "nfdump@{{ flow_collector_nfdump_package_instance }}.service"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_nfdump_package_mask_state
   tags: [nfdump]
 
 - name: Read the service facts of the package instance of nfcapd
@@ -206,11 +319,22 @@
       # unit of the package is a `oneshot` unit that stays `active (exited)`
       # forever; it is not the receiver, and its state says nothing about
       # whether the package instance runs.
+      #
+      # **The name of the instance is concatenated, and not interpolated
+      # inside a string literal.** Ansible documents that a template
+      # expression inside a **string** is not evaluated recursively: the
+      # literal is the text of the expression, and it matches no key at
+      # all. The selection was therefore **empty**, the state was
+      # `not-found`, and the assertion was **falsely green** while the
+      # instance was running.
       - >-
         flow_collector_nfdump_service_facts.ansible_facts.services
         | default({})
         | dict2items
-        | selectattr('key', 'equalto', 'nfdump@{{ flow_collector_nfdump_package_instance }}.service')
+        | selectattr(
+            'key',
+            'equalto',
+            'nfdump@' ~ flow_collector_nfdump_package_instance ~ '.service')
         | map(attribute='value.state')
         | list | first | default('not-found') != 'running'
       # The receiver of the package instance does not listen on the port of
@@ -229,6 +353,31 @@
       system filesystem. The archive path of the laboratory would compete
       with the analytics path for the datagrams, and flow data would land
       outside the dedicated data disk.
+  tags: [nfdump]
+
+- name: Assert that the package instance of nfcapd is masked
+  ansible.builtin.assert:
+    that:
+      # **The mask is the mechanism that the generator cannot defeat.**
+      # The generator of the package recreates the symlink of the
+      # instance on every reload, and a unit that is only *disabled* is
+      # enabled again by the generator. A unit that is **masked** cannot
+      # be started at all, and the generator has nothing to enable.
+      #
+      # The effective state is read back from the manager, and it is the
+      # `LoadState` that carries the mask: a masked unit reports
+      # `LoadState=masked`, and its `UnitFileState` reports `masked` as
+      # well.
+      - >-
+        'masked' in
+        (flow_collector_nfdump_package_mask_state.stdout | default('') | split('\n'))
+    fail_msg: >-
+      The package instance of nfcapd is not masked. The generator of the
+      package recreates the symlink of the instance on every reload, and
+      the instance would be enabled again and would take the port
+      {{ flow_collector_nfdump_analytics_port }} of the analytics path.
+      The effective state of the manager reports:
+      {{ flow_collector_nfdump_package_mask_state.stdout | default('nothing') }}.
   tags: [nfdump]
 
 - name: Create the directory of the archive

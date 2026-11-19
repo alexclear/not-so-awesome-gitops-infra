@@ -39,6 +39,12 @@ roles/flow_collector_observability_verify/tasks/main.yml command-instead-of-modu
 # that serves the inference port, and the `systemd` module manages a
 # service instead of reporting the effective state of one.
 roles/p40_host_survey/tasks/main.yml command-instead-of-module skip
+# The effective state of the package instance of nfcapd is read with
+# `systemctl show`, because the role has to prove that the instance is
+# **masked** — the mask is the mechanism that the generator of the
+# package cannot defeat — and the `systemd` module does not expose the
+# effective `LoadState` of a unit without changing it.
+roles/flow_collector_nfdump/tasks/main.yml command-instead-of-module skip
 # The decrypted API key is published into the variable that the group scope
 # declares, `polystrata_api_key`. That name is the contract between the
 # role that decrypts the secret and the role that installs the credential
