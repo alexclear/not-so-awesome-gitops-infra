@@ -129,7 +129,7 @@
       systemctl show
       --property=Id
       --value
-      {{ flow_collector_observability_verify_mount_escape.stdout | trim }}
+      "{{ flow_collector_observability_verify_mount_escape.stdout | trim }}"
   changed_when: false
   check_mode: false
   failed_when: false
@@ -147,6 +147,12 @@
   # the raw name, and the two can never be equal: the check was
   # vacuously false, and the verification of ACT-NETFLOW-LAB-04 failed
   # on a collector whose receivers carried the dependency correctly.
+  #
+  # **The argument of the command is quoted.** The escaped name carries a
+  # backslash, and an unquoted shell word eats it: `\x` is an escape
+  # sequence, and the name arrives at the manager as `srv-flowx2ddata`.
+  # The name is therefore quoted, and the quotes are part of the command
+  # and not of the value.
   tags: [observability]
 
 - name: Assert that the receivers keep their dependency on the data mount
