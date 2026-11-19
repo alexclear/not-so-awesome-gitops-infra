@@ -419,6 +419,25 @@
 # deliberately absent: it is delivered through the systemd credential,
 # never through this file.
 #
+# The K/V cache is named explicitly, and the arguments are the ones that
+# the pinned `strata` engine parses (`src/program/generate.cpp`):
+#
+#   --kv fp16|int8   the storage format of the K/V cache
+#   --kv-resident N  the number of cells of each QSA layer that stay in
+#                    VRAM; the whole K/V lives in pinned host memory and
+#                    the freed VRAM goes to the expert slots
+#
+# The engine puts a state into the streamed mode only when the resident
+# cells are fewer than the pages of the context, so `--kv-resident 32768`
+# with a context of 131072 cells is what turns the host-side K/V streaming
+# on. The upstream's own procedure writes exactly this pair for the `qwen`
+# family at 128K (`docs/DETAILS.md`).
+#
+# The setup-only switch `--kv-streaming on` is **not** an engine argument:
+# the pinned engine has no such flag and treats an unknown flag as an
+# error that exits with status 2, so passing it would keep the engine
+# from starting.
+#
 # The tail skip is **not** an argument of this list. The `strata` engine
 # and the `strata-poly` engine have two different interfaces for it:
 #
@@ -466,7 +485,11 @@
           "--mtp",
           "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}",
           "--max-context",
-          "{{ polystrata_model_context | string }}"
+          "{{ polystrata_model_context | string }}",
+          "--kv",
+          "{{ polystrata_qwen38q2_kv_format }}",
+          "--kv-resident",
+          "{{ polystrata_qwen38q2_kv_resident | string }}"
         ],
         "cwd": "{{ polystrata_install_dir }}",
         "tokenizer": "{{ polystrata_data_dir }}/packs/{{ polystrata_model_pack }}/tokenizer",
@@ -532,6 +555,60 @@
         qwen38q2_config.env['STRATA_ROUTE_TAIL_SKIP']
         == polystrata_model_tail_skip | string
       - "'--tail-skip' not in qwen38q2_config.args"
+      # The context has to be named exactly once and with the value that
+      # the registry declares. A second `--max-context` would leave the
+      # engine with two of them, and the engine's parser takes the last
+      # one, so the effective context would not be the one that the
+      # registry declares.
+      - qwen38q2_config.args.count('--max-context') == 1
+      - >-
+        qwen38q2_config.args[qwen38q2_config.args.index('--max-context') + 1]
+        == polystrata_model_context | string
+      # The K/V cache is named exactly once as well, and the two switches
+      # are not duplicated: the engine's parser takes the last of a
+      # repeated switch, so a duplicate would be a configuration that
+      # says one thing and runs another.
+      - qwen38q2_config.args.count('--kv') == 1
+      - qwen38q2_config.args.count('--kv-resident') == 1
+      - >-
+        qwen38q2_config.args[qwen38q2_config.args.index('--kv') + 1]
+        == polystrata_qwen38q2_kv_format
+      - >-
+        qwen38q2_config.args[qwen38q2_config.args.index('--kv-resident') + 1]
+        == polystrata_qwen38q2_kv_resident | string
+      # The K/V precision is the one that the deployment asks for. The
+      # engine accepts fp16, int8, q4_0 and k8v4, and the deployment does
+      # not use the 4-bit format, whose perplexity is measurably worse on
+      # long documents.
+      - qwen38q2_config.args[qwen38q2_config.args.index('--kv') + 1] == 'int8'
+      # The setup-only switch is not an engine argument. The pinned
+      # `strata` engine has no `--kv-streaming` flag and treats an unknown
+      # flag as an error that exits with status 2, so the argument would
+      # keep the engine from starting.
+      - "'--kv-streaming' not in qwen38q2_config.args"
+      # The rest of the configuration is the one that the previous
+      # deployment proved: the same expert cache, the same prefill mode,
+      # the same speculative decoding parameters, the same draft layer and
+      # the same tokenizer. A change of any of them would be a different
+      # measurement and not the one that this deployment is about.
+      - "'--expert-cache' in qwen38q2_config.args"
+      - >-
+        qwen38q2_config.args[qwen38q2_config.args.index('--expert-cache') + 1]
+        == 'auto'
+      - "'--prefill' in qwen38q2_config.args"
+      - >-
+        qwen38q2_config.args[qwen38q2_config.args.index('--prefill') + 1]
+        == 'auto'
+      - "'--spec' in qwen38q2_config.args"
+      - qwen38q2_config.args[qwen38q2_config.args.index('--spec') + 1] == '4'
+      - "'--spec-min-p' in qwen38q2_config.args"
+      - >-
+        qwen38q2_config.args[qwen38q2_config.args.index('--spec-min-p') + 1]
+        == '0.5'
+      - "'--mtp' in qwen38q2_config.args"
+      - >-
+        qwen38q2_config.args[qwen38q2_config.args.index('--mtp') + 1]
+        == polystrata_data_dir ~ '/mtp/' ~ polystrata_mtp_artifact
     fail_msg: >-
       The Qwen3.8 Q2_0 run configuration does not name the `strata` engine,
       the CUDA 12 toolkit, the managed address and port, it carries an API
@@ -539,7 +616,11 @@
       API key belongs in the systemd credential, never in the run
       configuration, and the tail skip has to be the environment variable
       `STRATA_ROUTE_TAIL_SKIP`, because the `strata` engine has no
-      `--tail-skip` flag and refuses to start on an unknown argument.
+      `--tail-skip` flag and refuses to start on an unknown argument. The
+      context and the two K/V switches have to be named exactly once each,
+      and the `--kv-streaming` switch is a switch of the upstream's
+      `setup.py` and not of the engine, so the engine would refuse to start
+      on it.
     quiet: true
   vars:
     qwen38q2_config: "{{ polystrata_qwen38q2_config_raw.content | b64decode | from_json }}"

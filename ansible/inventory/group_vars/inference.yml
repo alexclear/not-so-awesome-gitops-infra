@@ -170,7 +170,20 @@ polystrata_models:
     # engine is the CUDA 12 build in `engine-cuda12/`, which is the one
     # the Coder installation already uses.
     engine: strata
-    context: 32768
+    # The context of the model.
+    #
+    # 131072 tokens, with the K/V cache streamed to the host memory. The
+    # engine's own interface for the streaming is `--kv-resident N`, which
+    # the run configuration of this model carries; the setup-only switch
+    # `--kv-streaming on` belongs to the upstream's `setup.py` and not to
+    # the engine, so the engine would refuse to start on it.
+    #
+    # The value is the one that the upstream's own procedure writes for the
+    # `qwen` family at 128K (`setup.py` and `docs/DETAILS.md` of the pinned
+    # revision): the context's K/V cache stays in the host's pinned RAM and
+    # only the part that the attention reads is in VRAM, and the freed VRAM
+    # goes to the expert slots.
+    context: 131072
     vision: "no"
     display_name: Qwen3.8-Flash-Next GSQ-RCO Q2_0
     config: strata-q2_0.json

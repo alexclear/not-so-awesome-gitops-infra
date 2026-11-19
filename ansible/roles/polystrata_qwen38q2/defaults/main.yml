@@ -25,3 +25,51 @@ polystrata_qwen38q2_download_timeout: 21600
 # The timeout of the token extraction. The tool reads the GGUF header and
 # writes the tokenizer directory.
 polystrata_qwen38q2_tokenizer_timeout: 3600
+
+# The K/V cache of the `strata` engine: the storage format and the number
+# of cells that stay in VRAM.
+#
+# The interface is the engine's own command line, and the pinned revision
+# of `src/program/generate.cpp` proves it:
+#
+#   --kv fp16|int8   KV storage (plan v0.3 P7): int8 codes + fp16 scale per
+#                    64 values, half the VRAM; default fp16 until gate G-C
+#                    accepts int8
+#   --kv-resident N  KV streaming: keep N cells of each QSA layer in VRAM
+#                    (min 20480) and the whole K/V in pinned RAM; the freed
+#                    VRAM goes to expert slots. 0 (default): all of it in
+#                    VRAM. A context of N cells or fewer is not streamed
+#
+# `--kv int8` is the upstream's own default for a context of 64K and more
+# (`setup.py`, the `qwen` family at 128K), and it is written explicitly so
+# that the run configuration names the precision that the engine runs with
+# instead of depending on a default that the upstream can change.
+#
+# `--kv-resident 32768` is what turns the host-side K/V streaming on. The
+# engine's own plan (`src/core/layer.cpp`, `kv_plan`) puts a state into the
+# streamed mode only when the resident cells are fewer than the pages of
+# the context:
+#
+#   const int64_t r = (std::max(g_kv_resident, qsa_kv_resident_min())
+#                      + s.page_size - 1) / s.page_size;
+#   if (r < p.pages) { p.mode = 1; p.slots = r; }
+#
+# With a context of 131072 cells and 32768 resident cells, the resident
+# cells are a quarter of the pages, so `p.mode` is 1 and the engine keeps
+# the authoritative K/V in pinned host memory and only the resident window
+# in VRAM. The freed VRAM goes to the expert cache, which the engine sizes
+# automatically (`--expert-cache auto`).
+#
+# The value is the one that the upstream's own `setup.py` writes for the
+# `qwen` family at 128K (`docs/DETAILS.md`: "at 64K and more, setup keeps
+# the context's KV cache in RAM and only the part the attention reads in
+# VRAM (`--kv-resident 32768`)"), and it is above the engine's own floor
+# of 20480 cells.
+#
+# The setup-only switch `--kv-streaming on` is **not** an engine argument.
+# The pinned `src/program/generate.cpp` has no such flag and treats an
+# unknown flag as an error that exits with status 2, so passing it would
+# keep the engine from starting. `--kv-streaming` belongs to the
+# upstream's `setup.py`, which writes `--kv-resident` on its answer.
+polystrata_qwen38q2_kv_format: int8
+polystrata_qwen38q2_kv_resident: 32768

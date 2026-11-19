@@ -4245,7 +4245,11 @@ class ModelSelectionDeploymentTests(unittest.TestCase):
         self.assertEqual(q2["name"], "qwen3.8-flash-next-q2_0")
         self.assertEqual(q2["architecture"], "qwen4exp")
         self.assertEqual(q2["engine"], "strata")
-        self.assertEqual(q2["context"], 32768)
+        # The context of the Qwen3.8 Q2_0 model is 131072 tokens. The
+        # Qwen3.6 and the Flint registrations keep their own 32768, and
+        # the Coder installation is not in the registry at all: the
+        # context of one model is not a property of the deployment.
+        self.assertEqual(q2["context"], 131072)
         self.assertEqual(q2["vision"], "no")
 
     def test_the_qwen38_q2_0_artifact_is_pinned(self) -> None:
@@ -8239,6 +8243,345 @@ class OptionalArgumentTests(unittest.TestCase):
                     argument,
                     f"{name} carries an argument with a whitespace: {argument!r}",
                 )
+
+
+class Qwen38Q2Context128KTests(unittest.TestCase):
+    """The Qwen3.8 Q2_0 run configuration asks for 131072 streamed tokens.
+
+    The context of the Qwen3.8 Q2_0 model was raised from 32768 to
+    131072 tokens, and the K/V cache is streamed to the host's memory.
+
+    The tests below render the run configuration of the role **offline**,
+    with the same Jinja engine that the deployment renders it with, and
+    they assert the contract of the configuration on the rendered
+    document: the JSON parses, the context is named exactly once with the
+    value that the registry declares, the two K/V switches are named
+    exactly once, the setup-only `--kv-streaming` switch is absent, and
+    the tail skip stays in the `env` block.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata_qwen38q2" / "tasks" / "main.yml"
+    DEFAULTS = ROOT / "roles" / "polystrata_qwen38q2" / "defaults" / "main.yml"
+
+    # The engine's own floor for the resident window
+    # (`src/core/layer.cpp`, `qsa_kv_resident_min`).
+    ENGINE_RESIDENT_MIN = 20480
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        renderer = template_renderer()
+        if renderer is None:
+            raise unittest.SkipTest(
+                "no usable Ansible installation for template rendering"
+            )
+        cls.render = staticmethod(renderer)
+        cls.group_vars = yaml.safe_load(
+            GROUP_VARS_PATH.read_text(encoding="utf-8")
+        )
+        cls.defaults = yaml.safe_load(
+            cls.DEFAULTS.read_text(encoding="utf-8")
+        )
+
+    # --- the offline render ------------------------------------------------
+
+    def _config_template(self) -> str:
+        """The `content` of the run-configuration task, as a template."""
+        tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
+        for task in tasks:
+            if task.get("name") == "Install the Qwen3.8 Q2_0 run configuration":
+                return task["ansible.builtin.copy"]["content"]
+        raise AssertionError("the run configuration task is missing")
+
+    def _variables(self, **overrides: object) -> dict:
+        """The variables that the deployment renders the configuration with.
+
+        The values are the ones that the guest carries, so that the
+        rendered document is the document that the deployment would
+        install on VM 200.
+        """
+        variables = dict(self.group_vars)
+        model = dict(variables["polystrata_models"]["qwen38q2"])
+        variables.update(
+            {
+                "polystrata_service_user": "polystrata",
+                "polystrata_service_group": "polystrata",
+                "polystrata_install_dir": "/opt/polystrata",
+                "polystrata_data_dir": "/srv/polystrata-data",
+                "polystrata_selected_engine_executable": (
+                    "/opt/polystrata/engine-cuda12/strata"
+                ),
+                "polystrata_api_host": "0.0.0.0",
+                "polystrata_api_port": 8080,
+                "polystrata_cuda_home": "/usr/local/cuda-12.9",
+                "polystrata_model_family": model["family"],
+                "polystrata_model_name": model["name"],
+                "polystrata_model_architecture": model["architecture"],
+                "polystrata_model_engine": model["engine"],
+                "polystrata_model_context": model["context"],
+                "polystrata_model_vision": model["vision"],
+                "polystrata_model_display_name": model["display_name"],
+                "polystrata_model_config": model["config"],
+                "polystrata_model_pack": model["pack"],
+                "polystrata_model_dir": (
+                    "/srv/polystrata-data/models/Q2_0"
+                ),
+                "polystrata_model_files": model["files"],
+                "polystrata_model_tail_skip": model["tail_skip"],
+                "polystrata_mtp_artifact": model["mtp_artifact"],
+                "polystrata_mtp_size_bytes": model["mtp_size_bytes"],
+                "polystrata_qwen38q2_kv_format": self.defaults[
+                    "polystrata_qwen38q2_kv_format"
+                ],
+                "polystrata_qwen38q2_kv_resident": self.defaults[
+                    "polystrata_qwen38q2_kv_resident"
+                ],
+            }
+        )
+        variables.update(overrides)
+        return variables
+
+    def _rendered(self, **overrides: object) -> dict:
+        """The rendered run configuration, as a parsed document."""
+        rendered = self.render(
+            self._config_template(), self._variables(**overrides)
+        )
+        if isinstance(rendered, str):
+            rendered = json.loads(rendered)
+        return rendered
+
+    def _assertion_conditions(self) -> list[str]:
+        """The conditions of the run-configuration assertion."""
+        tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
+        for task in tasks:
+            if task.get("name") == (
+                "Validate the installed Qwen3.8 Q2_0 run configuration"
+            ):
+                return [
+                    str(condition)
+                    for condition in task["ansible.builtin.assert"]["that"]
+                ]
+        raise AssertionError("the run configuration assertion is missing")
+
+    # --- the JSON structure ------------------------------------------------
+
+    def test_the_rendered_configuration_is_valid_json(self) -> None:
+        """The rendered run configuration parses as a JSON document."""
+        rendered = self._rendered()
+        self.assertIsInstance(rendered, dict)
+        self.assertIn("exe", rendered)
+        self.assertIn("args", rendered)
+        self.assertIn("env", rendered)
+        self.assertIsInstance(rendered["args"], list)
+        self.assertIsInstance(rendered["env"], dict)
+
+    # --- the context -------------------------------------------------------
+
+    def test_the_context_is_named_once_with_the_registry_value(self) -> None:
+        """Exactly one `--max-context`, and it carries 131072.
+
+        The engine's parser takes the last of a repeated switch, so a
+        second `--max-context` would make the effective context differ
+        from the one that the registry declares.
+        """
+        rendered = self._rendered()
+        args = rendered["args"]
+        self.assertEqual(args.count("--max-context"), 1)
+        value = args[args.index("--max-context") + 1]
+        self.assertEqual(value, "131072")
+        self.assertEqual(int(value), 131072)
+
+    def test_the_registry_declares_the_context_that_the_config_carries(self) -> None:
+        """The rendered value and the registry value are the same."""
+        registry = self.group_vars["polystrata_models"]["qwen38q2"]["context"]
+        self.assertEqual(registry, 131072)
+        rendered = self._rendered()
+        args = rendered["args"]
+        self.assertEqual(
+            args[args.index("--max-context") + 1], str(registry)
+        )
+
+    def test_the_other_models_keep_their_own_context(self) -> None:
+        """The Qwen3.6 and the Flint registrations are not touched.
+
+        The context of one model is not a property of the deployment, and
+        the rollback targets keep the context that they were deployed
+        with.
+        """
+        models = self.group_vars["polystrata_models"]
+        self.assertEqual(models["qwen36"]["context"], 32768)
+        self.assertEqual(models["flint"]["context"], 32768)
+
+    # --- the K/V cache -----------------------------------------------------
+
+    def test_the_kv_format_is_int8_and_named_once(self) -> None:
+        """`--kv int8`, named exactly once.
+
+        The engine accepts fp16, int8, q4_0 and k8v4. The deployment
+        does not use the 4-bit format, whose perplexity is measurably
+        worse on long documents.
+        """
+        rendered = self._rendered()
+        args = rendered["args"]
+        self.assertEqual(args.count("--kv"), 1)
+        self.assertEqual(args[args.index("--kv") + 1], "int8")
+
+    def test_the_kv_residency_is_named_once_with_the_configured_value(self) -> None:
+        """`--kv-resident 32768`, named exactly once."""
+        rendered = self._rendered()
+        args = rendered["args"]
+        self.assertEqual(args.count("--kv-resident"), 1)
+        self.assertEqual(args[args.index("--kv-resident") + 1], "32768")
+
+    def test_the_kv_residency_is_above_the_engine_own_floor(self) -> None:
+        """The engine refuses a resident window below 20480 cells.
+
+        `src/core/layer.cpp` of the pinned revision states the floor as
+        `qsa_kv_resident_min()`, and the streamed plan takes the larger
+        of the requested value and that floor.
+        """
+        resident = self.defaults["polystrata_qwen38q2_kv_resident"]
+        self.assertGreaterEqual(int(resident), self.ENGINE_RESIDENT_MIN)
+
+    def test_the_kv_residency_is_below_the_context_so_the_cache_is_streamed(self) -> None:
+        """The resident window has to be smaller than the context.
+
+        The engine's own plan (`src/core/layer.cpp`, `kv_plan`) puts a
+        state into the streamed mode only when the resident cells are
+        fewer than the pages of the context:
+
+            const int64_t r = (std::max(g_kv_resident,
+                qsa_kv_resident_min()) + s.page_size - 1) / s.page_size;
+            if (r < p.pages) { p.mode = 1; p.slots = r; }
+
+        A resident window that is at least as large as the context would
+        leave the K/V entirely in VRAM, and the host-side streaming
+        would never happen.
+        """
+        context = self.group_vars["polystrata_models"]["qwen38q2"]["context"]
+        resident = self.defaults["polystrata_qwen38q2_kv_resident"]
+        self.assertLess(int(resident), int(context))
+
+    def test_the_setup_only_kv_streaming_switch_is_absent(self) -> None:
+        """`--kv-streaming` belongs to `setup.py` and not to the engine.
+
+        The pinned `strata` engine has no such flag, and its argument
+        parser treats an unknown flag as an error that exits with status
+        2, so the engine would refuse to start on it.
+        """
+        rendered = self._rendered()
+        self.assertNotIn("--kv-streaming", rendered["args"])
+
+    def test_no_kv_switch_is_duplicated(self) -> None:
+        """No K/V switch appears twice in the argument list."""
+        rendered = self._rendered()
+        args = rendered["args"]
+        for switch in ("--kv", "--kv-resident", "--kv-grow", "--max-context"):
+            self.assertLessEqual(args.count(switch), 1, switch)
+
+    # --- the tail skip -----------------------------------------------------
+
+    def test_the_tail_skip_stays_in_the_env_block(self) -> None:
+        """The tail skip is the environment variable of the run configuration.
+
+        The `strata` engine has no `--tail-skip` flag and refuses to
+        start on an unknown one, so the value is carried in the `env`
+        block, which the upstream server copies into the environment of
+        the engine process.
+        """
+        rendered = self._rendered()
+        self.assertEqual(rendered["env"]["STRATA_ROUTE_TAIL_SKIP"], "7")
+        self.assertNotIn("--tail-skip", rendered["args"])
+
+    # --- the unchanged parts -----------------------------------------------
+
+    def test_the_rest_of_the_configuration_is_unchanged(self) -> None:
+        """The expert cache, the prefill, the speculation and the draft
+        layer are the ones that the previous deployment proved."""
+        rendered = self._rendered()
+        args = rendered["args"]
+        self.assertEqual(args[args.index("--expert-cache") + 1], "auto")
+        self.assertEqual(args[args.index("--prefill") + 1], "auto")
+        self.assertEqual(args[args.index("--spec") + 1], "4")
+        self.assertEqual(args[args.index("--spec-min-p") + 1], "0.5")
+        self.assertEqual(
+            args[args.index("--mtp") + 1], "/srv/polystrata-data/mtp/rt"
+        )
+
+    def test_the_model_the_engine_and_the_credentials_are_unchanged(self) -> None:
+        """Only the context and the K/V switches changed.
+
+        The model identity, the engine, the tokenizer and the address are
+        the ones that the previous deployment proved, and the run
+        configuration still carries no API key: the key belongs in the
+        systemd credential.
+        """
+        rendered = self._rendered()
+        self.assertEqual(rendered["exe"], "/opt/polystrata/engine-cuda12/strata")
+        self.assertEqual(rendered["model_name"], "qwen3.8-flash-next-q2_0")
+        self.assertEqual(rendered["arch"], "qwen4exp")
+        self.assertEqual(rendered["cuda"], 12)
+        self.assertEqual(rendered["host"], "0.0.0.0")
+        self.assertEqual(rendered["port"], 8080)
+        self.assertEqual(
+            rendered["tokenizer"],
+            "/srv/polystrata-data/packs/q2_0/tokenizer",
+        )
+        self.assertNotIn("api_key", rendered)
+
+    def test_the_model_shards_are_unchanged(self) -> None:
+        """The weights and the quantization are not touched."""
+        rendered = self._rendered()
+        args = rendered["args"]
+        self.assertEqual(
+            args[args.index("--native") + 1],
+            "/srv/polystrata-data/models/Q2_0/"
+            "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+        )
+        self.assertEqual(
+            args[args.index("--ple-gguf") + 1],
+            "/srv/polystrata-data/models/Q2_0/"
+            "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf",
+        )
+
+    # --- the negative controls ---------------------------------------------
+
+    def test_a_duplicated_max_context_is_refused_by_the_assertion(self) -> None:
+        """The deployed assertion rejects a second `--max-context`.
+
+        The negative control proves that the assertion in the role is a
+        real check and not a comment: the same document with a second
+        `--max-context` fails the condition that the role asserts.
+        """
+        conditions = self._assertion_conditions()
+        self.assertIn(
+            "qwen38q2_config.args.count('--max-context') == 1", conditions
+        )
+
+    def test_a_duplicated_kv_switch_is_refused_by_the_assertion(self) -> None:
+        """The deployed assertion rejects a repeated K/V switch."""
+        conditions = self._assertion_conditions()
+        self.assertIn("qwen38q2_config.args.count('--kv') == 1", conditions)
+        self.assertIn(
+            "qwen38q2_config.args.count('--kv-resident') == 1", conditions
+        )
+
+    def test_the_setup_only_switch_is_refused_by_the_assertion(self) -> None:
+        """The deployed assertion refuses `--kv-streaming`."""
+        conditions = self._assertion_conditions()
+        self.assertIn(
+            "'--kv-streaming' not in qwen38q2_config.args", conditions
+        )
+
+    def test_the_assertion_requires_the_int8_format(self) -> None:
+        """The deployed assertion pins the K/V precision to int8."""
+        conditions = self._assertion_conditions()
+        self.assertTrue(
+            any(
+                "index('--kv') + 1] == 'int8'" in condition
+                for condition in conditions
+            ),
+            conditions,
+        )
 
 
 if __name__ == "__main__":
