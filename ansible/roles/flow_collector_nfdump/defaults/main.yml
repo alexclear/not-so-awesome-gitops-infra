@@ -40,6 +40,27 @@ flow_collector_nfdump_port: 9995
 # defaults of the role that owns the analytics path.
 flow_collector_nfdump_analytics_port: 2055
 
+# The instance of the package that the role stops, disables and masks.
+#
+# The Ubuntu package of nfdump ships the unit `nfdump@.service` and an
+# instance called `default`, and the instance is the one that the
+# generator of the package enables.
+flow_collector_nfdump_package_instance: default
+
+# The configuration file of that instance.
+#
+# The generator of the package reads every file of `/etc/nfdump/` and
+# enables an instance for every configuration that carries options. The
+# role therefore moves the configuration aside, so that the generator
+# has nothing to enable.
+flow_collector_nfdump_package_instance_config: default.conf
+
+# The archive of the configuration that the role moved aside.
+#
+# The configuration is **not** deleted: it is kept, so that the change
+# stays visible and reversible.
+flow_collector_nfdump_package_config_archive: /var/backups/flow-collector/nfdump-default.conf
+
 # The directory that holds the archive, on the dedicated data disk.
 flow_collector_nfdump_directory: /srv/flow-data/nfcapd
 
