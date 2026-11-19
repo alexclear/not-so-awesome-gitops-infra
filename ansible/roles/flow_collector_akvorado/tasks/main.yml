@@ -55,21 +55,14 @@
     mode: "0750"
   loop:
     - "{{ flow_collector_akvorado_deploy_root }}"
-    - "{{ flow_collector_akvorado_kafka_dir }}"
-    - "{{ flow_collector_akvorado_clickhouse_dir }}"
     - "{{ flow_collector_akvorado_run_dir }}"
     - "{{ flow_collector_akvorado_console_db_dir }}"
     - "{{ flow_collector_akvorado_geoip_dir }}"
     - "{{ flow_collector_akvorado_config_dir }}"
-  tags: [akvorado]
-- name: Own the Kafka data directory by the user of the Kafka image
-  ansible.builtin.file:
-    path: "{{ flow_collector_akvorado_kafka_dir }}"
-    state: directory
-    owner: "{{ flow_collector_akvorado_kafka_uid }}"
-    group: "{{ flow_collector_akvorado_kafka_gid }}"
-    mode: "0750"
-  changed_when: false
+  # The Kafka and the ClickHouse data directories are **not** in this list:
+  # they belong to the accounts of the images that write into them, and the
+  # two dedicated ownership tasks below set them. If this task claimed them
+  # as well, the two tasks would fight over the ownership on every run.
   tags: [akvorado]
 # --- The upstream release ---------------------------------------------------
 #
@@ -275,6 +268,15 @@
     '--wait' in flow_collector_akvorado_up.stdout
     or 'Recreated' in flow_collector_akvorado_up.stdout
     or 'Created' in flow_collector_akvorado_up.stdout
+  tags: [akvorado]
+- name: Own the Kafka data directory by the user of the Kafka image
+  ansible.builtin.file:
+    path: "{{ flow_collector_akvorado_kafka_dir }}"
+    state: directory
+    owner: "{{ flow_collector_akvorado_kafka_uid }}"
+    group: "{{ flow_collector_akvorado_kafka_gid }}"
+    mode: "0750"
+  changed_when: false
   tags: [akvorado]
 - name: Own the ClickHouse data directory by the user of the ClickHouse image
   ansible.builtin.file:

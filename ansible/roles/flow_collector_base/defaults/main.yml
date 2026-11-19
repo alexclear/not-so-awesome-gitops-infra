@@ -29,10 +29,18 @@ flow_collector_base_packages:
 #
 # The paths are relative so that the data root itself is declared exactly
 # once, in the group variables. The role creates the data root itself.
+#
+# The directories of the **archive path** and of the operational log belong
+# to the `flow` account of the laboratory.
+#
+# The directories of the **analytics path** (`kafka` and `clickhouse`) are
+# deliberately *not* in this list: they belong to the accounts of the images
+# that write into them (the Kafka image runs as uid 1000 and the ClickHouse
+# image as uid 101), and the role `flow_collector_akvorado` owns them. If
+# this role claimed them as well, the two roles would fight over the
+# ownership on every run and the deployment would never converge.
 flow_collector_base_relative_directories:
   - nfcapd
-  - kafka
-  - clickhouse
   - akvorado
   - log
 

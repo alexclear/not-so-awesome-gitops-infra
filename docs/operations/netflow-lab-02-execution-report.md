@@ -273,11 +273,30 @@ deployment:
 
 | Playbook | Second run |
 | --- | --- |
-| `flow_collector.yml` | `ok=78 changed=0 failed=0` |
+| `flow_collector.yml` | `ok=78 changed=0 failed=0 skipped=1` |
 | `flow_collector_stack.yml` | `ok=107 changed=0 failed=0` |
 | `flow_exporter_inference.yml` | `ok=39 changed=0 failed=0` |
 | `flow_exporter_collector.yml` | `ok=39 changed=0 failed=0` |
 | `flow_exporter_proxmox.yml` | `ok=39 changed=0 failed=0` |
+
+**One ownership conflict was found by this check and corrected.** The
+bootstrap role and the analytics role both claimed the Kafka and the
+ClickHouse data directories: the bootstrap role claimed them for the
+`flow` account, the analytics role for the accounts of the images that
+write into them (uid 1000 and uid 101). The two roles therefore fought
+over the ownership, and the deployment did not converge: the second run
+reported `changed=1`.
+
+The correction is that **each role owns only the directories that belong
+to it**. The bootstrap role creates the archive directory, the state
+directory and the log directory; the analytics role creates the
+directories of its stack and owns the two data directories of the
+containers. The ownership tasks of the analytics role run *after* the
+stack is up, because the containers change the ownership of their own
+data directory when they start.
+
+The check is therefore genuine: it found a real defect of convergence, and
+the defect is fixed and re-verified.
 
 ### 3.2 The archive path
 
