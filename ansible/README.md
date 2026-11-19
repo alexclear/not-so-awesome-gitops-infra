@@ -10,60 +10,81 @@ The Proxmox host, the VM definitions and the PCI mapping remain
 OpenTofu-managed and are not modified by these playbooks.
 
 The two lifecycles are kept apart on purpose: no play of this directory
-ever targets both groups, and no play targets the `flow_exporters` group
-at all. The exporter group is a *declaration* of the hosts that will
-export flows in the next stage of the laboratory; `softflowd` is not
-installed by this repository.
+ever targets both groups at the same time.
 
-## The flow collector (ACT-NETFLOW-LAB-01)
+Since ACT-NETFLOW-LAB-02 the `flow_exporters` group is a **real
+Ansible target**: the three exporters of the laboratory — the inference
+guest, the collector guest and the Proxmox host — are managed by the
+`flow_exporter_softflowd` role, with the exporter identity, the exported
+interface and the sampling policy declared in `inventory/host_vars/`.
 
-`playbooks/flow_collector.yml` bootstraps the collector. It runs two
-roles:
+## The flow collector
+
+### The bootstrap
+
+`playbooks/flow_collector.yml` bootstraps the collector. It runs three
+roles in an order that is a **gate**:
 
 | Role | What it does |
 | --- | --- |
-| `flow_collector_storage` | discovers the dedicated data disk by the serial `flow-collector-data`, refuses a disk that is neither blank nor already managed, creates the ext4 filesystem **only** on a verified blank disk, and mounts it persistently by its **filesystem UUID** at `/srv/flow-data` |
-| `flow_collector_base` | proves the identity of the guest (the hostname **and** the machine ID), installs the QEMU guest agent and the minimal administration tooling, requires a synchronised clock, and creates the directory layout of the future stack |
+| `flow_collector_preflight` | proves the identity of the guest — the hostname, the **machine ID**, the operating system, the architecture, the AVX2 capability, the identity of the data disk and the state of the storage mount — and records an **authoritative** result that carries the identifier of the current run |
+| `flow_collector_storage` | discovers the data disk by its serial, refuses a disk that is neither blank nor already managed, creates the ext4 filesystem **only** on a verified blank disk, and mounts it persistently by its **filesystem UUID** |
+| `flow_collector_base` | installs the QEMU guest agent and the minimal administration tooling, requires a synchronised clock, and creates the directory layout of the stack |
 
-The role is **fail-closed** by construction. The formatting task runs
-only when the disk is classified as `blank`:
+**Every mutating role requires the authoritative preflight result of the
+current run.** The gate is `roles/flow_collector_preflight/tasks/require_preflight.yml`,
+and every task of the preflight carries the `always` tag, so the preflight
+runs in *every* selection of the playbook. A direct invocation of a
+mutating role, without the preflight, fails before the first mutating
+task.
 
-```yaml
-- name: Create the ext4 filesystem on the verified blank data disk
-  community.general.filesystem:
-    fstype: "{{ flow_collector_storage_disk_filesystem }}"
-    dev: "{{ flow_collector_storage_identity.device.path }}"
-    force: false
-    state: present
-  when: flow_collector_storage_disk_state.format_required
+### The application stack
+
+`playbooks/flow_collector_stack.yml` installs the two independent
+collection paths, the firewall and the capacity guard:
+
+| Role | What it does |
+| --- | --- |
+| `flow_collector_nfdump` | the **archive path**: the Ubuntu-packaged `nfdump` on UDP 9995, a 300-second rotation, a seven-day `nfexpire` retention, a dedicated systemd unit that runs as the `flow` account and that declares `RequiresMountsFor=` and `AssertPathIsMountPoint=` |
+| `flow_collector_akvorado` | the **analytics path**: the upstream Akvorado release through Docker Compose, every image pinned by an immutable digest, the console bound to the loopback, the unauthenticated default user removed, and the container ownership of every image verified rather than assumed |
+| `flow_collector_security` | the firewall: the two collection ports for the trusted network, the management path, and a default deny for everything else |
+| `flow_collector_observability` | the capacity guard: a warning at 70 %, a critical at 80 %, and a **suspension of the pilot ingestion** at 85 % or with less than 10 GiB free. The guard never deletes anything. |
+
+The CLI of the *installed* binaries is verified against the running
+binaries rather than assumed, and the role refuses to start a service
+whose binary does not expose the options that the configuration uses.
+
+### The exporters
+
+One role, `flow_exporter_softflowd`, manages the three exporters, with
+per-host settings in `inventory/host_vars/`. The three stages are three
+playbooks, because the stages are three decisions:
+
+```sh
+ansible-playbook -i inventory/homelab.ini playbooks/flow_exporter_inference.yml
+ansible-playbook -i inventory/homelab.ini playbooks/flow_exporter_collector.yml
+ansible-playbook -i inventory/homelab.ini playbooks/flow_exporter_proxmox.yml
 ```
 
-There is no unconditional `mkfs`, no partition deletion and no disk
-wiping anywhere in the role, and `force: false` makes the module refuse
-to overwrite a filesystem that it did not create.
+**A stage that fails stops the deployment before the next stage begins.**
+The role verifies the identity of the interface against the live facts of
+the host before it installs anything, validates the command line of the
+exporter before it activates it, and never starts an exporter whose
+interface identity or collector endpoint differs from the approved
+inventory.
 
-The data directories of the future stack are created and owned by the
-`flow` service account, but **no application is installed**:
-`softflowd`, `nfcapd`/`nfdump`, Kafka, ClickHouse, Docker and Akvorado
-belong to the next stage.
-
-The read-only tasks carry `check_mode: false`, so a `--check` run still
-proves the identity of the guest, the AVX2 capability, the identity and
-the state of the disk, the mount and the capacity. The one task that
-`--check` cannot execute is the formatting itself; that path is proven
-by the real first run.
-
-Run it:
+### The run
 
 ```sh
 export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
 ansible -i inventory/homelab.ini flow_collectors -m ansible.builtin.ping
 ansible-playbook -i inventory/homelab.ini playbooks/flow_collector.yml
-ansible-playbook -i inventory/homelab.ini playbooks/flow_collector.yml --check --diff
-ansible-lint playbooks/flow_collector.yml roles/flow_collector_base roles/flow_collector_storage
+ansible-playbook -i inventory/homelab.ini playbooks/flow_collector_stack.yml
+ansible-lint playbooks/ roles/flow_collector_* roles/flow_exporter_softflowd
 ```
 
-The capacity report, the storage model and the execution record are in
+The capacity report, the measured values, the execution record and the
+operating manual are in
 [`../docs/operations/`](../docs/operations/).
 
 ## Requirements

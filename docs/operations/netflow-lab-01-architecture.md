@@ -10,11 +10,12 @@ independence is the point: it is what makes the archive a usable
 fallback for the interactive analytics, and it is what keeps a failure in
 one path from taking the other path with it.
 
-> **This ACT installed the infrastructure only.** The collector VM
-> exists, its storage is ready and it is managed by Ansible. The
-> application stack — `softflowd`, `nfcapd`/`nfdump`, Kafka, ClickHouse
-> and Akvorado — is **not** installed. No flow has been ingested. The
-> laboratory is not functional; it is prepared.
+> **This document describes the architecture.** The state of the
+> deployment after **ACT-NETFLOW-LAB-02** is recorded in
+> [the execution report of that ACT](netflow-lab-02-execution-report.md).
+> The laboratory is functional: both collection paths ingest, and the
+> three exporters export. The measured values are in
+> [the measured capacity report](netflow-lab-02-capacity-measurement.md).
 
 ---
 
@@ -102,15 +103,18 @@ interfaces over the retention window.
 
 The declaration for this laboratory:
 
-| Exporter | Address | Exported interface | Note |
-| --- | --- | --- | --- |
-| `ubuntu-inference-01` | `192.168.50.239` | the guest's `eth0` | the inference VM |
-| `pve` | `192.168.50.201` | `vmbr0` | the Proxmox host; observes the virtual network |
-| `ubuntu-flow-collector-01` | `192.168.50.69` | the guest's `eth0` | the collector itself |
+| Exporter | Address | Exported interface | Index | Note |
+| --- | --- | --- | --- | --- |
+| `ubuntu-inference-01` | `192.168.50.239` | the guest's `eth0` | 2 | the inference VM |
+| `ubuntu-flow-collector-01` | `192.168.50.69` | the guest's `eth0` | 2 | the collector itself |
+| `pve` | `192.168.50.201` | `vmbr0` | 4 | the Proxmox host; observes the virtual network |
 
-`pve` is not an SSH target of this repository. It is declared in the
-inventory as an exporter and it is configured outside Ansible, in the
-same way as the firewall of the host.
+Since ACT-NETFLOW-LAB-02 the three exporters are **real Ansible
+targets**. The `flow_exporter_softflowd` role manages them, with the
+exporter identity, the exported interface, its index and the sampling
+policy declared in `ansible/inventory/host_vars/`. The role verifies
+the index against the live facts of the host before it installs
+anything.
 
 ### 2.4 Seven-day retention
 
