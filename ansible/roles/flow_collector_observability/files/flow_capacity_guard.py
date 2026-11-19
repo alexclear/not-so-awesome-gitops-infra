@@ -507,6 +507,24 @@ def compose_containers(compose_files: list[str], project: str) -> list[dict]:
     `healthy` while the laboratory ingested nothing. The distinction is
     therefore carried in the return value, and the probe fails closed on
     it.
+
+    **An empty answer is not proof of an empty project.** The live
+    collector of ACT-NETFLOW-LAB-04 found the second half of the same
+    defect. `docker compose ps` resolves the project by its **name**
+    when `COMPOSE_PROJECT_NAME` is set, and it then lists the containers
+    of that name from the labels of the daemon — **without reading the
+    Compose files at all**. When the files are absent or empty, the
+    query therefore answers with the **status 0** and with **no output
+    at all**, and the empty answer was read as "the project has no
+    container".
+
+    The census therefore verifies that the **configuration** of the
+    project is readable before it trusts an empty answer, and it reads
+    the configuration with `docker compose config --services`, which
+    fails when the files cannot be parsed. An empty answer with a
+    readable configuration is the observation that the project has no
+    container, and an empty answer with an unreadable configuration is
+    the observation that the query did not answer.
     """
     command = ["docker", "compose"]
     for compose_file in compose_files:
@@ -549,7 +567,43 @@ def compose_containers(compose_files: list[str], project: str) -> list[dict]:
                 "health": entry.get("Health", "") or "",
             }
         )
+    if not containers and not compose_configuration_is_readable(compose_files):
+        # The query answered with **nothing**, and the configuration of
+        # the project cannot be read. The two facts are not the same: the
+        # first is the observation that the project has no container, and
+        # the second is the observation that the query did not answer.
+        # The census fails closed on it.
+        return None
     return containers
+
+
+def compose_configuration_is_readable(compose_files: list[str]) -> bool:
+    """Return true when the Compose configuration of the project parses.
+
+    The command is `docker compose config --services`, and it is the
+    **configuration** that the container query does not need when it
+    resolves the project by its name. The command lists the services that
+    the configuration declares, and it fails when the files are absent,
+    empty or malformed.
+
+    The check is only meaningful for an **empty** container list: a
+    non-empty list is the observation of the containers themselves, and
+    it does not depend on the configuration.
+    """
+    command = ["docker", "compose"]
+    for compose_file in compose_files:
+        command.extend(["--file", compose_file])
+    command.extend(["config", "--services"])
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return completed.returncode == 0
 
 
 def engine_containers(project: str) -> list[dict] | None:
