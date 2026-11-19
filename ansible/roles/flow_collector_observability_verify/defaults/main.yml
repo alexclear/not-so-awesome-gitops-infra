@@ -32,3 +32,19 @@ flow_collector_observability_verify_receiver_units:
 # of that path, and the name of the unit is computed by systemd itself
 # with `systemd-escape --path --suffix=mount`.
 flow_collector_observability_verify_data_mount_point: "{{ flow_collector_data_root }}"
+
+# The backslash, and the doubled backslash.
+#
+# The systemd manager renders the **escaped** name of a unit in its
+# property lists — the `Requires=` and the `After=` — with the backslash
+# of the escape sequence **doubled**, and with the name quoted. The unit
+# of `/srv/flow-data` is `srv-flow\x2ddata.mount`, and the manager
+# prints it as `"srv-flow\\x2ddata.mount"`.
+#
+# The comparison of the dependency is therefore made against the name
+# with its backslash doubled, and the two forms are declared here as
+# variables. A literal backslash inside a Jinja expression is fragile —
+# it passes through the YAML parser, the Jinja parser and the shell — and
+# a variable carries it without any of them.
+flow_collector_observability_verify_backslash: '\'
+flow_collector_observability_verify_double_backslash: '\\'
