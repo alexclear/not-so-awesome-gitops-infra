@@ -152,6 +152,15 @@ class FakeSystemd:
         # A `docker compose ps` that does not answer. The query returns
         # `None`, and the guard has to fail closed on it.
         self.compose_query_fails: bool = False
+        # A `docker compose ps` that answers with the **status 0** and with
+        # **no output at all**, because the project is resolved by its name
+        # and the configuration is not read. The query did not answer, and
+        # the guard has to fail closed on it.
+        self.compose_query_is_silent: bool = False
+        # A Compose configuration that cannot be read. The `docker compose
+        # config --services` command fails, and the guard may not trust an
+        # empty answer of the container query.
+        self.compose_configuration_fails: bool = False
         # A `docker container ls` that does not answer. The independent
         # census of the Engine is the fallback of the guard, and it fails
         # closed on it as well.
@@ -178,6 +187,10 @@ class FakeSystemd:
             ("listener_is_bound", self.listener_is_bound),
             ("compose_containers", self.compose_containers),
             ("engine_containers", self.engine_containers),
+            (
+                "compose_configuration_is_readable",
+                self.compose_configuration_is_readable,
+            ),
         ):
             patcher = unittest.mock.patch.object(guard, name, replacement)
             patcher.start()
@@ -312,6 +325,14 @@ class FakeSystemd:
         # absence of a broken container.
         if self.compose_query_fails:
             return None
+        if self.compose_query_is_silent:
+            # The query answers with the **status 0** and with **no
+            # output**, because the project is resolved by its name and
+            # the configuration is not read. The guard must not read the
+            # empty answer as "the project has no container".
+            if self.compose_configuration_fails:
+                return None
+            return []
         containers = [
             {
                 "name": f"{project}-{service}-1",
@@ -334,6 +355,17 @@ class FakeSystemd:
                 }
             )
         return containers
+
+    def compose_configuration_is_readable(self, compose_files) -> bool:
+        """Whether the Compose configuration of the project parses.
+
+        The command is `docker compose config --services`, and it is the
+        **configuration** that the container query does not need when it
+        resolves the project by its name. The guard may not trust an
+        empty answer of the container query when the configuration
+        cannot be read.
+        """
+        return not self.compose_configuration_fails
 
     def engine_containers(self, project) -> list[dict] | None:
         """The independent census of the Docker Engine.
@@ -865,6 +897,54 @@ class GuardMissingMount(GuardTestCase):
             o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
         ][0]
         self.assertTrue(analytics["containers_query_failed"])
+
+    def test_a_silent_census_is_not_an_empty_project(self) -> None:
+        """A silent query is not proof of an empty project.
+
+        The live collector of ACT-NETFLOW-LAB-04 found the defect:
+        `docker compose ps` resolves the project by its **name** when
+        `COMPOSE_PROJECT_NAME` is set, and it then lists the containers
+        from the labels of the daemon **without reading the Compose
+        files**. When the files are absent or empty, the query answers
+        with the **status 0** and with **no output at all**.
+
+        The empty answer was read as "the project has no container", and
+        the census reported eight **missing** services while the
+        containers were running. The census therefore verifies that the
+        configuration is readable before it trusts an empty answer.
+        """
+        self.systemd.install(self)
+        # The query answers with the status 0 and with no output, and the
+        # configuration cannot be read.
+        self.systemd.compose_query_is_silent = True
+        self.systemd.compose_configuration_fails = True
+        self.assertEqual(self.run_guard(), 0)
+        # The census failed, and the receiver is not healthy.
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertTrue(analytics["containers_query_failed"])
+
+    def test_an_empty_project_with_a_readable_configuration_is_empty(self) -> None:
+        """An empty answer with a readable configuration is an empty census.
+
+        The two facts are different, and the guard distinguishes them: the
+        project really has no container, and the query answered.
+        """
+        self.systemd.install(self)
+        # The query answers with the status 0 and with no output, and the
+        # configuration **is** readable.
+        self.systemd.compose_query_is_silent = True
+        self.systemd.compose_configuration_fails = False
+        self.assertEqual(self.run_guard(), 0)
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertFalse(analytics["containers_query_failed"])
+        # The services are missing, and the receiver is degraded.
+        self.assertIn("akvorado-inlet", analytics["containers_missing"])
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
 
 
 class GuardFailedOperations(GuardTestCase):
