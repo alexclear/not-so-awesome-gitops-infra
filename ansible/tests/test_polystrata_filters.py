@@ -8620,17 +8620,17 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
     # --- the restart on a changed configuration -----------------------------
 
     def test_the_model_role_does_not_notify_a_handler_it_cannot_reach(self) -> None:
-        """The model role must not notify a handler of another role.
+        """The model role does not notify the restart itself.
 
-        Ansible resolves the handlers of a role for the tasks of that
-        role, and a task of the `polystrata_qwen38q2` role cannot
-        notify the handler that the `polystrata_service` role defines.
-        A notification of a handler that no role of the task's own
-        defines is silently ignored, so the run configuration would be
-        written and the running engine would keep the old one.
+        The restart belongs to the `polystrata_service` role, which owns
+        the service and decides it from the state of the running engine.
 
-        The restart belongs to the service role, which owns the service
-        and defines the handler.
+        The handlers of a role share the global scope of the play, so a
+        notification of another role's handler *can* work, and the
+        original account of the missed restart was wrong about that. The
+        task therefore does not notify anything: the restart is decided
+        by the service role, and a notification here would be a second
+        and a redundant trigger for the same restart.
         """
         tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
         task = next(
@@ -8646,9 +8646,9 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
         The run configuration is the document that the service reads
         when it starts the engine, and the engine process that runs now
         was started with the configuration that was in place then. The
-        service role therefore compares the context of the installed
-        configuration with the context that the running service reports,
-        and restarts the service when they differ.
+        service role therefore compares the installed configuration with
+        the settings that the running engine uses, and restarts the
+        service when they differ.
         """
         tasks = (
             ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
@@ -8656,6 +8656,11 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
         self.assertIn("polystrata_service_configuration_changed", tasks)
         self.assertIn(
             "or polystrata_service_configuration_changed | default(false) | bool",
+            tasks,
+        )
+        self.assertIn("polystrata_service_run_configuration_changed", tasks)
+        self.assertIn(
+            "or polystrata_service_run_configuration_changed | default(false) | bool",
             tasks,
         )
 
@@ -8695,5 +8700,455 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
         self.assertIn("content", task["ansible.builtin.copy"])
 
 
+class RunConfigurationRestartTests(unittest.TestCase):
+    """The restart is decided on the whole run configuration.
+
+    The restart trigger of the service role used to compare the context
+    of the installed run configuration with the context that the health
+    endpoint reports, and nothing else. The health endpoint reports the
+    context and no other setting, so the comparison could not see a
+    change of any other setting of the configuration: a configuration
+    that kept `--max-context 131072` and changed `--kv-resident`, or
+    the tail skip, or the speculative decoding parameters, would be
+    written to the disk, the context would still agree and the engine
+    would keep running with the settings of the previous deployment.
+
+    The comparison is made on the whole configuration now. The upstream
+    server copies the `args` of the run configuration into the command
+    line of the engine process and its `env` block into the environment
+    of that process, so the command line and the environment of the
+    running engine are the effective settings of the engine. The helper
+    reads them out of the process table of the kernel and compares them
+    with the installed configuration, setting by setting.
+
+    The tests below are **offline**: they build a synthetic process
+    table, run the real helper against it and check the verdict. No
+    live restart is needed and none is performed.
+    """
+
+    TASKS = ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+    HELPER = ROOT / "roles" / "polystrata_service" / "files" / "run_config_fingerprint.py"
+
+    ENGINE = "/opt/polystrata/engine-cuda12/strata"
+
+    # The configuration of the Qwen3.8 Q2_0 model as the deployment
+    # installs it.
+    CONFIGURATION = {
+        "exe": ENGINE,
+        "args": [
+            "--pack",
+            "/srv/polystrata-data/packs/q2_0",
+            "--native",
+            "/srv/polystrata-data/models/Q2_0/shard-00001.gguf",
+            "--expert-profile",
+            "/opt/polystrata/data/expert-profile.bin",
+            "--expert-cache",
+            "auto",
+            "--prefill",
+            "auto",
+            "--spec",
+            "4",
+            "--spec-min-p",
+            "0.5",
+            "--mtp",
+            "/srv/polystrata-data/mtp/rt",
+            "--max-context",
+            "131072",
+            "--kv",
+            "int8",
+            "--kv-resident",
+            "32768",
+        ],
+        "env": {"STRATA_ROUTE_TAIL_SKIP": "7"},
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "polystrata_run_config_fingerprint", cls.HELPER
+        )
+        assert spec and spec.loader
+        cls.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.helper)
+
+    # --- the synthetic process table ---------------------------------------
+
+    def _process_table(self, configuration: dict, pid: int = 4242) -> Path:
+        """Build a process table that carries one engine process.
+
+        The directory mimics the layout of `/proc`: every process is a
+        directory whose name is its process identifier, and the command
+        line and the environment are the two files that the kernel
+        writes into it.
+        """
+        directory = Path(tempfile.mkdtemp(prefix="polystrata-run-config-"))
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        proc_root = directory / "proc"
+        proc_root.mkdir()
+        entry = proc_root / str(pid)
+        entry.mkdir()
+        command = [configuration["exe"], *configuration["args"]]
+        (entry / "cmdline").write_bytes(
+            b"\0".join(part.encode("utf-8") for part in command) + b"\0"
+        )
+        environment = dict(configuration.get("env", {}))
+        environment.setdefault("PATH", "/usr/local/bin:/usr/bin")
+        environment.setdefault("CUDA_HOME", "/usr/local/cuda-12.9")
+        (entry / "environ").write_bytes(
+            b"\0".join(
+                f"{name}={value}".encode("utf-8")
+                for name, value in environment.items()
+            )
+            + b"\0"
+        )
+        return proc_root
+
+    def _configuration_file(self, configuration: dict) -> Path:
+        """Write a run configuration and return its path."""
+        directory = Path(tempfile.mkdtemp(prefix="polystrata-run-config-"))
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        path = directory / "strata-q2_0.json"
+        path.write_text(json.dumps(configuration), encoding="utf-8")
+        return path
+
+    def _run_helper(self, path: Path, proc_root: Path):
+        """Run the real helper as a program.
+
+        The helper is run as a program, so that its own argument
+        handling and its own exit status are exercised and not only its
+        functions.
+        """
+        return subprocess.run(
+            [
+                sys.executable,
+                str(self.HELPER),
+                str(path),
+                "--engine",
+                self.ENGINE,
+                "--proc-root",
+                str(proc_root),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def _verdict(self, installed: dict, running: dict) -> dict:
+        """Run the helper against a synthetic process table."""
+        completed = self._run_helper(
+            self._configuration_file(installed), self._process_table(running)
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the helper failed: {completed.stdout} {completed.stderr}",
+        )
+        return self._parse(completed.stdout)
+
+    @staticmethod
+    def _parse(output: str) -> dict:
+        """Read the verdict and the JSON document out of the output.
+
+        The helper prints the verdict on a line of its own and the JSON
+        document on the next one. The document is the last line, so it
+        is the one that is parsed.
+        """
+        lines = [line for line in output.splitlines() if line.strip()]
+        assert len(lines) >= 2, output
+        # The verdict line comes first and the document comes second.
+        assert lines[0].startswith("RESTART_REQUIRED="), output
+        return json.loads(lines[1])
+
+    # --- the regression the review asked for -------------------------------
+
+    def test_a_changed_kv_residency_schedules_a_restart(self) -> None:
+        """The K/V residency is compared, and not only the context.
+
+        The context stays at 131072 and only the resident window
+        changes, which is exactly the case that the comparison of the
+        context alone could not see.
+        """
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        installed["args"][installed["args"].index("--kv-resident") + 1] = "16384"
+        running = json.loads(json.dumps(self.CONFIGURATION))
+
+        verdict = self._verdict(installed, running)
+
+        self.assertTrue(verdict["restart_required"], verdict)
+        self.assertEqual(len(verdict["differences"]), 1, verdict)
+        difference = verdict["differences"][0]
+        self.assertEqual(difference["setting"], "--kv-resident")
+        self.assertEqual(difference["configured"], "16384")
+        self.assertEqual(difference["running"], "32768")
+
+    def test_an_unchanged_configuration_schedules_no_restart(self) -> None:
+        """A second run of the same deployment restarts nothing.
+
+        The engine already runs with the configuration that the
+        deployment installs, so the comparison finds no difference and
+        the service is left running.
+        """
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        running = json.loads(json.dumps(self.CONFIGURATION))
+
+        verdict = self._verdict(installed, running)
+
+        self.assertFalse(verdict["restart_required"], verdict)
+        self.assertEqual(verdict["differences"], [], verdict)
+
+    def test_a_second_run_after_the_restart_schedules_no_restart(self) -> None:
+        """The run after the restart is the one that changes nothing.
+
+        The first run finds a difference and restarts the service, and
+        the engine then runs with the new configuration. The second run
+        compares the same configuration against the same engine and
+        finds nothing, so it schedules no restart.
+        """
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        installed["args"][installed["args"].index("--kv-resident") + 1] = "16384"
+        running = json.loads(json.dumps(self.CONFIGURATION))
+
+        first = self._verdict(installed, running)
+        self.assertTrue(first["restart_required"], first)
+
+        # The engine now runs with the configuration that was installed.
+        second = self._verdict(installed, installed)
+        self.assertFalse(second["restart_required"], second)
+        self.assertEqual(second["differences"], [], second)
+
+    # --- the other settings of the configuration ---------------------------
+
+    def test_a_changed_tail_skip_schedules_a_restart(self) -> None:
+        """The tail skip is read from the environment of the engine.
+
+        The tail skip is an environment variable and not an argument of
+        the `strata` engine, so a comparison of the arguments alone
+        would not see a change of it.
+        """
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        installed["env"]["STRATA_ROUTE_TAIL_SKIP"] = "0"
+        running = json.loads(json.dumps(self.CONFIGURATION))
+
+        verdict = self._verdict(installed, running)
+
+        self.assertTrue(verdict["restart_required"], verdict)
+        settings = [item["setting"] for item in verdict["differences"]]
+        self.assertIn("STRATA_ROUTE_TAIL_SKIP", settings)
+        difference = next(
+            item
+            for item in verdict["differences"]
+            if item["setting"] == "STRATA_ROUTE_TAIL_SKIP"
+        )
+        self.assertEqual(difference["configured"], "0")
+        self.assertEqual(difference["running"], "7")
+        self.assertEqual(difference["kind"], "environment")
+
+    def test_a_changed_speculative_decoding_schedules_a_restart(self) -> None:
+        """The speculative decoding parameters are compared."""
+        for switch, value in (("--spec", "8"), ("--spec-min-p", "0.25")):
+            with self.subTest(switch=switch):
+                installed = json.loads(json.dumps(self.CONFIGURATION))
+                installed["args"][installed["args"].index(switch) + 1] = value
+                running = json.loads(json.dumps(self.CONFIGURATION))
+
+                verdict = self._verdict(installed, running)
+
+                self.assertTrue(verdict["restart_required"], verdict)
+                settings = [item["setting"] for item in verdict["differences"]]
+                self.assertIn(switch, settings)
+
+    def test_a_changed_context_schedules_a_restart(self) -> None:
+        """The context is compared as well.
+
+        The context is the setting that the comparison of the health
+        endpoint used to make, and it keeps working.
+        """
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        installed["args"][installed["args"].index("--max-context") + 1] = "65536"
+        running = json.loads(json.dumps(self.CONFIGURATION))
+
+        verdict = self._verdict(installed, running)
+
+        self.assertTrue(verdict["restart_required"], verdict)
+        difference = next(
+            item
+            for item in verdict["differences"]
+            if item["setting"] == "--max-context"
+        )
+        self.assertEqual(difference["configured"], "65536")
+        self.assertEqual(difference["running"], "131072")
+
+    def test_a_setting_that_the_engine_does_not_carry_is_a_difference(self) -> None:
+        """A switch that the engine does not run with is a difference.
+
+        The engine takes the last of a repeated switch, so a setting
+        that the configuration asks for and that the engine does not
+        carry at all is a configuration that says one thing and runs
+        another.
+        """
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        running = json.loads(json.dumps(self.CONFIGURATION))
+        running["args"] = [
+            argument
+            for argument in running["args"]
+            if argument != "--kv-resident"
+        ]
+
+        verdict = self._verdict(installed, running)
+
+        self.assertTrue(verdict["restart_required"], verdict)
+        difference = next(
+            item
+            for item in verdict["differences"]
+            if item["setting"] == "--kv-resident"
+        )
+        self.assertIsNone(difference["running"])
+
+    def test_the_helper_reports_a_missing_engine_process(self) -> None:
+        """An engine that could not be observed is not a silent success.
+
+        The exit status is 1 and the verdict says that the restart is
+        required, so that the deployment restarts the service rather
+        than assumes that the engine runs with the configuration.
+        """
+        directory = Path(tempfile.mkdtemp(prefix="polystrata-run-config-"))
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        proc_root = directory / "proc"
+        proc_root.mkdir()
+        path = self._configuration_file(self.CONFIGURATION)
+
+        completed = self._run_helper(path, proc_root)
+
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        verdict = self._parse(completed.stdout)
+        self.assertFalse(verdict["observed"])
+        self.assertTrue(verdict["restart_required"])
+        self.assertIn("no running engine process", verdict["error"])
+
+    def test_the_helper_prints_the_verdict_on_a_line_of_its_own(self) -> None:
+        """The verdict is readable without a JSON parser.
+
+        The deployment reads the verdict with a regular expression,
+        because the `from_json` filter of Ansible raises an error on an
+        empty or on a malformed document and `default()` does not guard
+        against it.
+        """
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        running = json.loads(json.dumps(self.CONFIGURATION))
+
+        required = self._run_helper(
+            self._configuration_file(installed), self._process_table(running)
+        )
+        self.assertIn("RESTART_REQUIRED=false", required.stdout)
+
+        installed["args"][installed["args"].index("--kv-resident") + 1] = "16384"
+        changed = self._run_helper(
+            self._configuration_file(installed), self._process_table(running)
+        )
+        self.assertIn("RESTART_REQUIRED=true", changed.stdout)
+
+    def test_the_verdict_line_is_the_first_line_of_the_output(self) -> None:
+        """The deployment reads the verdict out of the whole output."""
+        installed = json.loads(json.dumps(self.CONFIGURATION))
+        running = json.loads(json.dumps(self.CONFIGURATION))
+
+        completed = self._run_helper(
+            self._configuration_file(installed), self._process_table(running)
+        )
+        lines = [line for line in completed.stdout.splitlines() if line.strip()]
+        self.assertTrue(lines[0].startswith("RESTART_REQUIRED="), completed.stdout)
+        self.assertEqual(lines[1][0], "{", completed.stdout)
+
+    # --- the role is wired to the helper -----------------------------------
+
+    def test_the_role_installs_the_helper(self) -> None:
+        """The helper is installed on the guest before it is used."""
+        tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
+        names = [task.get("name") for task in tasks]
+        self.assertIn("Install the run configuration comparison helper", names)
+        task = next(
+            item
+            for item in tasks
+            if item.get("name")
+            == "Install the run configuration comparison helper"
+        )
+        self.assertEqual(
+            task["ansible.builtin.copy"]["src"], "run_config_fingerprint.py"
+        )
+
+    def test_the_role_compares_the_configuration_with_the_running_engine(self) -> None:
+        """The role reads the effective settings of the engine."""
+        text = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("run_config_fingerprint.py", text)
+        self.assertIn("polystrata_service_run_config_comparison", text)
+
+    def test_the_role_restarts_on_the_comparison_of_the_helper(self) -> None:
+        """The verdict of the helper is a restart trigger."""
+        text = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn(
+            "or polystrata_service_run_configuration_changed | default(false) | bool",
+            text,
+        )
+
+    def test_the_role_does_not_restart_only_on_the_context(self) -> None:
+        """The context alone is not the trigger any more.
+
+        The comparison of the context corroborates the comparison of the
+        whole configuration, but it does not replace it.
+        """
+        text = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("polystrata_service_configuration_changed", text)
+        self.assertIn("polystrata_service_run_configuration_changed", text)
+
+    # --- the expressions of the role are safe ------------------------------
+
+    def test_the_verdict_is_read_without_a_json_parser(self) -> None:
+        """The role does not parse the output of the helper as JSON.
+
+        The `from_json` filter of Ansible raises an error on a document
+        that is empty or that is malformed, and `default()` does not
+        guard against it: `default()` replaces an undefined value and
+        not a filter that fails. A role that parsed the output would
+        therefore stop in the middle of its own activation when the
+        helper produced nothing.
+
+        The verdict is read with a regular expression, which never
+        fails, and a helper that produced nothing at all is read as
+        "the restart is required".
+        """
+        tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
+        by_name = {task.get("name"): task for task in tasks}
+        assessment = by_name[
+            "Assess whether the engine runs with the installed run configuration"
+        ]
+        expression = assessment["ansible.builtin.set_fact"][
+            "polystrata_service_run_configuration_changed"
+        ]
+        self.assertIn("regex_search('RESTART_REQUIRED=(true|false)')", expression)
+        self.assertNotIn("from_json", expression)
+
+    def test_the_restart_is_required_when_the_helper_produced_nothing(self) -> None:
+        """An observation that could not be made is a restart.
+
+        An engine that could not be observed is not an engine that is
+        known to run with the installed configuration, so the
+        deployment restarts it rather than assumes that it does.
+        """
+        text = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("default('RESTART_REQUIRED=true', true)", text)
+
+    def test_the_report_expression_cannot_fail_on_an_empty_output(self) -> None:
+        """The report is rendered with a parenthesised filter chain.
+
+        The comparison of the length of the output has to be written
+        inside parentheses, because `| trim | length > 0` binds the
+        comparison to the untrimmed value and raises an error when the
+        value is not a string.
+        """
+        text = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn("| string | trim | length) > 0)", text)
+
+
 if __name__ == "__main__":
     unittest.main()
+

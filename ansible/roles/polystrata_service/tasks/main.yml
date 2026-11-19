@@ -123,6 +123,20 @@
     mode: "0644"
   tags: [service]
 
+# The helper that compares the installed run configuration with the
+# engine that runs now. It reads the command line and the environment of
+# the engine process out of the process table of the kernel, so that
+# every setting of the configuration is compared and not only the
+# context that the health endpoint reports.
+- name: Install the run configuration comparison helper
+  ansible.builtin.copy:
+    src: run_config_fingerprint.py
+    dest: "{{ polystrata_install_dir }}/run_config_fingerprint.py"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0644"
+  tags: [service]
+
 # The state of the engine that ran before the deployment.
 #
 # The engine build role preserves the engine that runs now before it
@@ -375,17 +389,28 @@
 # configuration that was written after the service started therefore does
 # not take effect until the service is restarted.
 #
-# The context of the configuration is compared with the context that the
-# running service reports. A difference is a fact about the running
-# service and not about the file, so it is what decides the restart: the
-# deployment writes the configuration, and the comparison proves whether
-# the engine that answers has already picked it up.
+# The comparison is made on the **whole** configuration and not on one
+# setting of it. The health endpoint reports the context of the running
+# engine and nothing else, so a comparison of the context alone cannot
+# see a change of any other setting: a configuration that keeps
+# `--max-context 131072` and changes `--kv-resident`, or the tail skip,
+# or the speculative decoding parameters, would be written to the disk
+# and the engine would keep running with the old values. The context
+# would agree, the comparison would be satisfied and the engine would
+# answer with the settings of the previous deployment.
 #
-# The comparison is made on the context alone, because the context is the
-# one setting of the run configuration that the health endpoint reports
-# back. The other settings of the configuration are read by the engine
-# only at its start, and a change of any of them changes the context of
-# the process table, which the restart below observes as well.
+# The upstream server copies the `args` of the run configuration into
+# the command line of the engine process and its `env` block into the
+# environment of that process (`serve/server.py`, the function
+# `child_env`). The command line and the environment of the running
+# engine are therefore the effective settings of the engine, and the
+# helper below reads them from the process table of the kernel and
+# compares them with the installed configuration, setting by setting.
+#
+# A difference is a fact about the running engine and not about the
+# file, so it is what decides the restart: the deployment writes the
+# configuration, and the comparison proves whether the engine that
+# answers has already picked it up.
 - name: Read the context of the installed run configuration
   ansible.builtin.command:
     argv:
@@ -414,6 +439,27 @@
   failed_when: false
   tags: [service]
 
+# The effective settings of the engine that runs now, compared with the
+# installed run configuration. The helper reads the command line and the
+# environment of the engine process out of the process table, so that
+# every setting of the configuration is compared and not only the
+# context that the health endpoint happens to report.
+- name: Compare the installed run configuration with the running engine
+  ansible.builtin.command:
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "{{ polystrata_install_dir }}/run_config_fingerprint.py"
+      - "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+      - "--engine"
+      - "{{ polystrata_selected_engine_executable }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_service_run_config_comparison
+  failed_when: false
+  tags: [service]
+
 # The two contexts have to agree, or the engine that answers is not the
 # engine that the managed configuration describes.
 - name: Assess whether the running service matches the managed run configuration
@@ -422,6 +468,50 @@
       {{ (polystrata_service_configured_context.stdout | default('') | trim)
          != (polystrata_service_running_context.json.max_context | default('')
              | string) }}
+  tags: [service]
+
+# The comparison of the whole configuration decides the restart, and the
+# context of the health endpoint corroborates it. The two are ORed: a
+# difference in either of them is a difference between the engine that
+# answers and the configuration that the deployment manages.
+#
+# A comparison that could not be made is a difference as well: an engine
+# that could not be observed is not an engine that is known to run with
+# the installed configuration, and the deployment restarts it rather
+# than assumes that it does.
+#
+# The verdict is read with a regular expression and not with a JSON
+# parser. The `from_json` filter of Ansible raises an error on a
+# document that is empty or that is malformed, and `default()` does not
+# guard against it, because `default()` replaces an undefined value and
+# not a filter that fails. A regular expression never fails, so a helper
+# that produced no output at all is read as "the restart is required"
+# and not as a deployment that stops in the middle of its own
+# activation.
+- name: Assess whether the engine runs with the installed run configuration
+  ansible.builtin.set_fact:
+    polystrata_service_run_configuration_changed: >-
+      {{ (polystrata_service_run_config_comparison.stdout | default('')
+          | string | regex_search('RESTART_REQUIRED=(true|false)')
+          | default('RESTART_REQUIRED=true', true))
+         == 'RESTART_REQUIRED=true' }}
+  tags: [service]
+
+# The settings that differ are reported, so that a deployment that
+# restarts the service says why it did.
+- name: Report the settings in which the running engine differs from the configuration
+  ansible.builtin.debug:
+    msg: >-
+      The engine that runs now does not run with the installed run
+      configuration. The helper reported:
+      {{ ((polystrata_service_run_config_comparison.stdout | default('')
+           | string | trim | length) > 0)
+         | ternary(
+             polystrata_service_run_config_comparison.stdout | default('', true),
+             'the comparison could not be made') }}.
+      The service is restarted so that the engine picks the configuration
+      up.
+  when: polystrata_service_run_configuration_changed | default(false) | bool
   tags: [service]
 
 # The activation of the selected model and its proof. Everything that can
@@ -457,6 +547,7 @@
         or polystrata_service_api_key_credential.changed | default(false)
         or polystrata_service_api_key_wrapper.changed | default(false)
         or polystrata_service_configuration_changed | default(false) | bool
+        or polystrata_service_run_configuration_changed | default(false) | bool
       tags: [service]
 
     - name: Enable and start the PolyStrata service

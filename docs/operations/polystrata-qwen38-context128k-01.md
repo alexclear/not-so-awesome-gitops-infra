@@ -234,23 +234,66 @@ duplicated switch:
   | list | length == 1
 ```
 
-### A handler of another role cannot be notified
+### The restart did not happen, and the cause was not the handler scope
 
 The task of the model role that writes the run configuration notified the
-`Restart polystrata service` handler. Ansible resolves the handlers of a
-role for the tasks of that role, and the `polystrata_qwen38q2` role
-defines no handler, so the notification was **silently ignored**: the
-deployment wrote the 131072-token configuration, reported
-`ok=229 changed=4 failed=0`, and the engine kept running with the
-previous 32768-token configuration.
+`Restart polystrata service` handler. The notification did not restart the
+service: the deployment wrote the 131072-token configuration, reported
+`ok=229 changed=4 failed=0`, and the engine kept running with the previous
+32768-token configuration.
 
-The restart belongs to the `polystrata_service` role, which owns the
-service. The role now compares the context of the installed
-configuration with the context that the running service reports on
-`/health`, and restarts the service when the two differ. The comparison
-is a fact about the running service and not about the file, so a
-deployment whose configuration is already the desired one leaves the
-running service alone.
+**The handler scope was not the cause.** The first account of this defect
+said that "a handler of another role cannot be notified", and that is not
+what Ansible does. The official documentation states that there is *one
+global, play-level scope* for handlers, that the handlers of a role are
+inserted into that global scope, and that they "can be used outside of the
+role they are defined in". A handler can also be named unambiguously
+across roles with the `role_name : handler_name` form.
+
+A probe of the pinned Ansible (2.21.1) confirms it: a task in one role
+that notifies a handler by the bare name of a handler that another role
+defines runs that handler, and the play reports it as
+`RUNNING HANDLER [producer : Restart polystrata service]`.
+
+The missed restart was therefore real, but its root cause was not
+established. The possibilities that remain are the registration of the
+handler, its name, the load order of the roles and the notification
+itself. The fix does not depend on which of them it was: the restart
+belongs to the `polystrata_service` role, which owns the service, and the
+role decides it from the state of the running engine.
+
+### The restart is decided on the whole run configuration
+
+The service role compares the installed run configuration with the
+settings that the running engine actually uses, and restarts the service
+when they differ.
+
+The comparison is **not** made on the context alone. The health endpoint
+reports the context of the engine and no other setting, so a comparison of
+the context alone cannot see a change of any other setting: a
+configuration that keeps `--max-context 131072` and changes
+`--kv-resident`, or the tail skip, or the speculative decoding
+parameters, would be written to the disk, the context would still agree
+and the engine would keep running with the settings of the previous
+deployment.
+
+The upstream server copies the `args` of the run configuration into the
+command line of the engine process and its `env` block into the
+environment of that process (`serve/server.py`, the function
+`child_env`). The command line and the environment of the running engine
+are therefore the effective settings of the engine, and the helper
+`run_config_fingerprint.py` reads them out of the process table of the
+kernel and compares them with the installed configuration, setting by
+setting.
+
+A comparison that could not be made is treated as a difference: an engine
+that could not be observed is not an engine that is known to run with the
+installed configuration, so the deployment restarts it rather than assume
+that it does.
+
+The regression is covered offline, with a synthetic process table and no
+live restart: a change of the K/V residency with a constant context
+schedules a restart, and the run after the restart schedules none.
 
 ## The idempotence
 
