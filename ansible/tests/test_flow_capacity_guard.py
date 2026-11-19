@@ -139,6 +139,12 @@ class FakeSystemd:
         self.containers: dict[str, tuple[str, str]] = {}
         # The containers that survive the stop of their unit.
         self.surviving_containers: set[str] = set()
+        # The containers whose state the daemon reports as an unusual
+        # one, as `service -> state`. The stop of the unit does **not**
+        # change them: a container that the daemon reports as
+        # `restarting` or as `paused` is reported that way after the stop
+        # as well, and the guard has to read that state as it is.
+        self.pinned_states: dict[str, str] = {}
         # The ingestion listeners that are bound, as `port -> owner`.
         self.bound_listeners: dict[int, str] = {}
         # The receivers that the fake knows about: `unit -> [ports]`.
@@ -146,6 +152,17 @@ class FakeSystemd:
         # A `docker compose ps` that does not answer. The query returns
         # `None`, and the guard has to fail closed on it.
         self.compose_query_fails: bool = False
+        # A `docker container ls` that does not answer. The independent
+        # census of the Engine is the fallback of the guard, and it fails
+        # closed on it as well.
+        self.engine_query_fails: bool = False
+        # The Docker daemon publishes the ports of the project with the
+        # userland proxy, which owns a socket in the host namespace. When
+        # this is false, the daemon publishes them with kernel NAT rules
+        # only, and a container that is still running holds **no socket of
+        # the host**. The guard may not certify a suspension on the
+        # absence of a socket alone.
+        self.userland_proxy: bool = True
         # The services that carry a second container of the project.
         self.duplicated_services: set[str] = set()
 
@@ -160,6 +177,7 @@ class FakeSystemd:
             ("unit_is_starting", self.unit_is_starting),
             ("listener_is_bound", self.listener_is_bound),
             ("compose_containers", self.compose_containers),
+            ("engine_containers", self.engine_containers),
         ):
             patcher = unittest.mock.patch.object(guard, name, replacement)
             patcher.start()
@@ -228,12 +246,49 @@ class FakeSystemd:
         of the unit. This is the scenario of control 4: the `systemctl
         stop` succeeds, the unit is inactive, and the container of the
         Compose project keeps running and keeps the published port.
+
+        **A surviving container keeps its published port bound — but only
+        when the daemon publishes it with the userland proxy.** The
+        proxy owns a socket in the host namespace, and a socket that is
+        still bound still accepts the datagrams that reach it. When the
+        daemon publishes the port with kernel NAT rules only, the
+        surviving container holds **no socket of the host**, and the
+        absence of a socket says nothing about the container.
+
+        The mode is the `userland_proxy` flag of the fake, and it is the
+        mode that the falsification control of the NAT-only publishing
+        needs.
         """
+        if unit == "akvorado-stack.service" and self.surviving_containers:
+            # The port of the ingestion path is published by the
+            # containers of the project, and a container that survives
+            # the stop keeps it.
+            if self.userland_proxy:
+                for port in self.receivers.get(unit, []):
+                    self.bound_listeners[port] = f"fake:surviving:{unit}"
+            else:
+                # **The NAT-only mode leaves no socket of the host.** The
+                # proxy owns the socket, and there is no proxy. The
+                # kernel forwards the traffic to the container, and the
+                # host namespace holds nothing that `ss` could report.
+                for port in self.receivers.get(unit, []):
+                    self.bound_listeners.pop(port, None)
+            for service in list(self.containers):
+                if service in self.surviving_containers:
+                    continue
+                if service in self.pinned_states:
+                    # The daemon reports an unusual state, and the stop of
+                    # the unit does not change it.
+                    continue
+                self.containers[service] = ("exited", "")
+            return
         for port in self.receivers.get(unit, []):
             self.bound_listeners.pop(port, None)
         if unit == "akvorado-stack.service":
             for service in list(self.containers):
                 if service in self.surviving_containers:
+                    continue
+                if service in self.pinned_states:
                     continue
                 self.containers[service] = ("exited", "")
 
@@ -279,6 +334,36 @@ class FakeSystemd:
                 }
             )
         return containers
+
+    def engine_containers(self, project) -> list[dict] | None:
+        """The independent census of the Docker Engine.
+
+        The census of the Engine reads the containers themselves, and it
+        does **not** depend on the Compose files. It is therefore the
+        fallback of the guard when the Compose census is unavailable.
+
+        It is deliberately **independent** of `compose_containers()`: the
+        two queries fail separately, and a test can make either of them
+        fail without the other. The Engine census reports the state of
+        every container of the project, and it does not report the health
+        of a container.
+
+        **The Engine reports the pinned states.** A container that the
+        daemon reports as `restarting`, `paused` or in any other unusual
+        state is reported that way by the Engine as well, and the guard
+        has to read that state as it is.
+        """
+        if self.engine_query_fails:
+            return None
+        return [
+            {
+                "name": f"{project}-{service}-1",
+                "service": f"{project}-{service}-1",
+                "state": self.pinned_states.get(service, state),
+                "health": "",
+            }
+            for service, (state, _health) in sorted(self.containers.items())
+        ]
 
 
 class GuardTestCase(unittest.TestCase):
@@ -481,6 +566,305 @@ class GuardMissingMount(GuardTestCase):
             4,
         )
         self.assertNotEqual(self.state()["achieved"], "suspend")
+
+    def test_a_missing_mount_certifies_the_suspension_with_the_engine_census(self) -> None:
+        """The suspension is certified by the independent census of the Engine.
+
+        This is the edge case that the review of ACT-NETFLOW-LAB-04
+        derived from the source. The Compose files of the managed project
+        live on the data disk, so a missing mount makes the Compose census
+        of the containers **unreadable exactly when the guard needs it**.
+
+        The guard certifies the suspension with the **census of the
+        Docker Engine**, which reads the containers themselves and does
+        not need the Compose files.
+        """
+        self.systemd.install(self)
+        # The Compose project cannot be read: the data disk is absent.
+        self.systemd.compose_query_fails = True
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            3,
+        )
+        self.assertEqual(self.state()["decision"], "missing-mount")
+        self.assertEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ARCHIVE), "suspended")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "suspended")
+        # The safety outcome: no receiver accepts flow data any more.
+        self.assertEqual(self.systemd.bound_listeners, {})
+        self.assertIn(("stop", "nfcapd-flow-archive.service"), self.systemd.actions)
+        self.assertIn(("stop", "akvorado-stack.service"), self.systemd.actions)
+
+    def test_a_missing_mount_reports_the_unreadable_census(self) -> None:
+        """A suspension certified by the fallback says so.
+
+        The failure of the Compose census is not silently dropped. The
+        observation keeps the flag that says the query did not answer, and
+        the detail of the receiver names it, so that the operator reads a
+        suspension that was certified by the census of the Engine and not
+        by the Compose census.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            3,
+        )
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertTrue(analytics["containers_query_failed"])
+        self.assertIn("could not be read", analytics["detail"])
+        self.assertIn("Docker Engine", analytics["detail"])
+
+    def test_a_missing_mount_with_a_bound_listener_is_not_a_suspension(self) -> None:
+        """A listener that survives the stop still accepts flow data.
+
+        The certification of the suspension without a census is bounded by
+        the listener. A listener that is still bound means that the
+        receiver still ingests, and the guard fails closed on it: the
+        suspension is not recorded, and the receiver is `degraded`.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        # The stop of the analytics unit frees its listener, and the
+        # listener is bound again by another process.
+        self.systemd.surviving_containers.add("akvorado-inlet")
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        # The receiver that still owns its listener is `degraded`, and it
+        # is not certified as suspended.
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        self.assertNotEqual(self.receiver_state(self.ANALYTICS), "suspended")
+
+    def test_a_surviving_container_without_a_host_socket_is_not_a_suspension(self) -> None:
+        """A container that runs behind a stopped unit is not a suspension.
+
+        This is the falsification control of the sixth correction. The
+        Docker daemon publishes the ports of the project either with the
+        userland proxy, which owns a socket in the host namespace, or
+        with kernel NAT rules only. In the second mode a container that
+        is still running holds **no socket of the host**, and the absence
+        of a socket says nothing about the container.
+
+        The guard may therefore not certify a suspension on the absence of
+        a socket alone: it has to observe the containers themselves, and
+        the census of the Engine is what observes them.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        # The daemon publishes the ports with kernel NAT rules only.
+        self.systemd.userland_proxy = False
+        # The container of the inlet survives the stop of the unit.
+        self.systemd.surviving_containers.add("akvorado-inlet")
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        # The socket of the host is really absent.
+        self.assertNotIn(2055, self.systemd.bound_listeners)
+        # And the guard still refuses to certify the suspension.
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("still running", analytics["detail"])
+
+    def test_an_unreadable_engine_census_leaves_the_suspension_unverified(self) -> None:
+        """Neither census available: the suspension is not certified.
+
+        The guard certifies a suspension only when it can observe the
+        containers of the managed project. When the Compose census and
+        the census of the Engine both fail to answer, the guard knows
+        that the unit is stopped and that no listener is bound, and it
+        knows that this does **not** prove that the ingestion stopped. The
+        receiver is `failed`, and the suspension is not recorded.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        self.systemd.engine_query_fails = True
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertTrue(analytics["containers_query_failed"])
+        self.assertIn("not certified", analytics["detail"])
+
+    def test_a_restarting_container_is_not_a_suspension(self) -> None:
+        """A container that is restarting does not certify a suspension.
+
+        This is the first of the three controls of the seventh correction.
+        The certification of a suspension used to exclude only the
+        containers whose state was `running`, and a container that the
+        daemon reports as `restarting` was therefore counted as stopped.
+
+        A container that is restarting **comes back by itself**, under the
+        restart policy of the project, and the guard has not authorized
+        anything. The suspension is not certified.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        # The daemon reports the container of the inlet as restarting.
+        self.systemd.pinned_states["akvorado-inlet"] = "restarting"
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("restarting", analytics["detail"])
+        self.assertIn("not certified", analytics["detail"])
+
+    def test_a_paused_container_is_not_a_suspension(self) -> None:
+        """A container that is paused does not certify a suspension.
+
+        A paused container is a container whose process is still there, and
+        the state is not proof that the container is stopped. The
+        suspension is not certified.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        self.systemd.pinned_states["akvorado-inlet"] = "paused"
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("paused", analytics["detail"])
+
+    def test_an_unknown_container_state_is_not_a_suspension(self) -> None:
+        """A state that the guard does not know is a failure of observation.
+
+        This is the third control of the seventh correction. The
+        certification of a suspension used to accept every state that
+        was not `running`, and a response without a `State` field was
+        therefore read as a stopped container.
+
+        The set of the accepted terminal states is an **allow-list**, and
+        a state that is not on it is an observation failure. The
+        suspension is not certified.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        # The daemon reports a state that the guard does not know.
+        self.systemd.pinned_states["akvorado-inlet"] = "some-unknown-state"
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("some-unknown-state", analytics["detail"])
+
+    def test_a_removing_container_state_is_not_a_suspension(self) -> None:
+        """A container that is being removed does not certify a suspension.
+
+        The teardown of a container that is `removing` has not finished,
+        and the container has therefore not been proven to be stopped.
+        The suspension is not certified.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        self.systemd.pinned_states["akvorado-inlet"] = "removing"
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+
+    def test_a_created_container_state_is_not_a_suspension(self) -> None:
+        """A container that was never started does not certify a suspension.
+
+        A container that is `created` has never run, and it has therefore
+        never been proven to complete its teardown. The state is not
+        accepted, and the suspension is not certified.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        self.systemd.pinned_states["akvorado-inlet"] = "created"
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            4,
+        )
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+
+    def test_a_dead_container_certifies_the_suspension(self) -> None:
+        """A `dead` container is an accepted terminal state.
+
+        The documentation of the daemon says that a `dead` container
+        "cannot be (re)started, only removed", and it therefore proves
+        that the container is stopped. The suspension is certified.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        self.systemd.pinned_states["akvorado-inlet"] = "dead"
+        absent = str(self.directory / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.run_guard(*self.suspend_arguments(), mount=absent),
+            3,
+        )
+        self.assertEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "suspended")
+
+    def test_an_unreadable_census_does_not_hide_a_running_receiver(self) -> None:
+        """An unreadable project never reads as a healthy receiver.
+
+        This is the fail-closed contract, and the reordering of the probe
+        does not weaken it. The receiver is **active** here, and the
+        guard does not know whether it ingests, so the receiver is
+        `failed` and the laboratory is not healthy.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+        self.assertNotEqual(self.state()["achieved"], "healthy")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertTrue(analytics["containers_query_failed"])
 
 
 class GuardFailedOperations(GuardTestCase):
@@ -2280,6 +2664,180 @@ class GuardVerificationOrder(GuardTestCase):
                     ROOT / "roles" / role / "handlers" / "main.yml"
                 ).read_text(encoding="utf-8")
                 self.assertIn("state: restarted", handlers)
+
+
+class GuardEngineCensus(unittest.TestCase):
+    """The independent census of the Docker Engine.
+
+    The sixth correction added the census of the Engine as the fallback
+    of the guard. It reads the containers themselves, through the label
+    of the Compose project, and it does **not** need the Compose files.
+
+    These tests exercise the parsing of its output against the shape that
+    the documentation of `docker container ls` gives, because a fallback
+    that misreads the output of the daemon is worse than no fallback at
+    all: it would certify a suspension on the strength of an empty
+    answer.
+    """
+
+    # The JSON objects that `docker container ls --format json` produces,
+    # as the documentation of the command shows them.
+    DOCUMENTED = [
+        {
+            "Command": "\"/docker-entrypoint.…\"",
+            "CreatedAt": "2021-03-10 00:15:05 +0100 CET",
+            "ID": "a762a2b37a1d",
+            "Image": "nginx",
+            "Labels": "com.docker.compose.project=akvorado",
+            "LocalVolumes": "0",
+            "Mounts": "",
+            "Names": "akvorado-akvorado-inlet-1",
+            "Networks": "bridge",
+            "Ports": "2055/udp",
+            "RunningFor": "4 seconds ago",
+            "Size": "0B",
+            "State": "running",
+            "Status": "Up 3 seconds",
+        },
+        {
+            "ID": "b111",
+            "Image": "nginx",
+            "Names": "akvorado-traefik-1",
+            "State": "exited",
+            "Status": "Exited (0) 2 seconds ago",
+        },
+    ]
+
+    def census(self, stdout: str, returncode: int = 0):
+        """Run the census against a given output of the daemon."""
+        import unittest.mock
+
+        completed = subprocess.CompletedProcess([], returncode, stdout, "")
+        with unittest.mock.patch.object(
+            guard.subprocess, "run", return_value=completed
+        ):
+            return guard.engine_containers("akvorado")
+
+    def test_the_command_does_not_need_the_compose_files(self) -> None:
+        """The census reads the label of the project on the containers.
+
+        The command is the one of the documentation of
+        `docker container ls`: `--all`, `--filter` with a `label=`
+        filter, and a `--format` that renders one JSON object per
+        container.
+        """
+        import unittest.mock
+
+        completed = subprocess.CompletedProcess([], 0, "", "")
+        with unittest.mock.patch.object(
+            guard.subprocess, "run", return_value=completed
+        ) as mocked:
+            guard.engine_containers("akvorado")
+        command = mocked.call_args[0][0]
+        self.assertEqual(command[:3], ["docker", "container", "ls"])
+        self.assertIn("--all", command)
+        self.assertIn(
+            "label=com.docker.compose.project=akvorado",
+            command,
+        )
+        self.assertIn("{{json .}}", command)
+        # **The command is not the Compose command, and it names no
+        # Compose file.** The whole point of the fallback is that it
+        # works when the Compose files are absent. The label filter does
+        # carry the word `compose`, because the label of the project is
+        # `com.docker.compose.project`, and the check is therefore on the
+        # subcommand and on the file paths.
+        self.assertNotIn("compose", command[:2])
+        self.assertNotIn("--file", command)
+        self.assertFalse(
+            [argument for argument in command if argument.endswith(".yml")]
+        )
+
+    def test_the_documented_output_is_parsed(self) -> None:
+        """The names and the states of the containers are read."""
+        stdout = "\n".join(json.dumps(entry) for entry in self.DOCUMENTED)
+        containers = self.census(stdout)
+        self.assertIsNotNone(containers)
+        self.assertEqual(len(containers), 2)
+        self.assertEqual(containers[0]["name"], "akvorado-akvorado-inlet-1")
+        self.assertEqual(containers[0]["state"], "running")
+        self.assertEqual(containers[1]["name"], "akvorado-traefik-1")
+        self.assertEqual(containers[1]["state"], "exited")
+
+    def test_only_the_terminal_states_certify_a_suspension(self) -> None:
+        """The accepted states are an allow-list, and not a deny-list.
+
+        The seventh correction established that the certification of a
+        suspension used to exclude only the containers whose state was
+        `running`, and that every other state of the daemon was therefore
+        read as a stopped container. A container that is `restarting`
+        comes back by itself, and a response without a `State` field
+        says nothing at all.
+
+        The states that the documentation of the daemon gives are
+        `created`, `running`, `paused`, `restarting`, `exited`,
+        `removing` and `dead`, and only `exited` and `dead` prove that
+        a container is stopped.
+        """
+        # The states that the documentation of `docker container ls`
+        # gives for a container.
+        for state in (
+            "created",
+            "running",
+            "paused",
+            "restarting",
+            "exited",
+            "removing",
+            "dead",
+        ):
+            with self.subTest(state=state):
+                stdout = json.dumps({"Names": "c1", "State": state})
+                containers = self.census(stdout)
+                self.assertEqual(containers[0]["state"], state)
+                accepted = containers[0]["state"] in guard.ENGINE_TERMINAL_STATES
+                self.assertEqual(
+                    accepted,
+                    state in ("exited", "dead"),
+                    f"the state {state} is accepted as terminal",
+                )
+        # A response without a `State` field says nothing, and it is
+        # therefore not accepted.
+        containers = self.census(json.dumps({"Names": "c1"}))
+        self.assertEqual(containers[0]["state"], "")
+        self.assertNotIn(containers[0]["state"], guard.ENGINE_TERMINAL_STATES)
+
+    def test_the_accepted_states_are_the_documented_terminal_ones(self) -> None:
+        """The set of the accepted states is exactly the two terminal ones.
+
+        The set is frozen on purpose: a state that is added to it is a
+        state that certifies a suspension, and the addition has to be a
+        deliberate decision that is recorded in the documentation of the
+        guard.
+        """
+        self.assertEqual(
+            set(guard.ENGINE_TERMINAL_STATES),
+            {"exited", "dead"},
+        )
+        self.assertIsInstance(guard.ENGINE_TERMINAL_STATES, frozenset)
+
+    def test_an_empty_answer_is_an_empty_census(self) -> None:
+        """A project without a container is an empty list, and not `None`.
+
+        The two are different facts, and the difference is the one that
+        the guard of ACT-NETFLOW-LAB-04 failed open on: an empty list is
+        the observation that the project has no container, and `None` is
+        the observation that the query did not answer.
+        """
+        self.assertEqual(self.census(""), [])
+
+    def test_a_failed_query_is_none(self) -> None:
+        """A query that does not answer is `None`, and the guard fails closed."""
+        self.assertIsNone(self.census("", returncode=1))
+
+    def test_an_unparseable_answer_is_none(self) -> None:
+        """An answer that the guard does not understand is `None`."""
+        self.assertIsNone(self.census("this is not JSON"))
+        self.assertIsNone(self.census('["a JSON array", "and not an object"]'))
 
 
 if __name__ == "__main__":
