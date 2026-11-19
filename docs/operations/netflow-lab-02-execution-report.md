@@ -33,7 +33,7 @@ the operating manual is in
 | Working tree at entry | clean (`nothing to commit, working tree clean`) |
 | Stashes at entry | none |
 | Other worktrees | `/private/tmp/act-pve-qwen38-ctx128k-01` (`act/pve-qwen38-context128k-01`), `/private/tmp/act-pve-qwen38-q2-01` (`act/pve-qwen38-q2-01`), `…/worktree-pool/…/dazzling-college` (detached at `353ccae`) |
-| Final HEAD | `852ee7c` (`fix(netflow): let each role own only its own data directories`), after `59f92af` (`feat(netflow): deploy the measured NetFlow laboratory pilot`) and `97f065e` (`docs(netflow): record the execution of the NetFlow laboratory pilot`) |
+| Final HEAD | `e342a7e` (`docs(netflow): record the final HEAD of the NetFlow laboratory pilot`), after `852ee7c` (`fix(netflow): let each role own only its own data directories`), `97f065e` (`docs(netflow): record the execution of the NetFlow laboratory pilot`) and `59f92af` (`feat(netflow): deploy the measured NetFlow laboratory pilot`) |
 
 The branch `act/netflow-lab-02` was created from `main` at `42e347d`.
 No other worktree was checked out, switched or modified, and no commit,
@@ -808,7 +808,7 @@ VERDICT: GO (for the functioning measured pilot; the production
         seven-day retention criterion is NOT proven)
 
 Entry HEAD: 42e347d43a86d3dabdb2d469f31382d9d1b8a217
-Final HEAD: 852ee7c
+Final HEAD: e342a7e
 Branch: act/netflow-lab-02
 Working tree: clean
 
