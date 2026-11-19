@@ -236,6 +236,34 @@ RECEIVER_RANK = {
     RECEIVER_SUSPENDED: 4,
 }
 
+# The states of a container of the Docker Engine that **prove** that the
+# container is stopped and that it will not come back by itself.
+#
+# The documentation of `docker container ls` gives the states of the
+# daemon: `created`, `running`, `paused`, `restarting`, `exited`,
+# `removing` and `dead`. Only two of them prove that a container is
+# stopped:
+#
+#   * `exited` — the container is no longer running, and it was stopped
+#     or it completed;
+#   * `dead`  — a "defunct" container, whose resources were only
+#     partially removed. The documentation says that it cannot be
+#     (re)started, and only removed.
+#
+# Every other state is **not** proof that the container is stopped:
+#
+#   * `restarting` — it comes back by itself, under the restart policy
+#     of the project, and the guard has not authorized anything;
+#   * `paused` — the process of the container is still there;
+#   * `removing` — the teardown has not finished;
+#   * `created`  — it has never been started, and it has therefore never
+#     been proven to complete its teardown.
+#
+# The set is **allow-list** and not a deny-list on purpose. A state that
+# the guard does not know, and a response without a state at all, are
+# observation failures, and the guard fails closed on them.
+ENGINE_TERMINAL_STATES = frozenset({"exited", "dead"})
+
 # The exit status of a run that could not carry out its decision. It is
 # distinct from the exit status of a missing mount, so that a failed
 # operation is distinguishable from a missing filesystem.
@@ -524,6 +552,94 @@ def compose_containers(compose_files: list[str], project: str) -> list[dict]:
     return containers
 
 
+def engine_containers(project: str) -> list[dict] | None:
+    """Return the containers of a Compose project, read from the Docker Engine.
+
+    This is the **independent** census of the managed project. It reads
+    the Docker Engine directly, through the label that the Compose
+    project writes on every container that it owns, and it therefore
+    does **not** need the Compose files.
+
+    The Compose census of `compose_containers()` needs them: the
+    `docker compose ps` command resolves the project from its
+    configuration files, and the files of the laboratory live on the
+    data disk. When the data disk is absent, the Compose census is
+    unavailable **exactly** when the guard needs it.
+
+    The Engine census is the fallback for that case, and it is the
+    **only** evidence that may certify a suspension without a Compose
+    census, because of the following.
+
+    **A host socket does not prove that a container stopped.** The
+    ingestion listener of the analytics path is published by Docker, and
+    Docker publishes a port in more than one way: with a userspace proxy
+    that owns a socket in the host namespace, or with kernel NAT rules
+    that forward the traffic to the container. When the daemon runs with
+    the userland proxy disabled, a container that is still running keeps
+    the ingestion open while **no socket of the host is bound**, and a
+    check that reads only `ss` would read the receiver as suspended while
+    it still ingests.
+
+    The census of the Engine does not depend on the mode of the
+    publishing: it observes the containers themselves, and a container
+    that is running is a container that is running.
+
+    **An unsuccessful or unparseable query returns `None`, and not an
+    empty list.** The distinction is the same as the one of the Compose
+    census: an empty list is the observation that the project has no
+    container, and `None` is the observation that the query did not
+    answer. The guard fails closed on `None`.
+    """
+    command = [
+        "docker",
+        "container",
+        "ls",
+        "--all",
+        "--filter",
+        f"label=com.docker.compose.project={project}",
+        "--format",
+        "{{json .}}",
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    containers = []
+    for line in completed.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            # An output that is not JSON Lines is an output that the
+            # guard does not understand, and it must not read the
+            # containers that it *did* understand as the whole census.
+            return None
+        if not isinstance(entry, dict):
+            return None
+        # The `docker container ls` output does not carry the service of
+        # the Compose project, and it does not carry the health of the
+        # container either. The **state** is what the fallback needs: it
+        # tells whether a container of the project still runs.
+        containers.append(
+            {
+                "name": entry.get("Names", ""),
+                "service": entry.get("Names", ""),
+                "state": entry.get("State", ""),
+                "health": "",
+            }
+        )
+    return containers
+
+
 def container_census(
     containers: list[dict] | None,
     expected_services: list[str],
@@ -747,19 +863,6 @@ def probe_receiver(
         observation["detail"] = "the unit is not loaded"
         return observation
 
-    if owns_compose and census["query_failed"]:
-        # The Compose project could not be read. The guard does not know
-        # which containers run, and it therefore does not know whether the
-        # receiver accepts flow data. The receiver is `failed`: an
-        # unreadable project is a failure of the observation, and the
-        # guard fails closed on it.
-        observation["state"] = RECEIVER_FAILED
-        observation["detail"] = (
-            "the Compose project could not be read, so the containers of "
-            "the receiver are unknown"
-        )
-        return observation
-
     if not active:
         # The unit is stopped. The receiver is suspended only when no
         # listener is bound any more: a listener that survives the stop
@@ -789,8 +892,133 @@ def probe_receiver(
                 + " are still running"
             )
             return observation
+        # The unit is stopped and no listener is bound.
+        #
+        # **A host socket is not proof that the ingestion stopped.** The
+        # listener of the analytics path is published by Docker, and
+        # Docker publishes a port either with a userspace proxy that owns
+        # a socket in the host namespace, or with kernel NAT rules that
+        # forward the traffic to the container. With the userland proxy
+        # disabled, a container that is still running keeps the ingestion
+        # open while **no socket of the host is bound**, and a check that
+        # reads only `ss` would read the receiver as suspended while it
+        # still ingests.
+        #
+        # The listener is therefore a **necessary** condition of the
+        # suspension and not a sufficient one, and the suspension is
+        # certified by the census of the **containers**.
+        #
+        # When the Compose census is available, it is that census. When it
+        # is not — and it is not exactly when the data disk is absent,
+        # because the Compose files live on it — the **independent
+        # census of the Docker Engine** is the fallback. It reads the
+        # label of the project on the containers themselves, and it does
+        # not need the Compose files.
+        #
+        # The fallback is bounded in three ways:
+        #
+        #   * a managed container that is still running is `degraded`,
+        #     and the suspension is not recorded;
+        #   * a census of the Engine that does not answer leaves the
+        #     suspension **unverified**: the receiver is `failed`, and the
+        #     guard does not certify what it cannot observe;
+        #   * the failure of the Compose census is **not** dropped: it
+        #     stays in the observation as `containers_query_failed`, and
+        #     the detail names it.
+        if owns_compose and census["query_failed"]:
+            engine = engine_containers(compose_project)
+            if engine is None:
+                observation["state"] = RECEIVER_FAILED
+                observation["detail"] = (
+                    "the unit is stopped and no listener is bound, but "
+                    "neither the Compose project nor the Docker Engine "
+                    "could be read, so the containers of the receiver are "
+                    "unknown and the suspension is not certified"
+                )
+                return observation
+            # **Only an explicitly accepted terminal state certifies the
+            # suspension.** The check is not "the container is not
+            # running", and it is the opposite: every container of the
+            # project has to be in a state that *proves* that it is
+            # stopped and that it will not come back by itself.
+            #
+            # A check that excluded only `running` failed open on every
+            # other state of the daemon. A container that is
+            # `restarting` comes back by itself, under the restart policy
+            # of the project, without the guard having authorized
+            # anything; a container that is `paused` is a container whose
+            # process is still there; a container that is `removing` is a
+            # container whose teardown has not finished; and a container
+            # that is `created` has never been proven to complete its
+            # teardown. A response without a `State` field says nothing
+            # at all.
+            #
+            # The two kinds of refusal carry two different meanings, and
+            # the guard reports them apart:
+            #
+            #   * a container that is **running** is a known fact about
+            #     the receiver, and the receiver is `degraded`;
+            #   * a container whose state does **not prove** that it is
+            #     stopped is a failure of the *observation*, and the
+            #     receiver is `failed`.
+            #
+            # Neither of them certifies the suspension.
+            running = [c for c in engine if c["state"] == "running"]
+            if running:
+                observation["state"] = RECEIVER_DEGRADED
+                observation["detail"] = (
+                    "the unit is stopped and no listener is bound, but the "
+                    "containers "
+                    + ", ".join(c["name"] for c in running)
+                    + " of the Compose project are still running according "
+                    "to the Docker Engine"
+                )
+                return observation
+            unverified = [
+                c for c in engine if c["state"] not in ENGINE_TERMINAL_STATES
+            ]
+            if unverified:
+                observation["state"] = RECEIVER_FAILED
+                observation["detail"] = (
+                    "the unit is stopped and no listener is bound, but the "
+                    "containers "
+                    + ", ".join(
+                        f"{c['name']} ({c['state'] or 'an unknown state'})"
+                        for c in unverified
+                    )
+                    + " of the Compose project are not in a state that proves "
+                    "that they are stopped, so the suspension is not certified"
+                )
+                return observation
+            observation["state"] = RECEIVER_SUSPENDED
+            observation["detail"] = (
+                "the unit is stopped, no listener is bound, and every "
+                "container of the Compose project is in a terminal state "
+                "according to the Docker Engine; the Compose project could "
+                "not be read, and the suspension is certified by the census "
+                "of the Engine"
+            )
+            return observation
         observation["state"] = RECEIVER_SUSPENDED
         observation["detail"] = "the unit is stopped and no listener is bound"
+        return observation
+
+    if owns_compose and census["query_failed"]:
+        # The Compose project could not be read, and the receiver is **not**
+        # stopped. The guard does not know which containers run, and it
+        # therefore does not know whether the receiver accepts flow data.
+        # The receiver is `failed`: an unreadable project is a failure of
+        # the observation, and the guard fails closed on it.
+        #
+        # The case above — a stopped unit and an absent listener — is
+        # certified without a census, because it proves that the receiver
+        # ingests nothing. Here the receiver may still be ingesting, and
+        # the guard does not know it.
+        observation["state"] = RECEIVER_FAILED
+        observation["detail"] = (
+            "the Compose project could not be read, so the containers of "
+            "the receiver are unknown"
+        )
         return observation
 
     if starting:

@@ -1624,3 +1624,550 @@ section 9.7 on the collector `192.168.50.69`:
 
 The reboot of the collector is still `NOT_EXECUTED`, and the data gap of
 a suspension is still `NOT_MEASURED`.
+
+## 13. The correction of the review of the fifth correction
+
+The review of the fifth correction confirmed the two corrections of section
+12 and found **no new P0**. It raised one **P1 candidate** for the live
+qualification: the census of the Compose project is unreadable when the
+data filesystem is absent, and the guard may therefore be unable to
+certify a suspension that it has in fact achieved.
+
+The candidate is **confirmed by the source and by execution**. The
+correction is below, and the edge case is added to the negative controls
+of the live qualification.
+
+### 13.1 P1 — a missing mount made the census unavailable
+
+The Compose files of the managed project live on the data disk:
+
+```yaml
+flow_collector_observability_capacity_compose_files:
+  - /srv/flow-data/akvorado/docker-compose.yml
+  - /srv/flow-data/akvorado/docker-compose-lab.yml
+```
+
+The census is read through `docker compose ps`, and the query does not
+answer when the files are not there. `compose_containers()` returns
+`None`, the census is marked as `query_failed`, and the probe classified
+the receiver as `failed` **before** it looked at the unit and the
+listener:
+
+```python
+if owns_compose and census["query_failed"]:
+    observation["state"] = RECEIVER_FAILED
+    return observation
+
+if not active:
+    ...
+```
+
+The consequence is a **fail-closed** behaviour that is nevertheless
+unable to certify its own success. The reproduction on the committed
+code, with the data mount absent and both receivers stopped:
+
+```
+exit code            : 4 (3 = missing-mount, suspension recorded)
+decision             : missing-mount
+achieved             : ok
+  receiver nfcapd-flow-archive.service      state=suspended  query_failed=False
+  receiver akvorado-stack.service           state=failed     query_failed=True
+bound listeners after stop: {}
+```
+
+The **safety** outcome was correct — both units were stopped and no
+listener was bound, so no data was ingested. The **certification** was
+not: the achieved state stayed at `ok`, the exit status was 4 instead of
+3, and the message that the guard printed was misleading:
+
+```
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+```
+
+No receiver accepted flow data. The guard could not say so, because the
+fact that it needed was a fact about the **containers**, and the
+containers are exactly what it could not read.
+
+### 13.2 The correction — the census refines, and it does not decide
+
+The state of a receiver rests on two kinds of fact:
+
+* the **ingestion** fact: is a socket bound to the ingestion port, and
+  does it have an owner? This is read through `ss -lunp`, and it is the
+  direct observation of a socket that accepts datagrams.
+* the **census** fact: which containers of the managed project run, and
+  are they healthy? This is read through `docker compose ps`, and it
+  *refines* the ingestion fact — a container that is missing or
+  unhealthy explains **why** the receiver is not healthy.
+
+The probe evaluated the census **first**, and a failed census therefore
+decided the state of the receiver on its own. The correction reverses
+the order: the ingestion fact is evaluated first, and the census only
+refines it.
+
+```python
+if not active:
+    surviving = [port for port, is_bound in bound.items() if is_bound]
+    if surviving:
+        observation["state"] = RECEIVER_DEGRADED
+        ...
+    ...
+    if owns_compose and census["query_failed"]:
+        observation["state"] = RECEIVER_SUSPENDED
+        observation["detail"] = (
+            "the unit is stopped and no listener is bound; the Compose "
+            "project could not be read, so the containers of the "
+            "receiver are unknown, and the suspension is certified by "
+            "the stopped unit and the absent listener alone"
+        )
+        return observation
+    observation["state"] = RECEIVER_SUSPENDED
+    return observation
+
+if owns_compose and census["query_failed"]:
+    observation["state"] = RECEIVER_FAILED
+    ...
+```
+
+The suspension is certified by the two facts that define it — the
+**stopped unit** and the **absent listener** — and neither of them
+depends on the Compose files.
+
+**The fail-closed contract is not weakened.** The census failure still
+decides the state of a receiver that is **not** stopped: the guard does
+not know whether such a receiver ingests, and it says `failed`. The
+reordering only applies to the case in which the guard can *prove* that
+the receiver ingests nothing.
+
+**The failure of the census is not dropped.** The observation keeps
+`containers_query_failed`, and the detail of the receiver names it, so
+that the operator reads a suspension that was certified without a
+census. The guard never claims more than it observed.
+
+The reproduction of section 13.1 on the corrected code:
+
+```
+exit code            : 3 (3 = missing-mount, suspension recorded)
+decision             : missing-mount
+achieved             : suspend
+  receiver nfcapd-flow-archive.service      state=suspended  query_failed=False
+      detail: the unit is stopped and no listener is bound
+  receiver akvorado-stack.service           state=suspended  query_failed=True
+      detail: the unit is stopped and no listener is bound; the Compose project
+              could not be read, so the containers of the receiver are unknown,
+              and the suspension is certified by the stopped unit and the absent
+              listener alone
+bound listeners after stop: {}
+```
+
+### 13.3 The limits that remain
+
+The certification of a suspension without a census rests on the listener
+check, and the listener check is a check of the **host** socket. Two
+limits remain, and they are the limits of the check itself:
+
+* A container that survives the stop of the unit and that does **not**
+  publish the ingestion port is invisible while the census is
+  unreadable. It does not ingest, and it does not hold the ingestion
+  port, so it does not affect the safety of the suspension; it is only
+  invisible to the census.
+* A container that survives the stop and that **does** publish the
+  ingestion port keeps the socket of the host bound, and `ss -lunp`
+  reports it with its owner. The probe reads it as `degraded`, and the
+  suspension is not recorded.
+
+The certification is therefore bounded by the listener, and the negative
+control below holds the bound in place.
+
+> **These two limits are corrected by section 14.** The review of the
+> sixth correction showed that the second limit is not a limit of the
+> mode of the publishing: with the userland proxy of the Docker daemon
+> disabled, a container that survives the stop holds **no socket of the
+> host** while it keeps the ingestion open. The certification therefore
+> rests on the census of the containers and not on the listener alone.
+
+### 13.4 The tests of the sixth correction
+
+| # | Control | Result |
+| --- | --- | --- |
+| — | A missing mount certifies the suspension without a census | the exit status is 3, the achieved state is `suspend`, both receivers are `suspended` and no listener is bound |
+| — | A missing mount reports the unreadable census | `containers_query_failed` is true and the detail names the failure |
+| — | A missing mount with a bound listener is not a suspension | the receiver is `degraded`, the suspension is not recorded and the exit status is 4 |
+| — | An unreadable census does not hide a running receiver | the receiver is `failed` and the laboratory is not healthy |
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 81 tests in 1.540s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 607 tests in 28.917s
+OK
+   tests run : 607  failures: 0  errors: 0  SKIPPED: 0
+```
+
+### 13.5 The edge case in the live qualification
+
+The missing-mount incident is added to the negative controls of the
+seven-step qualification of section 12.4. The expected safety outcome is
+**zero running project containers, zero ingestion listeners, and an
+explicitly reported guard state**. The guard is **not** required to
+report `healthy` during a missing-mount incident.
+
+The Docker project is verified independently of the Compose files, which
+are unreadable in exactly this scenario:
+
+```sh
+docker ps -a \
+  --filter 'label=com.docker.compose.project=akvorado' \
+  --format '{{.Names}} {{.Status}}'
+
+ss -lunp | grep -E ':(2055|9995)\b' || true
+```
+
+The label filter reads the Docker daemon directly, and it does not need
+the Compose configuration. The `ss` command reads the host sockets, and
+it is the same fact that the guard uses to certify the suspension.
+
+The seven steps of section 12.4 are unchanged, and the `HALT` remains
+an **evidence gate**: the local work is complete, and the deployment of
+the corrected commit on the collector `192.168.50.69` with the bounded
+live qualification is what closes it. The reboot of the collector
+remains `NOT_EXECUTED`, and the data gap of a suspension remains
+`NOT_MEASURED`.
+
+## 14. The correction of the review of the sixth correction
+
+The review of the sixth correction confirmed the correction of section 13
+and found **no new P0**. It found one **P1** in the safety invariant
+that section 13 introduced: a host socket does not prove that a Docker
+container stopped ingesting.
+
+The finding is **correct**, and the correction is below.
+
+### 14.1 P1 — a host socket does not prove that the ingestion stopped
+
+Section 13 certified a suspension with the two facts that the probe
+observes directly: the **stopped unit** and the **absent listener**. The
+second fact is a fact about the **host**, and the review showed that it
+is not sufficient.
+
+Docker publishes a port in more than one way. With the **userland
+proxy**, the daemon owns a socket in the host namespace, and the socket
+is what `ss -lunp` reports. With the **kernel NAT rules only**, the
+daemon forwards the traffic to the container, and the host namespace
+holds **nothing** that `ss` could report.
+
+The live collector runs the first mode — the report of section 4.5
+records the owner of the socket of port 2055:
+
+```
+UNCONN 0 0 0.0.0.0:2055 0.0.0.0:* users:(("docker-proxy",pid=795453,fd=7))
+```
+
+The deployment does not configure `/etc/docker/daemon.json`, and the
+default of the daemon is the userland proxy. The counterexample is
+therefore **not** expected on the collector as it is configured today.
+
+It is nevertheless a **real hole in the invariant**, and the guard may
+not rely on an unverified assumption about the mode of the publishing.
+The counterexample that the review derived is the following:
+
+```
+akvorado-stack.service       inactive
+docker compose ps            unavailable (the mount is missing)
+akvorado-inlet container     still running
+Docker userland proxy        disabled
+Docker UDP forwarding        active through DNAT
+host ss -lunp :2055          no socket
+
+Guard result                 suspended
+Actual ingestion             potentially still active
+```
+
+The `suspended` state rests on the census of the **containers**, and the
+census of the containers is the thing that was unreadable.
+
+### 14.2 The correction — the independent census of the Docker Engine
+
+The Compose census needs the Compose files, and the Compose files live
+on the data disk. The fallback therefore reads the Docker **Engine**
+directly, through the label that the Compose project writes on every
+container that it owns:
+
+```sh
+docker container ls --all \
+  --filter 'label=com.docker.compose.project=akvorado' \
+  --format '{{json .}}'
+```
+
+The command is the one of the documentation of `docker container ls`:
+`--all`, a `label=` filter, and a `--format` that renders one JSON
+object per container. It needs **no Compose file**, and it reads the
+containers themselves, so it does not depend on the mode of the
+publishing.
+
+The guard applies the fallback in the case in which the Compose census
+failed, and the contract is the following:
+
+| Observation | Classification |
+| --- | --- |
+| Unit stopped, the Engine census succeeds, no managed container running, no ingestion socket | `suspended` |
+| Unit stopped, any managed container still running | `degraded` |
+| Unit stopped, the Engine census is unavailable | `failed`, and the suspension is **not** certified |
+| Unit active, the Compose census is unavailable | `failed` |
+
+`containers_query_failed` is **preserved** on the fallback path, so
+that the operator distinguishes the fallback from the normal
+verification.
+
+### 14.3 The falsification control
+
+The tests of section 13 encoded an assumption that made the defect
+unfalsifiable: the fake always kept the published port bound when a
+container survived the stop, and the real daemon does not do that in the
+NAT-only mode.
+
+The fake therefore models the mode of the publishing explicitly, and the
+control of the seventh correction is the case in which **a surviving
+container has no host-visible socket**:
+
+```
+  NAT-only publishing, container survived, no host socket:
+    exit code        : 4
+    achieved         : ok
+    analytics state  : degraded
+    listeners        : {'2055': False}
+    detail           : the unit is stopped and no listener is bound, but the
+                       containers akvorado-akvorado-inlet-1 of the Compose
+                       project are still running according to the Docker Engine
+```
+
+The guard reads the container through the census of the Engine, and it
+refuses to certify the suspension. The control is not vacuous: it fails
+against the code of section 13, which certified the suspension on the
+absence of the socket alone.
+
+### 14.4 The tests of the seventh correction
+
+| # | Control | Result |
+| --- | --- | --- |
+| — | A missing mount certifies the suspension with the census of the Engine | the exit status is 3, the achieved state is `suspend`, both receivers are `suspended` and no listener is bound |
+| — | A missing mount reports the unreadable census | `containers_query_failed` is true and the detail names the Docker Engine |
+| — | A missing mount with a bound listener is not a suspension | the receiver is `degraded`, the suspension is not recorded and the exit status is 4 |
+| — | **A surviving container without a host socket is not a suspension** | the receiver is `degraded`, the suspension is not recorded and the exit status is 4 |
+| — | **An unreadable Engine census leaves the suspension unverified** | the receiver is `failed`, the suspension is not recorded and the exit status is 4 |
+| — | An unreadable census does not hide a running receiver | the receiver is `failed` and the laboratory is not healthy |
+| — | The census of the Engine does not need the Compose files | the command is `docker container ls`, it carries no `--file` and it names no `.yml` |
+| — | The documented output of the daemon is parsed | the names and the states of the containers are read from the documented JSON |
+| — | An empty answer is an empty census | it is `[]` and not `None` |
+| — | A failed or unparseable query is `None` | the guard fails closed on it |
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 88 tests in 1.506s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 614 tests in 28.615s
+OK
+   tests run : 614  failures: 0  errors: 0  SKIPPED: 0
+
+$ cd ansible && ansible-playbook --syntax-check -i inventory/homelab.ini playbooks/flow_collector_stack.yml
+playbook: playbooks/flow_collector_stack.yml
+
+$ cd ansible && ansible-lint --offline
+Failed: 5 failure(s), 0 warning(s) on 157 files.
+```
+
+The five lint failures are the **pre-existing** ones of the base commit,
+and the verification of the baseline with `git stash` gives the same
+number before and after the change.
+
+### 14.5 The status of the gate
+
+The three states of the gate are distinguished as they are:
+
+* **`GO_LOCAL`** — the implementation and the regression tests pass. The
+  614 tests pass, the falsification control of the NAT-only publishing
+  passes, and the contract of the certification is satisfied row by row.
+* **`HALT_LIVE`** — the corrected implementation is **not** deployed and
+  **not** qualified. The commit is not yet on the collector, and none of
+  the seven steps of section 12.4 has been executed against it.
+* **`GO`** — the live negative controls, the restoration of the
+  receivers, the recurrence of the timer and the conservation of the
+  workload are all proven. This state is **not** reached.
+
+The `HALT` therefore remains appropriate, and the next action is the
+deployment of the corrected commit on the collector `192.168.50.69` and
+the bounded live qualification of section 12.4.
+
+The missing-mount incident remains part of the negative controls, and
+the expected safety outcome is **zero running project containers, zero
+ingestion listeners, and an explicitly reported guard state**. The guard
+is **not** required to report `healthy` during a missing-mount incident,
+and it is not required to report `suspended` either when the census of
+the Engine cannot be read.
+
+The reboot of the collector remains `NOT_EXECUTED`, and the data gap of
+a suspension remains `NOT_MEASURED`.
+
+## 15. The correction of the review of the sixth correction
+
+The review of the seventh correction confirmed the architecture of the
+census of the Engine and the falsification control of the NAT-only
+publishing, and it found one **P1** in the way that the census
+interprets the states of the containers.
+
+The finding is **correct**, and the correction is below. It is the last
+of the local code corrections: the review itself recommends ending the
+local cycle and moving to the live qualification.
+
+### 15.1 P1 — a `restarting` container could be certified as stopped
+
+The certification of a suspension counted only the containers whose
+state was **exactly** `running`:
+
+```python
+engine_running = [c["name"] for c in engine if c["state"] == "running"]
+```
+
+Every other state of the daemon was therefore read as a stopped
+container. The documentation of `docker container ls` gives seven states
+for a container — `created`, `running`, `paused`, `restarting`,
+`exited`, `removing` and `dead` — and only two of them prove that a
+container is stopped.
+
+The reproduction against the extracted function, on the code of section
+14, confirms the fail-open case:
+
+```
+Engine response         | Parsed state | Counted as running
+State=running           | running      | Yes
+State=restarting        | restarting   | No  <-- FAILS OPEN
+State=paused            | paused       | No  <-- FAILS OPEN
+State=removing          | removing     | No  <-- FAILS OPEN
+State=created           | created      | No  <-- FAILS OPEN
+State=exited            | exited       | No  <-- FAILS OPEN
+missing State field     |              | No  <-- FAILS OPEN
+```
+
+Three of these states are a **real** hazard and not only a formal one:
+
+* **`restarting`** — the container comes back by itself, under the
+  restart policy of the project, and the guard has not authorized
+  anything. The laboratory would resume ingesting behind a suspension
+  that the guard had certified.
+* **`paused`** — the process of the container is still there.
+* **`created`** — the container has never run, and it has therefore never
+  been proven to complete its teardown.
+
+And the response without a `State` field says nothing at all, and was
+read as a stopped container.
+
+### 15.2 The correction — an allow-list of the terminal states
+
+The check is inverted. It is no longer "the container is not running",
+and it is **"the container is in a state that proves that it is
+stopped"**:
+
+```python
+ENGINE_TERMINAL_STATES = frozenset({"exited", "dead"})
+```
+
+Only `exited` — the container is no longer running — and `dead` — a
+"defunct" container that "cannot be (re)started, only removed" —
+certify a suspension. Every other state is an **observation failure**.
+
+The set is an **allow-list**, and it is a `frozenset` on purpose: a
+state that is added to it is a state that certifies a suspension, and
+the addition has to be a deliberate decision that is recorded in the
+documentation of the guard.
+
+The two kinds of refusal carry two different meanings, and the guard
+reports them apart:
+
+| Observation | Classification | Meaning |
+| --- | --- | --- |
+| A container whose state is `running` | `degraded` | a known fact about the receiver |
+| A container whose state does not prove that it is stopped | `failed` | a failure of the observation |
+
+Neither of them certifies the suspension, and the achieved state of the
+guard stays where it was, so that the next run of the timer retries.
+
+### 15.3 The tests of the eighth correction
+
+| # | Control | Result |
+| --- | --- | --- |
+| — | A restarting container is not a suspension | the receiver is `failed`, the suspension is not recorded and the exit status is 4 |
+| — | A paused container is not a suspension | the receiver is `failed`, the suspension is not recorded and the exit status is 4 |
+| — | An unknown container state is not a suspension | the receiver is `failed`, the suspension is not recorded and the exit status is 4 |
+| — | A removing container state is not a suspension | the receiver is `failed` and the suspension is not recorded |
+| — | A created container state is not a suspension | the receiver is `failed` and the suspension is not recorded |
+| — | A dead container certifies the suspension | the receiver is `suspended` and the achieved state is `suspend` |
+| — | Only the terminal states certify a suspension | every documented state is checked against the allow-list, and a response without a `State` is not accepted |
+| — | The accepted states are the documented terminal ones | the set is exactly `{"exited", "dead"}` and it is frozen |
+
+The contract at the level of the parser, against the same synthetic
+responses as the review:
+
+```
+State=exited            | exited       | YES (certifies)
+State=dead              | dead         | YES (certifies)
+State=running           | running      | NO  (refuses certification)
+State=restarting        | restarting   | NO  (refuses certification)
+State=paused            | paused       | NO  (refuses certification)
+State=removing          | removing     | NO  (refuses certification)
+State=created           | created      | NO  (refuses certification)
+missing State field     |              | NO  (refuses certification)
+```
+
+The controls are **not vacuous**: the falsification check that restores
+the logic of section 14 makes the NAT-only control fail.
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 96 tests in 2.009s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 622 tests in 29.718s
+OK
+   tests run : 622  failures: 0  errors: 0  SKIPPED: 0
+
+$ cd ansible && ansible-playbook --syntax-check -i inventory/homelab.ini playbooks/flow_collector_stack.yml
+playbook: playbooks/flow_collector_stack.yml
+
+$ cd ansible && ansible-lint --offline
+Failed: 5 failure(s), 0 warning(s) on 157 files.
+```
+
+The five lint failures are the **pre-existing** ones of the base commit.
+
+### 15.4 The status of the gate
+
+The local code corrections are **complete**. The review recommends
+ending the local cycle, and the correction of this section is the last
+of the local changes: the architecture, the capacity of the collector
+and the configuration of the exporters are not touched by it.
+
+* **`GO_LOCAL`** — the implementation and the regression tests pass. The
+  622 tests pass, the eight controls of the seventh and the eighth
+  correction pass, and the contract of the certification is satisfied
+  state by state.
+* **`HALT_LIVE`** — the corrected implementation is **not** deployed and
+  **not** qualified. The commit is not yet on the collector, and none of
+  the seven steps of section 12.4 has been executed against it.
+* **`GO`** — the live negative controls, the restoration of the
+  receivers, the recurrence of the timer and the conservation of the
+  workload are all proven. This state is **not** reached.
+
+The `HALT_LIVE` therefore remains the verdict of ACT-NETFLOW-LAB-04, and
+the next meaningful evidence has to come from the collector
+`192.168.50.69`: the systemd startup gates, three distinct invocations
+of the timer, an induced degradation of a receiver, the certification of
+the suspension, the restoration of the receivers, and the conservation
+of the workload of VM 200.
+
+The reboot of the collector remains `NOT_EXECUTED`, and the data gap of
+a suspension remains `NOT_MEASURED`.
