@@ -575,7 +575,17 @@
       # engine with two of them, and the engine's parser takes the last
       # one, so the effective context would not be the one that the
       # registry declares.
-      - qwen38q2_config.args.count('--max-context') == 1
+      #
+      # The number of occurrences is counted with the `select` filter
+      # and not with the `count` method: Ansible registers a `count`
+      # filter plugin, and Jinja resolves `args.count(x)` to that plugin
+      # and not to the method of the list. The plugin counts the items
+      # of a mapping, so on the argument list it returns 0 and the
+      # assertion would reject every configuration, including the
+      # correct one.
+      - >-
+        qwen38q2_config.args | select('equalto', '--max-context')
+        | list | length == 1
       - >-
         qwen38q2_config.args[qwen38q2_config.args.index('--max-context') + 1]
         == polystrata_model_context | string
@@ -583,8 +593,11 @@
       # are not duplicated: the engine's parser takes the last of a
       # repeated switch, so a duplicate would be a configuration that
       # says one thing and runs another.
-      - qwen38q2_config.args.count('--kv') == 1
-      - qwen38q2_config.args.count('--kv-resident') == 1
+      - >-
+        qwen38q2_config.args | select('equalto', '--kv') | list | length == 1
+      - >-
+        qwen38q2_config.args | select('equalto', '--kv-resident')
+        | list | length == 1
       - >-
         qwen38q2_config.args[qwen38q2_config.args.index('--kv') + 1]
         == polystrata_qwen38q2_kv_format

@@ -8553,17 +8553,51 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
         `--max-context` fails the condition that the role asserts.
         """
         conditions = self._assertion_conditions()
-        self.assertIn(
-            "qwen38q2_config.args.count('--max-context') == 1", conditions
+        self.assertTrue(
+            any(
+                "select('equalto', '--max-context')" in condition
+                and "length == 1" in condition
+                for condition in conditions
+            ),
+            conditions,
         )
 
     def test_a_duplicated_kv_switch_is_refused_by_the_assertion(self) -> None:
         """The deployed assertion rejects a repeated K/V switch."""
         conditions = self._assertion_conditions()
-        self.assertIn("qwen38q2_config.args.count('--kv') == 1", conditions)
-        self.assertIn(
-            "qwen38q2_config.args.count('--kv-resident') == 1", conditions
+        self.assertTrue(
+            any(
+                "select('equalto', '--kv')" in condition
+                and "length == 1" in condition
+                for condition in conditions
+            ),
+            conditions,
         )
+        self.assertTrue(
+            any(
+                "select('equalto', '--kv-resident')" in condition
+                and "length == 1" in condition
+                for condition in conditions
+            ),
+            conditions,
+        )
+
+    def test_the_assertion_does_not_use_the_count_method(self) -> None:
+        """The `count` method is not a usable idiom in Ansible.
+
+        Ansible registers a `count` filter plugin, and Jinja resolves
+        `args.count(x)` to that plugin and not to the method of the
+        list. The plugin counts the items of a mapping, so on the
+        argument list it returns 0 and the assertion would refuse
+        every configuration, including the correct one.
+
+        The occurrences are therefore counted with the `select` filter
+        and a length, which the same probe showed to return the real
+        number.
+        """
+        conditions = self._assertion_conditions()
+        for condition in conditions:
+            self.assertNotIn(".count(", condition, condition)
 
     def test_the_setup_only_switch_is_refused_by_the_assertion(self) -> None:
         """The deployed assertion refuses `--kv-streaming`."""
