@@ -8602,8 +8602,10 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
             if item.get("name") == "Install the Qwen3.8 Q2_0 run configuration"
         )
         notify = task.get("notify")
-        self.assertIsInstance(notify, list)
-        self.assertIn("Restart polystrata service", notify)
+        # A single notification is a plain scalar in YAML and a list when
+        # there are several, so the check accepts both shapes.
+        names = [notify] if isinstance(notify, str) else list(notify or [])
+        self.assertIn("Restart polystrata service", names)
 
     def test_the_notified_handler_is_the_one_of_the_service_role(self) -> None:
         """The handler that the model role notifies is the service role's.
