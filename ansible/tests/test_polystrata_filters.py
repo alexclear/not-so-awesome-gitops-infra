@@ -8619,15 +8619,18 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
 
     # --- the restart on a changed configuration -----------------------------
 
-    def test_a_changed_run_configuration_restarts_the_service(self) -> None:
-        """The new configuration only takes effect after a restart.
+    def test_the_model_role_does_not_notify_a_handler_it_cannot_reach(self) -> None:
+        """The model role must not notify a handler of another role.
 
-        The run configuration is the document that the service reads
-        when it starts the engine, and the engine process that runs now
-        was started with the configuration that was in place then. The
-        task that writes the configuration therefore notifies the
-        restart, so that a changed context is not left in the file
-        while the old engine keeps running.
+        Ansible resolves the handlers of a role for the tasks of that
+        role, and a task of the `polystrata_qwen38q2` role cannot
+        notify the handler that the `polystrata_service` role defines.
+        A notification of a handler that no role of the task's own
+        defines is silently ignored, so the run configuration would be
+        written and the running engine would keep the old one.
+
+        The restart belongs to the service role, which owns the service
+        and defines the handler.
         """
         tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
         task = next(
@@ -8635,34 +8638,48 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
             for item in tasks
             if item.get("name") == "Install the Qwen3.8 Q2_0 run configuration"
         )
-        notify = task.get("notify")
-        # A single notification is a plain scalar in YAML and a list when
-        # there are several, so the check accepts both shapes.
-        names = [notify] if isinstance(notify, str) else list(notify or [])
-        self.assertIn("Restart polystrata service", names)
+        self.assertNotIn("notify", task)
 
-    def test_the_notified_handler_is_the_one_of_the_service_role(self) -> None:
-        """The handler that the model role notifies is the service role's.
+    def test_the_service_role_restarts_when_the_run_configuration_changed(self) -> None:
+        """A changed run configuration has to restart the service.
 
-        The handlers are resolved by their name across the whole play,
-        so the notification has to carry the name that the service role
-        defines. A name that no role defines would be silently ignored
-        and the new configuration would never take effect.
+        The run configuration is the document that the service reads
+        when it starts the engine, and the engine process that runs now
+        was started with the configuration that was in place then. The
+        service role therefore compares the context of the installed
+        configuration with the context that the running service reports,
+        and restarts the service when they differ.
         """
-        handler = (
-            ROOT / "roles" / "polystrata_service" / "handlers" / "main.yml"
+        tasks = (
+            ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn("Restart polystrata service", handler)
-        self.assertIn("name: polystrata.service", handler)
+        self.assertIn("polystrata_service_configuration_changed", tasks)
+        self.assertIn(
+            "or polystrata_service_configuration_changed | default(false) | bool",
+            tasks,
+        )
+
+    def test_the_service_role_compares_the_two_contexts(self) -> None:
+        """The restart is decided by a comparison, not by a guess.
+
+        The context of the installed configuration and the context that
+        the running service reports are two facts, and their difference
+        is what proves that the engine that answers has not picked the
+        configuration up yet.
+        """
+        tasks = (
+            ROOT / "roles" / "polystrata_service" / "tasks" / "main.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("polystrata_service_configured_context", tasks)
+        self.assertIn("polystrata_service_running_context", tasks)
+        self.assertIn("--max-context", tasks)
 
     def test_the_restart_is_not_notified_when_the_configuration_is_unchanged(self) -> None:
         """An unchanged configuration does not restart the service.
 
-        The notification is attached to the task that writes the file,
-        and Ansible notifies a handler only when the task reports a
-        change. A repeat run of the deployment writes the same bytes and
-        reports no change, so nothing is notified and the running
-        service is left alone.
+        The two contexts agree when the engine that answers already runs
+        with the configuration that the deployment wrote, and the
+        comparison is then false, so the service is left running.
         """
         tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
         task = next(

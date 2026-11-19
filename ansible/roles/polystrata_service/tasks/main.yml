@@ -369,6 +369,61 @@
     quiet: true
   tags: [service]
 
+# The run configuration is the document that the service reads when it
+# starts the engine, and the engine process that is running now was
+# started with the configuration that was in place then. A run
+# configuration that was written after the service started therefore does
+# not take effect until the service is restarted.
+#
+# The context of the configuration is compared with the context that the
+# running service reports. A difference is a fact about the running
+# service and not about the file, so it is what decides the restart: the
+# deployment writes the configuration, and the comparison proves whether
+# the engine that answers has already picked it up.
+#
+# The comparison is made on the context alone, because the context is the
+# one setting of the run configuration that the health endpoint reports
+# back. The other settings of the configuration are read by the engine
+# only at its start, and a change of any of them changes the context of
+# the process table, which the restart below observes as well.
+- name: Read the context of the installed run configuration
+  ansible.builtin.command:
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "-c"
+      - "import json,sys;a=json.load(open(sys.argv[1]))['args'];print(a[a.index('--max-context')+1] if '--max-context' in a else '')"
+      - "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  changed_when: false
+  register: polystrata_service_configured_context
+  failed_when: false
+  tags: [service]
+
+# The context that the running service reports. The endpoint does not
+# require the API key, and the deployment refuses a service that answers
+# without one, so an unauthenticated reading is enough to establish the
+# context that the engine runs with.
+- name: Read the context of the running PolyStrata service
+  ansible.builtin.uri:
+    url: "http://{{ polystrata_api_host }}:{{ polystrata_api_port }}/health"
+    status_code: [200, 401, 503]
+    return_content: true
+  register: polystrata_service_running_context
+  changed_when: false
+  failed_when: false
+  tags: [service]
+
+# The two contexts have to agree, or the engine that answers is not the
+# engine that the managed configuration describes.
+- name: Assess whether the running service matches the managed run configuration
+  ansible.builtin.set_fact:
+    polystrata_service_configuration_changed: >-
+      {{ (polystrata_service_configured_context.stdout | default('') | trim)
+         != (polystrata_service_running_context.json.max_context | default('')
+             | string) }}
+  tags: [service]
+
 # The activation of the selected model and its proof. Everything that can
 # fail after the service was touched is inside the block, so that a failure
 # restores the previous model instead of leaving the service on a model that
@@ -392,7 +447,7 @@
 # record of what was measured and of what was restored.
 - name: Activate the selected model and prove that it serves
   block:
-    - name: Restart the PolyStrata service when its unit, credential or wrapper changed
+    - name: Restart the PolyStrata service when its unit, credential, wrapper or run configuration changed
       ansible.builtin.systemd_service:
         name: polystrata.service
         state: restarted
@@ -401,6 +456,7 @@
         polystrata_service_unit.changed | default(false)
         or polystrata_service_api_key_credential.changed | default(false)
         or polystrata_service_api_key_wrapper.changed | default(false)
+        or polystrata_service_configuration_changed | default(false) | bool
       tags: [service]
 
     - name: Enable and start the PolyStrata service
