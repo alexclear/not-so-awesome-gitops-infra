@@ -2500,6 +2500,70 @@ class GuardMountDependency(GuardTestCase):
             "the assertion on the path passes on the preflight alone",
         )
 
+    def test_the_mount_assertion_compares_the_printed_form_of_the_name(self) -> None:
+        """The assertion matches the form that the manager prints.
+
+        The live collector of ACT-NETFLOW-LAB-04 found the defect: the
+        assertion compared the **raw** escaped name of the mount unit
+        with the property lists of the receiver, and the manager renders
+        the escaped name in its property lists with the **backslash
+        doubled** and the name quoted.
+
+        The unit of `/srv/flow-data` is `srv-flow\x2ddata.mount`, and the
+        manager prints it as `"srv-flow\\x2ddata.mount"`. The raw name is
+        therefore **never** a substring of the property list, and the
+        assertion was vacuously false: it failed on a collector whose
+        receivers carried the dependency correctly.
+        """
+        content = (
+            ROOT
+            / "roles"
+            / "flow_collector_observability_verify"
+            / "tasks"
+            / "main.yml"
+        ).read_text(encoding="utf-8")
+        # The comparison doubles the backslash of the escaped name.
+        self.assertIn("flow_collector_observability_verify_double_backslash", content)
+        self.assertIn("flow_collector_observability_verify_backslash", content)
+        self.assertIn("replace(", content)
+        # And the identity of the unit is read back from the manager.
+        self.assertIn("--property=Id", content)
+
+    def test_the_printed_form_of_the_mount_unit_is_recognised(self) -> None:
+        """The transformation is the one that the manager performs.
+
+        The test is the one of the bytes: the escaped name of the unit,
+        the form that the manager prints in the property lists, and the
+        transformation between them.
+        """
+        import yaml
+
+        defaults = yaml.safe_load(
+            (
+                ROOT
+                / "roles"
+                / "flow_collector_observability_verify"
+                / "defaults"
+                / "main.yml"
+            ).read_text(encoding="utf-8")
+        )
+        backslash = defaults["flow_collector_observability_verify_backslash"]
+        double = defaults["flow_collector_observability_verify_double_backslash"]
+        # The variables carry the exact bytes.
+        self.assertEqual(backslash, "\\")
+        self.assertEqual(double, "\\\\")
+        # The escaped name of the unit, as `systemd-escape` prints it.
+        escaped = self.mount_escape() + ".mount"
+        self.assertEqual(escaped, "srv-flow\\x2ddata.mount")
+        # The form that the manager prints in the property lists.
+        printed = '"srv-flow\\\\x2ddata.mount"'
+        # The **old** criterion: the raw name is never a substring of the
+        # property list, and the assertion was vacuously false.
+        self.assertNotIn(escaped, printed)
+        # The **new** criterion: the name with its backslash doubled is a
+        # substring of the property list.
+        self.assertIn(escaped.replace(backslash, double), printed)
+
     def test_the_negative_control_rejects_a_missing_mount_dependency(self) -> None:
         """The negative control: the preflight is there, the mount is not.
 

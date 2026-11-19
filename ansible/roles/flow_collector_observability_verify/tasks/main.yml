@@ -123,6 +123,32 @@
   # assertion therefore names the unit that systemd really creates.
   tags: [observability]
 
+- name: Read the name of the mount unit as the systemd manager prints it
+  ansible.builtin.command:
+    cmd: >-
+      systemctl show
+      --property=Id
+      --value
+      {{ flow_collector_observability_verify_mount_escape.stdout | trim }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_observability_verify_mount_identity
+  # **The unit name is compared in the form that the manager prints it
+  # in.** The `Id=` of the unit is the escaped name, and the property
+  # lists of a unit — the `Requires=` and the `After=` — render that
+  # escaped name with its **backslash doubled** and the whole name
+  # quoted. The unit of `/srv/flow-data` is `srv-flow\x2ddata.mount`,
+  # and the manager prints it in the property lists as
+  # `"srv-flow\\x2ddata.mount"`.
+  #
+  # The assertion of the dependency therefore compares the **printed**
+  # form with the printed form. It used to compare the printed form with
+  # the raw name, and the two can never be equal: the check was
+  # vacuously false, and the verification of ACT-NETFLOW-LAB-04 failed
+  # on a collector whose receivers carried the dependency correctly.
+  tags: [observability]
+
 - name: Assert that the receivers keep their dependency on the data mount
   ansible.builtin.assert:
     that:
@@ -140,18 +166,35 @@
       # even when the dependency on the mount was gone. The assertion is
       # made on the **dependency properties**, and it is made on the
       # escaped unit name.
+      #
+      # The name is compared in the form that the manager prints it in:
+      # the property lists render the escaped name with its backslash
+      # doubled. The comparison is therefore made against the name with
+      # its backslash doubled, and the transformation is the one that the
+      # manager itself performs.
       - >-
-        flow_collector_observability_verify_mount_escape.stdout in
+        (flow_collector_observability_verify_mount_identity.stdout | default('') | trim)
+        | length > 0
+      - >-
+        (flow_collector_observability_verify_mount_identity.stdout | default('') | trim)
+        | replace(
+            flow_collector_observability_verify_backslash,
+            flow_collector_observability_verify_double_backslash)
+        in
         (item.stdout_lines | default([]) | select('match', '^Requires=') | first | default(''))
       - >-
-        flow_collector_observability_verify_mount_escape.stdout in
+        (flow_collector_observability_verify_mount_identity.stdout | default('') | trim)
+        | replace(
+            flow_collector_observability_verify_backslash,
+            flow_collector_observability_verify_double_backslash)
+        in
         (item.stdout_lines | default([]) | select('match', '^After=') | first | default(''))
     fail_msg: >-
       The receiver {{ item.item }} does not depend on the data mount any
       more. The expected mount unit is
-      {{ flow_collector_observability_verify_mount_escape.stdout | default('') }}, and it has to
-      appear in the `Requires=` and in the `After=` of the receiver. The
-      observed properties:
+      {{ flow_collector_observability_verify_mount_identity.stdout | default('') | trim }},
+      and it has to appear in the `Requires=` and in the `After=` of the
+      receiver. The observed properties:
       {{ item.stdout | default('') }}.
       A receiver that starts on the operating system filesystem writes the
       archive onto the wrong disk.
