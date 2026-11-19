@@ -1,0 +1,161 @@
+---
+# The post-deployment verification of the startup gate of the receivers.
+#
+# **This role is the verification phase, and it runs last.** It reads the
+# effective startup gate of the receivers back from the systemd manager,
+# and it asserts that the gate is the preflight and that the receiver
+# does not depend on the recurring guard.
+#
+# The verification cannot live in the role `flow_collector_observability`,
+# because that role installs the startup preflight and it therefore runs
+# **before** the roles that install the receiver units: the
+# `ExecStartPre=` of a receiver refers to the program that the capacity
+# role installs, and a unit that refers to a program that does not exist
+# yet cannot start.
+#
+# A verification inside the capacity role would therefore read the units
+# of the **previous** deployment, and it would fail on a collector that
+# carries the units of ACT-03.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Apply the deferred restarts before the verification
+  ansible.builtin.meta: flush_handlers
+  # **The verification has to observe the configuration that the running
+  # services actually use, and not only the configuration that the
+  # systemd manager has loaded.**
+  #
+  # The roles that install the receiver units defer their restarts to
+  # handlers, and Ansible runs the handlers **after** the roles. The
+  # verification is a role, and it would therefore have run before the
+  # restarts: the unit files of the receivers would have been written,
+  # the systemd manager would have reloaded them, and the effective
+  # properties would have been the **new** ones — while the running
+  # services would still have been the **old** ones.
+  #
+  # The flush applies the deferred restarts first, and the verification
+  # then observes a unit that the running service has adopted.
+  #
+  # The flush does **not** restart anything by itself: a handler only
+  # runs when a task notified it, and a deployment that changes nothing
+  # restarts nothing.
+  tags: [observability]
+
+- name: Reload the systemd manager before the verification of the receivers
+  ansible.builtin.systemd:
+    daemon_reload: true
+  changed_when: false
+  check_mode: false
+  # The units of the receivers have just been written, and the systemd
+  # manager has to read them before their effective properties are read
+  # back.
+  tags: [observability]
+
+- name: Read the effective startup gate of the receivers
+  ansible.builtin.command:
+    cmd: >-
+      systemctl show
+      --property=ExecStartPre
+      --property=Requires
+      --property=After
+      --property=BindsTo
+      {{ item }}
+  changed_when: false
+  check_mode: false
+  loop: "{{ flow_collector_observability_verify_receiver_units }}"
+  register: flow_collector_observability_verify_receiver_gate
+  # The **startup gate** of the receivers is the preflight, and not the
+  # guard. The guard is a transient `oneshot`, and a receiver that is
+  # `BindsTo=` a transient unit is stopped by systemd every time the
+  # guard completes.
+  #
+  # The properties are read back from the systemd manager, and not from
+  # the template, so that the assertion is made against the unit that the
+  # host actually runs.
+  tags: [observability]
+
+- name: Assert that the receivers are gated by the startup preflight
+  ansible.builtin.assert:
+    that:
+      # The preflight runs before the `ExecStart=` of the receiver.
+      #
+      # **The output of the looped task is read from `item`.** Ansible
+      # stores the result of every iteration of a loop under the
+      # `results` of the registered variable, and the assertion reads the
+      # output of the iteration that it is asserting about. Reading
+      # `flow_collector_observability_verify_receiver_gate.stdout`
+      # instead reads the attribute of the **registered variable**, which
+      # a looped task does not have, and the `default('')` would hide the
+      # programming error instead of reporting it.
+      - >-
+        'flow-startup-preflight' in (item.stdout | default(''))
+      # The receiver does **not** depend on the recurring guard. The
+      # guard is transient, and the dependency would stop the receiver
+      # once a minute.
+      - >-
+        'flow-collector-capacity.service' not in (item.stdout | default(''))
+    fail_msg: >-
+      The receiver {{ item.item }} is not gated by the startup preflight, or
+      it still depends on the recurring guard. The observed properties:
+      {{ item.stdout | default('') }}.
+      The receiver would either start on a filesystem that the laboratory
+      has not verified, or it would be stopped once a minute by the
+      completion of the guard.
+  loop: "{{ flow_collector_observability_verify_receiver_gate.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [observability]
+
+- name: Read the name of the mount unit of the data filesystem
+  ansible.builtin.command:
+    cmd: >-
+      systemd-escape --path --suffix=mount
+      {{ flow_collector_observability_verify_data_mount_point }}
+  changed_when: false
+  check_mode: false
+  register: flow_collector_observability_verify_mount_escape
+  # **The name of the mount unit is computed by systemd itself**, and it
+  # is not hardcoded here. `systemd-escape --path --suffix=mount` is the
+  # tool that systemd documents for exactly this purpose, and the
+  # assertion therefore names the unit that systemd really creates.
+  tags: [observability]
+
+- name: Assert that the receivers keep their dependency on the data mount
+  ansible.builtin.assert:
+    that:
+      # **The mount unit is named by its escaped form, and not by the
+      # path.** `RequiresMountsFor=` adds dependencies of type `Requires=`
+      # and `After=` for the mount unit of the path, and systemd names
+      # that unit with the escaped form of the path: the `/` becomes a
+      # `-`, and every other character that is not alphanumeric, `:`, `_`
+      # or `.` becomes a C-style escape. The mount unit of
+      # `/srv/flow-data` is therefore `srv-flow\x2ddata.mount`.
+      #
+      # **The path itself is not a criterion.** The `ExecStartPre=` of the
+      # receiver carries the path of the mount point in the arguments of
+      # the preflight, and an assertion on the path would therefore pass
+      # even when the dependency on the mount was gone. The assertion is
+      # made on the **dependency properties**, and it is made on the
+      # escaped unit name.
+      - >-
+        flow_collector_observability_verify_mount_escape.stdout in
+        (item.stdout_lines | default([]) | select('match', '^Requires=') | first | default(''))
+      - >-
+        flow_collector_observability_verify_mount_escape.stdout in
+        (item.stdout_lines | default([]) | select('match', '^After=') | first | default(''))
+    fail_msg: >-
+      The receiver {{ item.item }} does not depend on the data mount any
+      more. The expected mount unit is
+      {{ flow_collector_observability_verify_mount_escape.stdout | default('') }}, and it has to
+      appear in the `Requires=` and in the `After=` of the receiver. The
+      observed properties:
+      {{ item.stdout | default('') }}.
+      A receiver that starts on the operating system filesystem writes the
+      archive onto the wrong disk.
+  loop: "{{ flow_collector_observability_verify_receiver_gate.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [observability]

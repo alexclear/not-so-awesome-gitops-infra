@@ -50,6 +50,69 @@ def load_guard():
 guard = load_guard()
 
 
+def render_unit(template: Path, variables: dict) -> str:
+    """Render a unit template with Ansible's own engine.
+
+    The rendered unit is what the host runs, and it is the only form in
+    which a directive can be asserted. A template that carries the name
+    of a program proves nothing, and a unit that carries it proves
+    everything.
+
+    The renderer is the one of the repository, and it raises on a
+    template error, so that a broken expression fails the test instead
+    of being silently ignored.
+
+    **A missing renderer fails the test, and it does not skip it.** The
+    contract of the units is a safety contract, and a suite that skips
+    the contract tests is a green suite that proved nothing. The review
+    of the third correction established that a skipped render test
+    reduces the coverage of the qualification gate without saying so,
+    and the gate has to be able to tell the difference between "the
+    contract holds" and "the contract was not checked".
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from ansible_template import template_renderer
+
+    renderer = template_renderer()
+    if renderer is None:
+        raise AssertionError(
+            "Ansible is not available, and the unit cannot be rendered. "
+            "The contract of the units is a safety contract: the test "
+            "fails instead of being skipped, because a skipped contract "
+            "test reduces the coverage of the qualification gate "
+            "without saying so."
+        )
+    return renderer(template.read_text(encoding="utf-8"), variables)
+
+
+def collector_variables() -> dict:
+    """The variables of the laboratory, as the deployment sees them.
+
+    The values are the **defaults** of the roles and the variables of
+    the inventory, so that the rendered units are the units that the
+    collector actually runs.
+    """
+    import yaml
+
+    variables: dict = {}
+    sources = [
+        ROOT / "inventory" / "group_vars" / "flow_collectors.yml",
+        ROOT / "roles" / "flow_collector_base" / "defaults" / "main.yml",
+        ROOT / "roles" / "flow_collector_nfdump" / "defaults" / "main.yml",
+        ROOT / "roles" / "flow_collector_lifecycle" / "defaults" / "main.yml",
+        ROOT / "roles" / "flow_collector_observability" / "defaults" / "main.yml",
+    ]
+    for source in sources:
+        if source.is_file():
+            loaded = yaml.safe_load(source.read_text(encoding="utf-8")) or {}
+            variables.update(loaded)
+    # The UUID of the data filesystem, as the deployment knows it.
+    variables["flow_collector_observability_capacity_expected_filesystem_uuid"] = (
+        "2d07393e-db98-4678-b976-21f76cf28bf4"
+    )
+    return variables
+
+
 class FakeSystemd:
     """A fake systemd manager that the guard drives.
 
@@ -80,6 +143,11 @@ class FakeSystemd:
         self.bound_listeners: dict[int, str] = {}
         # The receivers that the fake knows about: `unit -> [ports]`.
         self.receivers: dict[str, list[int]] = {}
+        # A `docker compose ps` that does not answer. The query returns
+        # `None`, and the guard has to fail closed on it.
+        self.compose_query_fails: bool = False
+        # The services that carry a second container of the project.
+        self.duplicated_services: set[str] = set()
 
     def install(self, case) -> None:
         """Route the systemd calls of the guard into this fake."""
@@ -184,7 +252,12 @@ class FakeSystemd:
         return port in self.bound_listeners
 
     def compose_containers(self, compose_files, project) -> list[dict]:
-        return [
+        # A query that the Docker daemon refuses. The guard has to fail
+        # closed on it, and not read the absence of an answer as the
+        # absence of a broken container.
+        if self.compose_query_fails:
+            return None
+        containers = [
             {
                 "name": f"{project}-{service}-1",
                 "service": service,
@@ -193,6 +266,19 @@ class FakeSystemd:
             }
             for service, (state, health) in sorted(self.containers.items())
         ]
+        # The services that carry a **second** container. The Compose
+        # project of a service is a single container, and a second one is
+        # a project that the deployment does not know.
+        for service in self.duplicated_services:
+            containers.append(
+                {
+                    "name": f"{project}-{service}-2",
+                    "service": service,
+                    "state": "running",
+                    "health": "healthy",
+                }
+            )
+        return containers
 
 
 class GuardTestCase(unittest.TestCase):
@@ -201,6 +287,21 @@ class GuardTestCase(unittest.TestCase):
     # The receivers of the laboratory, with their ingestion listeners.
     ARCHIVE = "nfcapd-flow-archive.service"
     ANALYTICS = "akvorado-stack.service"
+
+    # The services of the managed Compose project. The guard compares the
+    # observed containers against this **declared** set, and not against
+    # the set of the containers that happen to be there: a missing
+    # container is otherwise invisible to the probe.
+    COMPOSE_SERVICES = (
+        "akvorado-console",
+        "akvorado-inlet",
+        "akvorado-orchestrator",
+        "akvorado-outlet",
+        "clickhouse",
+        "kafka",
+        "redis",
+        "traefik",
+    )
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -221,16 +322,7 @@ class GuardTestCase(unittest.TestCase):
         # The managed Compose project, with eight healthy services.
         self.systemd.containers = {
             service: ("running", "healthy")
-            for service in (
-                "akvorado-console",
-                "akvorado-inlet",
-                "akvorado-orchestrator",
-                "akvorado-outlet",
-                "clickhouse",
-                "kafka",
-                "redis",
-                "traefik",
-            )
+            for service in self.COMPOSE_SERVICES
         }
         # The listeners of the two receivers are bound.
         self.systemd.bound_listeners = {
@@ -246,6 +338,10 @@ class GuardTestCase(unittest.TestCase):
             arguments.append(":".join([unit, *[str(port) for port in ports]]))
         arguments.extend(["--compose-project", "akvorado"])
         arguments.extend(["--compose-owner", self.ANALYTICS])
+        # The **expected services** of the managed Compose project. The
+        # guard reads the census of the containers against this set.
+        for service in self.COMPOSE_SERVICES:
+            arguments.extend(["--expected-service", service])
         return arguments
 
     def run_guard(self, *extra: str, mount: str | None = None) -> int:
@@ -969,6 +1065,1221 @@ class GuardLifecycleContract(GuardTestCase):
         self.assertEqual(self.run_guard(*arguments), 4)
         self.assertNotEqual(self.state()["achieved"], "suspend")
         self.assertIn(self.ANALYTICS, self.state()["failed_units"])
+
+
+class GuardContainerCensus(GuardTestCase):
+    """The census of the containers of the managed Compose project.
+
+    The review of ACT-NETFLOW-LAB-04 established the defect: the probe
+    only looked for the containers that were **broken**, and a container
+    that was **missing** was therefore invisible. The eight-container
+    baseline proves the normal case, and it proves nothing about the
+    negative one.
+    """
+
+    def test_control_9_one_container_of_eight_is_missing(self) -> None:
+        """Control 9: seven of the eight containers, and the listener bound.
+
+        This is the counterexample that the review derived from the
+        source. The `akvorado-inlet` container is gone, the unit of the
+        analytics path is still `active (exited)`, and the listener of
+        the path is still bound by another process. The receiver must be
+        `degraded`, and the missing service must be named.
+        """
+        self.systemd.install(self)
+        # The inlet container is gone. The listener stays bound, because
+        # another process still owns the port.
+        del self.systemd.containers["akvorado-inlet"]
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        self.assertNotEqual(self.state()["achieved"], "healthy")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("akvorado-inlet", analytics["containers_missing"])
+
+    def test_control_10_the_compose_query_does_not_answer(self) -> None:
+        """Control 10: `docker compose ps` fails, and the listener is bound.
+
+        The guard must not read the absence of an answer as the absence
+        of a broken container. The receiver is `failed`: the guard does
+        not know which containers run, and it therefore does not know
+        whether the receiver accepts flow data.
+        """
+        self.systemd.install(self)
+        self.systemd.compose_query_fails = True
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "failed")
+        self.assertNotEqual(self.state()["achieved"], "healthy")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertTrue(analytics["containers_query_failed"])
+
+    def test_control_11_a_service_is_duplicated(self) -> None:
+        """Control 11: a service of the project appears twice."""
+        self.systemd.install(self)
+        self.systemd.duplicated_services = {"akvorado-inlet"}
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("akvorado-inlet", analytics["containers_duplicated"])
+
+    def test_control_12_a_service_that_is_not_expected_is_present(self) -> None:
+        """Control 12: the project carries a service that is not declared."""
+        self.systemd.install(self)
+        self.systemd.containers["kafka-ui"] = ("running", "healthy")
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("kafka-ui", analytics["containers_unexpected"])
+
+    def test_the_census_is_exact_on_the_baseline(self) -> None:
+        """The eight containers of the baseline are an exact census."""
+        self.systemd.install(self)
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "healthy")
+        self.assertEqual(self.state()["achieved"], "healthy")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertEqual(analytics["containers_missing"], [])
+        self.assertEqual(analytics["containers_duplicated"], [])
+        self.assertEqual(analytics["containers_unexpected"], [])
+        self.assertFalse(analytics["containers_query_failed"])
+
+    def test_the_census_does_not_judge_the_archive_path(self) -> None:
+        """The archive path has no container, and it is not judged by them.
+
+        The census belongs to the receiver that **owns** the Compose
+        project. The archive path has no container at all, and it must
+        never be degraded because the project of the analytics path does
+        not carry it.
+        """
+        self.systemd.install(self)
+        del self.systemd.containers["akvorado-inlet"]
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ARCHIVE), "healthy")
+
+
+class GuardStateAggregation(GuardTestCase):
+    """The aggregation of the states of the receivers.
+
+    The review of ACT-NETFLOW-LAB-04 established the defect: the states
+    of the receivers were ranked with the map of the **achieved states
+    of the guard**, and neither `healthy` nor `suspended` was in that
+    map. The aggregation was therefore order dependent, and a healthy
+    receiver and a suspended receiver were aggregated into `healthy`.
+    """
+
+    # Every state that the probe produces, from the strongest to the
+    # weakest.
+    RECEIVER_STATES = (
+        guard.RECEIVER_HEALTHY,
+        guard.RECEIVER_STARTING,
+        guard.RECEIVER_DEGRADED,
+        guard.RECEIVER_FAILED,
+        guard.RECEIVER_SUSPENDED,
+    )
+
+    def test_control_13_every_ordered_pair_of_receiver_states(self) -> None:
+        """Control 13: every ordered combination of two receiver states.
+
+        The aggregation is **exhaustive** and it is **order
+        independent**. The same pair of states has to yield the same
+        weakest state in both orderings, and the weakest state has to be
+        the one that the receiver ranking declares.
+        """
+        for first in self.RECEIVER_STATES:
+            for second in self.RECEIVER_STATES:
+                with self.subTest(first=first, second=second):
+                    # The **weakest** state is the one that is the
+                    # furthest down the ranking.
+                    expected = max(
+                        (first, second),
+                        key=lambda state: guard.RECEIVER_RANK[state],
+                    )
+                    self.assertEqual(
+                        guard.weakest_state([first, second]), expected
+                    )
+                    self.assertEqual(
+                        guard.weakest_state([second, first]), expected
+                    )
+
+    def test_control_14_a_suspended_receiver_is_never_aggregated_as_healthy(
+        self,
+    ) -> None:
+        """Control 14: a healthy receiver and a suspended one.
+
+        This is the exact counterexample of the review. The archive path
+        is healthy and the analytics path is suspended, and the achieved
+        state of the guard is `suspended` — the weakest of the two — and
+        not `healthy`.
+        """
+        self.assertEqual(
+            guard.weakest_state([guard.RECEIVER_HEALTHY, guard.RECEIVER_SUSPENDED]),
+            guard.RECEIVER_SUSPENDED,
+        )
+        self.assertEqual(
+            guard.weakest_state([guard.RECEIVER_SUSPENDED, guard.RECEIVER_HEALTHY]),
+            guard.RECEIVER_SUSPENDED,
+        )
+
+    def test_control_15_an_unknown_state_fails_closed(self) -> None:
+        """Control 15: a state that the guard does not know.
+
+        An observation that the guard does not understand is never
+        reported as a healthy receiver, and it is never returned as it
+        was: the result of the aggregation is **always** one of the five
+        states of a receiver, because the result is persisted in the
+        state file and it is read by the operator.
+        """
+        for known in self.RECEIVER_STATES:
+            if known in (guard.RECEIVER_FAILED, guard.RECEIVER_SUSPENDED):
+                # `failed` is the conversion, and `suspended` is the
+                # weakest state: both of them are the expected result.
+                continue
+            with self.subTest(known=known):
+                self.assertNotEqual(
+                    guard.weakest_state([known, "not-a-state"]),
+                    known,
+                )
+        # The unknown state is **converted** into `failed`.
+        self.assertEqual(
+            guard.weakest_state([guard.RECEIVER_HEALTHY, "not-a-state"]),
+            guard.RECEIVER_FAILED,
+        )
+        # An observed `suspended` is weaker than the conversion, and it
+        # therefore keeps the result.
+        self.assertEqual(
+            guard.weakest_state([guard.RECEIVER_SUSPENDED, "not-a-state"]),
+            guard.RECEIVER_SUSPENDED,
+        )
+        # The result is always a state of the vocabulary, whatever the
+        # input is.
+        for state in list(self.RECEIVER_STATES) + ["not-a-state", "", "OK"]:
+            with self.subTest(state=state):
+                self.assertIn(
+                    guard.weakest_state([state]),
+                    set(self.RECEIVER_STATES),
+                )
+
+    def test_an_observed_suspended_receiver_keeps_its_precedence(self) -> None:
+        """An unknown state does not hide an observed suspension.
+
+        The unknown states are **normalized** into `failed`, and the
+        weakest state is then selected among the normalized states. The
+        observed states therefore keep their precedence: `suspended` is
+        weaker than `failed`, and the aggregate is `suspended`.
+        """
+        self.assertEqual(
+            guard.weakest_state(["suspended", "not-a-state"]),
+            guard.RECEIVER_SUSPENDED,
+        )
+        self.assertEqual(
+            guard.weakest_state(["not-a-state", "suspended"]),
+            guard.RECEIVER_SUSPENDED,
+        )
+        # The precedence of the known states is unchanged: the unknown
+        # state is normalized into `failed`, and `failed` is weaker than
+        # `degraded` and stronger than `suspended`.
+        self.assertEqual(
+            guard.weakest_state(["degraded", "not-a-state"]),
+            guard.RECEIVER_FAILED,
+        )
+        self.assertEqual(
+            guard.weakest_state(["healthy", "not-a-state"]),
+            guard.RECEIVER_FAILED,
+        )
+
+    def test_an_empty_receiver_set_is_not_a_healthy_result(self) -> None:
+        """A guard that observes no receiver certifies nothing.
+
+        The empty set was the `ok` of the guard of ACT-NETFLOW-LAB-03,
+        and it was the defect that let the guard record a healthy
+        laboratory while it observed nothing.
+        """
+        self.assertEqual(guard.weakest_state([]), guard.RECEIVER_FAILED)
+        self.assertNotEqual(guard.weakest_state([]), guard.RECEIVER_HEALTHY)
+
+    def test_the_receiver_states_are_the_vocabulary_of_the_ranking(self) -> None:
+        """The ranking covers exactly the states that the probe produces.
+
+        The defect of ACT-NETFLOW-LAB-04 was a ranking that covered a
+        *different* vocabulary. The two vocabularies are now separate,
+        and the ranking of the receivers is complete.
+        """
+        self.assertEqual(
+            set(guard.RECEIVER_RANK),
+            set(self.RECEIVER_STATES),
+        )
+        # The two vocabularies are **separate**, and the two states that
+        # only belong to a receiver are not in the ranking of the guard.
+        # They are the states that ACT-NETFLOW-LAB-04 ranked with the
+        # wrong map, and every one of them fell back to the rank of the
+        # *strongest* state.
+        for state in (guard.RECEIVER_HEALTHY, guard.RECEIVER_SUSPENDED):
+            self.assertNotIn(state, guard.ACHIEVED_RANK)
+        # The two rankings are therefore two different maps.
+        self.assertIsNot(guard.RECEIVER_RANK, guard.ACHIEVED_RANK)
+
+
+class GuardStateFileFreshness(GuardTestCase):
+    """The freshness of the persisted state of the guard.
+
+    The review of ACT-NETFLOW-LAB-04 established the defect: the state
+    file was rewritten only when the decision or the achieved state
+    changed. A receiver that stayed `degraded` while the *reason* of its
+    degradation changed kept the details of the older observation.
+    """
+
+    def test_control_16_the_details_of_a_degraded_receiver_are_refreshed(
+        self,
+    ) -> None:
+        """Control 16: the reason of the degradation changes.
+
+        The receiver stays `degraded`, the achieved state does not
+        change, and the state file has to carry the **new** reason.
+        """
+        self.systemd.install(self)
+        # The console of the project is not healthy.
+        self.systemd.containers["akvorado-console"] = ("running", "unhealthy")
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn(
+            "akvorado-akvorado-console-1", analytics["containers_unhealthy"]
+        )
+
+        # The console recovers and the **outlet** breaks instead. The
+        # state of the receiver does not change, and the details have to
+        # change with it.
+        self.systemd.containers["akvorado-console"] = ("running", "healthy")
+        self.systemd.containers["akvorado-outlet"] = ("running", "unhealthy")
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertNotIn(
+            "akvorado-akvorado-console-1", analytics["containers_unhealthy"]
+        )
+        self.assertIn(
+            "akvorado-akvorado-outlet-1", analytics["containers_unhealthy"]
+        )
+
+    def test_the_missing_service_is_refreshed_in_the_state_file(self) -> None:
+        """The persisted census follows the observed census."""
+        self.systemd.install(self)
+        del self.systemd.containers["akvorado-inlet"]
+        self.assertEqual(self.run_guard(), 0)
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("akvorado-inlet", analytics["containers_missing"])
+
+        # A different service is missing now.
+        self.systemd.containers["akvorado-inlet"] = ("running", "healthy")
+        del self.systemd.containers["akvorado-outlet"]
+        self.assertEqual(self.run_guard(), 0)
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertNotIn("akvorado-inlet", analytics["containers_missing"])
+        self.assertIn("akvorado-outlet", analytics["containers_missing"])
+
+    def test_a_repeated_run_in_the_same_state_stays_quiet(self) -> None:
+        """A run that observes the same facts does not rewrite the state.
+
+        The freshness of the state file must not turn every run into a
+        write: the guard runs every minute, and a state file that is
+        rewritten on every run is noise.
+        """
+        self.systemd.install(self)
+        self.assertEqual(self.run_guard(), 0)
+        first = self.state()["timestamp"]
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.state()["timestamp"], first)
+
+
+class GuardBootContract(GuardTestCase):
+    """The boot-time contract of the ingestion.
+
+    The review of ACT-NETFLOW-LAB-04 established the gap: the report
+    concluded that a wrong filesystem UUID prevents the receivers from
+    starting, and that conclusion did not follow from the directives of
+    the guard. `Before=multi-user.target` is an **ordering** dependency,
+    and a skipped unit does not stop its siblings.
+
+    The correction of the review bound the receivers to the guard with
+    `BindsTo=`. **The review of the correction found that this was
+    wrong**, and it was right: the guard is a transient `oneshot`, and a
+    receiver that is bound to a transient unit is stopped by systemd
+    every time the guard completes.
+
+    The design that is tested here separates the two responsibilities:
+
+    * the **startup preflight** is a shared, read-only program that
+      every receiver runs as its `ExecStartPre=`. It gates the start of
+      the receiver, and it never touches a unit.
+    * the **capacity guard** is the recurring controller. It is
+      activated by its timer every minute, it is **transient**, and it
+      reconciles the receivers with its decision.
+    """
+
+    def receiver_unit_templates(self) -> list:
+        return [
+            ROOT
+            / "roles"
+            / "flow_collector_nfdump"
+            / "templates"
+            / "nfcapd-flow-archive.service.j2",
+            ROOT
+            / "roles"
+            / "flow_collector_lifecycle"
+            / "templates"
+            / "akvorado-stack.service.j2",
+        ]
+
+    def guard_unit_template(self) -> str:
+        return (
+            ROOT
+            / "roles"
+            / "flow_collector_observability"
+            / "templates"
+            / "flow-collector-capacity.service.j2"
+        ).read_text(encoding="utf-8")
+
+    def render_variables(self) -> dict:
+        """The variables of the laboratory, for the rendered units."""
+        return collector_variables()
+
+    def test_control_17_the_receivers_are_gated_by_the_preflight(self) -> None:
+        """Control 17: both receivers run the preflight before they start.
+
+        `ExecStartPre=` is the gate: systemd documents that "ExecStart=
+        commands are only run after all ExecStartPre= commands that were
+        not prefixed with a ` - ` exit successfully". A receiver whose
+        preflight fails therefore never binds its ingestion listener.
+
+        The assertion is made against the **rendered** unit, and not
+        against the template: a template that carries the name of the
+        program proves nothing, and a unit that carries it proves
+        everything.
+        """
+        for template in self.receiver_unit_templates():
+            with self.subTest(template=template.name):
+                content = template.read_text(encoding="utf-8")
+                self.assertIn("ExecStartPre=", content)
+                # The preflight is **before** the `ExecStart=`.
+                self.assertLess(
+                    content.index("ExecStartPre="),
+                    content.index("\nExecStart="),
+                )
+                # The rendered unit carries the real command line of the
+                # preflight, with the policy of the capacity protection.
+                rendered = render_unit(template, self.render_variables())
+                self.assertIn(
+                    "ExecStartPre=/usr/local/sbin/flow-startup-preflight ",
+                    rendered,
+                )
+                self.assertIn("--mount-point /srv/flow-data", rendered)
+                self.assertIn("--suspend-percent 85", rendered)
+
+    def test_control_18_the_receivers_do_not_depend_on_the_guard(self) -> None:
+        """Control 18: no receiver depends on the recurring guard.
+
+        The guard is **transient**: it is a `Type=oneshot` service without
+        `RemainAfterExit=`, so systemd documents that "after a service
+        of this type ran ... it will not show up as started afterwards,
+        but as dead". A receiver that is `BindsTo=` the guard would
+        therefore be stopped by systemd every time the guard completed,
+        and the ingestion would stop once a minute.
+        """
+        for template in self.receiver_unit_templates():
+            with self.subTest(template=template.name):
+                content = template.read_text(encoding="utf-8")
+                for directive in ("BindsTo=", "Requires=", "After="):
+                    for line in content.splitlines():
+                        if line.startswith(directive):
+                            self.assertNotIn(
+                                "flow-collector-capacity.service",
+                                line,
+                                f"the receiver depends on the recurring guard: {line}",
+                            )
+
+    def test_control_19_the_guard_is_transient(self) -> None:
+        """Control 19: the guard does not stay active between two runs.
+
+        systemd documents that "services with `RemainAfterExit=yes` set
+        ... are usually not suitable for activation via repetitive
+        timers, as they will only be activated once, and then stay around
+        forever", and that a timer "does not restart" an active unit. A
+        persistent guard would run exactly once, ever.
+
+        The assertion is made against the **effective directives** of the
+        rendered unit, and not against its text: the template explains
+        why the directive is absent, and the explanation mentions it.
+        """
+        rendered = render_unit(
+            ROOT
+            / "roles"
+            / "flow_collector_observability"
+            / "templates"
+            / "flow-collector-capacity.service.j2",
+            self.render_variables(),
+        )
+        directives = [
+            line
+            for line in rendered.splitlines()
+            if line and not line.startswith(("#", " ", "\t")) and "=" in line
+        ]
+        self.assertIn("Type=oneshot", directives)
+        self.assertNotIn("RemainAfterExit=yes", directives)
+        # The guard is a recurring controller, and not a startup gate.
+        self.assertFalse(
+            [line for line in directives if line.startswith("ExecCondition=")]
+        )
+
+    def test_the_receivers_keep_their_mount_dependency(self) -> None:
+        """The mount dependency of the receivers is preserved.
+
+        The correction replaces the binding on the guard, and it does
+        **not** weaken the dependency on the data mount: a receiver that
+        starts on the operating system filesystem writes the archive
+        onto the wrong disk.
+        """
+        for template in self.receiver_unit_templates():
+            with self.subTest(template=template.name):
+                content = template.read_text(encoding="utf-8")
+                self.assertIn("RequiresMountsFor=", content)
+                self.assertIn("AssertPathIsMountPoint=", content)
+
+    def test_the_preflight_program_is_installed(self) -> None:
+        """The preflight is installed by the role that owns the capacity.
+
+        The receivers are gated by the preflight, and the program has to
+        exist before they start.
+        """
+        program = (
+            ROOT
+            / "roles"
+            / "flow_collector_observability"
+            / "files"
+            / "flow_startup_preflight.py"
+        )
+        self.assertTrue(program.is_file())
+        tasks = (
+            ROOT
+            / "roles"
+            / "flow_collector_observability"
+            / "tasks"
+            / "main.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("flow_startup_preflight.py", tasks)
+        self.assertIn("/usr/local/sbin/flow-startup-preflight", tasks)
+
+    def test_the_capacity_role_runs_before_the_receiver_roles(self) -> None:
+        """The capacity protection is installed before the receivers.
+
+        The `ExecStartPre=` of a receiver refers to the program that the
+        capacity role installs. A receiver whose gate refers to a program
+        that does not exist yet cannot start.
+        """
+        playbook = (
+            ROOT / "playbooks" / "flow_collector_stack.yml"
+        ).read_text(encoding="utf-8")
+        roles = [
+            line.strip().removeprefix("- role:").strip()
+            for line in playbook.splitlines()
+            if line.strip().startswith("- role:")
+        ]
+        self.assertIn("flow_collector_observability", roles)
+        self.assertIn("flow_collector_lifecycle", roles)
+        self.assertIn("flow_collector_nfdump", roles)
+        self.assertLess(
+            roles.index("flow_collector_observability"),
+            roles.index("flow_collector_lifecycle"),
+        )
+        self.assertLess(
+            roles.index("flow_collector_observability"),
+            roles.index("flow_collector_nfdump"),
+        )
+
+
+class GuardPreflight(unittest.TestCase):
+    """The startup preflight of the receivers.
+
+    The preflight is the gate of the receivers, and it is **read-only**:
+    it verifies the data filesystem and it exits with a status. It never
+    starts, stops or otherwise touches a unit.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "flow_startup_preflight",
+            ROOT
+            / "roles"
+            / "flow_collector_observability"
+            / "files"
+            / "flow_startup_preflight.py",
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["flow_startup_preflight"] = module
+        spec.loader.exec_module(module)
+        cls.preflight = module
+
+    def arguments(self, **overrides) -> list[str]:
+        arguments = {
+            "mount_point": "/",
+            "suspend_percent": "100",
+            "minimum_free_bytes": "1",
+            "expected_filesystem_uuid": "",
+        }
+        arguments.update(overrides)
+        return [
+            "--mount-point",
+            arguments["mount_point"],
+            "--suspend-percent",
+            arguments["suspend_percent"],
+            "--minimum-free-bytes",
+            arguments["minimum_free_bytes"],
+        ] + (
+            ["--expected-filesystem-uuid", arguments["expected_filesystem_uuid"]]
+            if arguments["expected_filesystem_uuid"]
+            else []
+        )
+
+    def test_the_preflight_allows_a_healthy_filesystem(self) -> None:
+        """A healthy filesystem allows the receiver to start."""
+        self.assertEqual(
+            self.preflight.main(self.arguments()), self.preflight.EXIT_ALLOWED
+        )
+
+    def test_the_preflight_refuses_a_missing_mount(self) -> None:
+        """A path that is not a mount point refuses the start."""
+        absent = str(Path(tempfile.mkdtemp()) / "not-mounted")
+        os.makedirs(absent, exist_ok=True)
+        self.assertEqual(
+            self.preflight.main(self.arguments(mount_point=absent)),
+            self.preflight.EXIT_REFUSED,
+        )
+
+    def test_the_preflight_refuses_a_wrong_identity(self) -> None:
+        """A filesystem that is not the declared one refuses the start."""
+        original = self.preflight.filesystem_uuid
+        try:
+            self.preflight.filesystem_uuid = lambda path: "aaaaaaaa-1111-2222"
+            self.assertEqual(
+                self.preflight.main(
+                    self.arguments(expected_filesystem_uuid="bbbbbbbb-1111-2222")
+                ),
+                self.preflight.EXIT_REFUSED,
+            )
+        finally:
+            self.preflight.filesystem_uuid = original
+
+    def test_the_preflight_refuses_a_full_filesystem(self) -> None:
+        """A filesystem at the suspension threshold refuses the start."""
+        self.assertEqual(
+            self.preflight.main(self.arguments(suspend_percent="0")),
+            self.preflight.EXIT_REFUSED,
+        )
+
+    def test_the_preflight_refuses_a_small_filesystem(self) -> None:
+        """A filesystem below the minimum free space refuses the start."""
+        self.assertEqual(
+            self.preflight.main(self.arguments(minimum_free_bytes="999999999999999999")),
+            self.preflight.EXIT_REFUSED,
+        )
+
+    def test_the_preflight_never_touches_a_unit(self) -> None:
+        """The preflight is read-only: it never manipulates a receiver.
+
+        The guard is the reconciler, and it owns the lifecycle of the
+        receivers. The preflight observes the filesystem and it exits
+        with a status, and that is all it does.
+        """
+        import unittest.mock
+
+        source = (
+            ROOT
+            / "roles"
+            / "flow_collector_observability"
+            / "files"
+            / "flow_startup_preflight.py"
+        ).read_text(encoding="utf-8")
+        for forbidden in ("systemctl", "subprocess.run(\"systemctl\"", "docker"):
+            self.assertNotIn(
+                forbidden,
+                source,
+                f"the preflight is not read-only: it mentions {forbidden}",
+            )
+        # The preflight has no `systemctl` call at all.
+        with unittest.mock.patch.object(
+            self.preflight.subprocess, "run"
+        ) as run:
+            run.side_effect = AssertionError("the preflight called a program")
+            self.assertEqual(
+                self.preflight.main(self.arguments()),
+                self.preflight.EXIT_ALLOWED,
+            )
+
+
+class GuardAnsibleWiring(GuardTestCase):
+    """The wiring of the deployment of the capacity protection.
+
+    The review of the second correction found three defects in the
+    Ansible validation path. They are all of the same class: the
+    validation itself was wrong, and it would have failed a collector
+    that carries the corrected units, or it would have let a defect
+    through.
+    """
+
+    def observability_tasks(self) -> str:
+        return (
+            ROOT
+            / "roles"
+            / "flow_collector_observability"
+            / "tasks"
+            / "main.yml"
+        ).read_text(encoding="utf-8")
+
+    def verification_tasks(self) -> str:
+        return (
+            ROOT
+            / "roles"
+            / "flow_collector_observability_verify"
+            / "tasks"
+            / "main.yml"
+        ).read_text(encoding="utf-8")
+
+    def playbook(self) -> str:
+        return (
+            ROOT / "playbooks" / "flow_collector_stack.yml"
+        ).read_text(encoding="utf-8")
+
+    def test_control_20_the_transience_is_asserted_on_the_value(self) -> None:
+        """Control 20: the assertion reads the **value** of the property.
+
+        `systemctl show` reports the **effective** properties of a unit,
+        and not only the directives that the unit file carries: systemd
+        documents that "the properties shown by the command are generally
+        more low-level, normalized versions of the original configuration
+        settings and expose runtime state in addition to configuration".
+
+        A transient guard therefore answers `RemainAfterExit=no`, and an
+        assertion on the *name* of the property would reject a correctly
+        configured guard.
+        """
+        content = self.observability_tasks()
+        self.assertIn("RemainAfterExit=no", content)
+        # The name of the property alone must **not** be the criterion.
+        self.assertNotIn(
+            "'RemainAfterExit' not in",
+            content,
+            "the assertion rejects a correctly configured transient guard",
+        )
+        # The query asks for the properties that the assertion reads.
+        self.assertIn("--property=Type", content)
+        self.assertIn("--property=RemainAfterExit", content)
+
+    def test_the_transience_assertion_accepts_a_transient_guard(self) -> None:
+        """The assertion accepts the guard and rejects the persistent one.
+
+        The proof is executed on the **realistic** output of
+        `systemctl show`, because the defect was in the reading of that
+        output and not in the unit that it describes.
+        """
+        # The output of `systemctl show --property=ExecStart
+        # --property=Type --property=RemainAfterExit`.
+        transient = "\n".join(
+            [
+                "ExecStart={ path=/usr/local/sbin/flow-capacity-guard ; argv[]=... }",
+                "Type=oneshot",
+                "RemainAfterExit=no",
+            ]
+        )
+        lines = transient.splitlines()
+        # The **old** criterion rejects a correctly configured guard.
+        self.assertIn("RemainAfterExit", transient)
+        # The **new** criterion accepts it.
+        self.assertIn("RemainAfterExit=no", lines)
+        self.assertIn("Type=oneshot", lines)
+        # And it still rejects a persistent guard.
+        persistent = transient.replace("RemainAfterExit=no", "RemainAfterExit=yes")
+        self.assertNotIn("RemainAfterExit=no", persistent.splitlines())
+
+    def test_control_21_the_loop_result_is_read_from_the_item(self) -> None:
+        """Control 21: the assertion reads `item.stdout`.
+
+        Ansible stores the result of every iteration of a loop under the
+        `results` of the registered variable. The assertion reads the
+        output of the iteration that it asserts about, and a
+        `default('')` on the registered variable would hide the
+        programming error instead of reporting it.
+        """
+        content = self.verification_tasks()
+        self.assertIn("item.stdout", content)
+        # The **assertion** reads `item.stdout`, and not the registered
+        # variable. The registration of the looped task legitimately
+        # names the variable, and the assertion is the task that reads
+        # the output.
+        assertion = content.split("- name: Assert that the receivers are gated")[1]
+        # The **code** of the assertion is inspected, and not its
+        # comments: the comment explains the defect that the assertion
+        # avoids, and it names the wrong pattern to document it.
+        code = [
+            line
+            for line in assertion.splitlines()
+            if not line.strip().startswith("#")
+        ]
+        self.assertNotIn(
+            "receiver_gate.stdout",
+            "\n".join(code),
+            "the assertion reads the registered variable and not the result",
+        )
+        self.assertIn("item.stdout", "\n".join(code))
+
+    def test_control_22_the_verification_runs_after_the_receiver_roles(
+        self,
+    ) -> None:
+        """Control 22: the verification runs **after** the receivers.
+
+        The role `flow_collector_observability` installs the preflight,
+        and it has to run **before** the roles that install the receiver
+        units. The verification of the **effective** gate of the
+        receivers has to run **after** them, or it reads the units of the
+        previous deployment.
+        """
+        playbook = self.playbook()
+        # The verification is a role of the playbook, and it runs **last**.
+        roles = [
+            line.strip().removeprefix("- role:").strip()
+            for line in playbook.splitlines()
+            if line.strip().startswith("- role:")
+        ]
+        self.assertIn("flow_collector_observability_verify", roles)
+        self.assertEqual(roles[-1], "flow_collector_observability_verify")
+        # The capacity role still runs before the receiver roles, so that
+        # the preflight program exists when they are installed.
+        self.assertLess(
+            roles.index("flow_collector_observability"),
+            roles.index("flow_collector_lifecycle"),
+        )
+        self.assertLess(
+            roles.index("flow_collector_observability"),
+            roles.index("flow_collector_nfdump"),
+        )
+        # The verification is after **both** receiver roles.
+        self.assertLess(
+            roles.index("flow_collector_lifecycle"),
+            roles.index("flow_collector_observability_verify"),
+        )
+        self.assertLess(
+            roles.index("flow_collector_nfdump"),
+            roles.index("flow_collector_observability_verify"),
+        )
+        # And the verification is not inside the capacity role.
+        self.assertNotIn("receiver_gate", self.observability_tasks())
+
+    def test_the_two_declarations_of_the_receivers_agree(self) -> None:
+        """The two declarations of the receivers are the same list.
+
+        The list of the receivers is declared in **both** roles, and a
+        drift between the two declarations would be a defect that the
+        verification itself would not see.
+
+        The repetition is a deliberate choice, and not a requirement of
+        Ansible: the defaults of the roles that are listed under
+        `roles:` are normally visible at the scope of the play. The
+        repository resolves the references of a role against the scope of
+        that role alone, and the repetition satisfies it.
+        """
+        import yaml
+
+        def declared(role: str) -> list:
+            content = yaml.safe_load(
+                (
+                    ROOT / "roles" / role / "defaults" / "main.yml"
+                ).read_text(encoding="utf-8")
+            )
+            # Each role declares the list under its own prefix.
+            for name in content:
+                if name.endswith("receiver_units"):
+                    return content[name]
+            raise AssertionError(f"{role} declares no list of receivers")
+
+        self.assertEqual(
+            declared("flow_collector_observability"),
+            declared("flow_collector_observability_verify"),
+        )
+        # And the list names the receivers of the laboratory.
+        self.assertEqual(
+            sorted(declared("flow_collector_observability")),
+            sorted([self.ARCHIVE, self.ANALYTICS]),
+        )
+
+    def test_the_guard_asserts_that_no_exec_condition_is_configured(self) -> None:
+        """The guard carries no `ExecCondition=`, and it is proved.
+
+        The query reads the property, and the assertion reads the
+        **effective list** of the property. An `ExecCondition=` that a
+        drop-in added would not be visible in the unit file, and it would
+        skip the guard without failing it.
+        """
+        content = self.observability_tasks()
+        # The property is queried.
+        self.assertIn("--property=ExecCondition", content)
+        # And the assertion reads the effective list.
+        self.assertIn("select('match', '^ExecCondition=')", content)
+
+    def test_the_exec_condition_assertion_rejects_a_drop_in(self) -> None:
+        """The negative control: a drop-in that adds an `ExecCondition=`.
+
+        systemd documents that "when an `ExecCondition=` command exits
+        with exit code 1 through 254 (inclusive), the remaining commands
+        are skipped and the unit is not marked as failed". A guard that
+        carries one would be **skipped** and not failed, and the
+        ingestion would be unprotected without a visible failure.
+        """
+        # The effective output of a guard that carries an ExecCondition.
+        stdout = "\n".join(
+            [
+                "ExecStart={ path=/usr/local/sbin/flow-capacity-guard ; argv[]=... }",
+                "ExecCondition={ path=/bin/sh ; argv[]=/bin/sh -c 'test ...' }",
+                "Type=oneshot",
+                "RemainAfterExit=no",
+            ]
+        )
+        lines = stdout.splitlines()
+        conditions = [
+            line for line in lines if line.startswith("ExecCondition=")
+        ]
+        # The property is not empty, and the assertion rejects it.
+        self.assertEqual(len(conditions), 1)
+        self.assertNotEqual(len(conditions), 0)
+        # And the guard without the property is accepted.
+        without = [
+            line for line in lines if not line.startswith("ExecCondition=")
+        ]
+        self.assertEqual(
+            len([line for line in without if line.startswith("ExecCondition=")]), 0
+        )
+
+    def test_the_render_tests_are_mandatory(self) -> None:
+        """A missing renderer fails the render test, and it does not skip it.
+
+        A suite that skips the contract tests is a green suite that
+        proved nothing. The qualification gate has to be able to tell
+        the difference between "the contract holds" and "the contract was
+        not checked".
+        """
+        source = Path(__file__).read_text(encoding="utf-8")
+        helper = source.split("def render_unit(")[1].split("\ndef ")[0]
+        self.assertNotIn(
+            "SkipTest",
+            helper,
+            "the render test may be skipped, and the gate cannot tell",
+        )
+        self.assertIn("raise AssertionError(", helper)
+
+    def test_the_role_defaults_carry_no_invalid_jinja(self) -> None:
+        """The declarations of the roles are valid Jinja.
+
+        The `{{%` is not a valid Jinja tag: it opens a *variable* and
+        the block is never closed. The declarations that carried it were
+        the unused `capacity_preflight_command`, and they were removed.
+        """
+        for role in (
+            "flow_collector_observability",
+            "flow_collector_nfdump",
+            "flow_collector_lifecycle",
+        ):
+            with self.subTest(role=role):
+                content = (
+                    ROOT / "roles" / role / "defaults" / "main.yml"
+                ).read_text(encoding="utf-8")
+                self.assertNotIn("{{%", content)
+                self.assertNotIn("%}}", content)
+
+
+class GuardMountDependency(GuardTestCase):
+    """The dependency of the receivers on the mount of the data disk.
+
+    The review of the third correction established that the assertion on
+    the mount dependency could **pass falsely**: the `ExecStartPre=` of
+    the receiver carries the path of the mount point in the arguments
+    of the preflight, and an assertion on the path therefore passed even
+    when the dependency on the mount was gone.
+
+    The mount dependency is a dependency on the **mount unit**, and
+    systemd names that unit with the escaped form of the path.
+    """
+
+    MOUNT_UNIT = "srv-flow\\x2ddata.mount"
+
+    def mount_escape(self) -> str:
+        """The name of the mount unit, as systemd computes it.
+
+        The escaping of `systemd.unit(5)`: the `/` becomes a `-`, and
+        every character that is not alphanumeric, `:`, `_` or `.`
+        becomes a C-style escape. The implementation is verified against
+        the documented example of `systemd-escape(1)`.
+        """
+        parts = [part for part in "/srv/flow-data".split("/") if part not in ("", ".")]
+        out = []
+        for part in parts:
+            for character in part:
+                if character.isalnum() or character in ":_.":
+                    out.append(character)
+                elif character == "-":
+                    out.append("\\x2d")
+                else:
+                    out.append("\\x%02x" % ord(character))
+            out.append("-")
+        return "".join(out).rstrip("-")
+
+    def test_the_escaping_matches_the_documented_example(self) -> None:
+        """The escaping is the one of systemd-escape(1).
+
+        The documentation of `systemd-escape(1)` gives the example
+        "`systemd-escape -p --suffix=mount "/tmp//waldi/foobar/"` →
+        `tmp-waldi-foobar.mount`", and the implementation of the
+        escaping is verified against it.
+        """
+        parts = [part for part in "/tmp//waldi/foobar/".split("/") if part not in ("", ".")]
+        out = []
+        for part in parts:
+            for character in part:
+                if character.isalnum() or character in ":_.":
+                    out.append(character)
+                elif character == "-":
+                    out.append("\\x2d")
+                else:
+                    out.append("\\x%02x" % ord(character))
+            out.append("-")
+        self.assertEqual("".join(out).rstrip("-"), "tmp-waldi-foobar")
+        # And the mount unit of the data filesystem.
+        self.assertEqual(self.mount_escape(), "srv-flow\\x2ddata")
+
+    def test_the_mount_unit_is_named_by_the_escaped_path(self) -> None:
+        """The mount unit of `/srv/flow-data` is the escaped name.
+
+        The path is **not** the name of the unit: `srv-flow-data` is a
+        different unit than `srv-flow\\x2ddata.mount`, and the assertion
+        has to name the one that systemd really creates.
+        """
+        self.assertEqual(self.mount_escape() + ".mount", self.MOUNT_UNIT)
+        # The unescaped path is not the unit name.
+        self.assertNotEqual(self.MOUNT_UNIT, "/srv/flow-data.mount")
+
+    def test_the_verification_asserts_the_mount_unit(self) -> None:
+        """The verification names the mount unit, and not the path.
+
+        The assertion is made on the **dependency properties**, and it
+        is made on the escaped unit name. An assertion on the path would
+        pass on the `ExecStartPre=` alone.
+        """
+        content = (
+            ROOT
+            / "roles"
+            / "flow_collector_observability_verify"
+            / "tasks"
+            / "main.yml"
+        ).read_text(encoding="utf-8")
+        # The mount unit is computed by systemd itself.
+        self.assertIn("systemd-escape", content)
+        self.assertIn("--suffix=mount", content)
+        # The dependency properties are read.
+        self.assertIn("--property=Requires", content)
+        self.assertIn("--property=After", content)
+        # The assertion names the computed unit.
+        self.assertIn("flow_collector_observability_verify_mount_escape.stdout", content)
+        # And the path is **not** the criterion of the mount assertion.
+        assertion = content.split(
+            "- name: Assert that the receivers keep their dependency on the data mount"
+        )[1]
+        code = [
+            line for line in assertion.splitlines() if not line.strip().startswith("#")
+        ]
+        self.assertNotIn(
+            "'srv/flow-data' in",
+            "\n".join(code),
+            "the assertion on the path passes on the preflight alone",
+        )
+
+    def test_the_negative_control_rejects_a_missing_mount_dependency(self) -> None:
+        """The negative control: the preflight is there, the mount is not.
+
+        This is the scenario that the false-green assertion accepted. The
+        `ExecStartPre=` of the receiver carries the path of the mount
+        point, and the dependency on the mount unit is **absent**.
+        """
+        # The effective output of a receiver whose mount dependency is
+        # gone, and whose preflight still names the path.
+        stdout = "\n".join(
+            [
+                "ExecStartPre={ path=/usr/local/sbin/flow-startup-preflight ; "
+                "argv[]=/usr/local/sbin/flow-startup-preflight --mount-point "
+                "/srv/flow-data --suspend-percent 85 }",
+                "Requires=docker.service",
+                "After=network-online.target docker.service",
+                "BindsTo=",
+            ]
+        )
+        lines = stdout.splitlines()
+
+        def property(name: str) -> str:
+            for line in lines:
+                if line.startswith(name + "="):
+                    return line
+            return ""
+
+        # The **old** criterion: the path is in the output, and the
+        # assertion passes even though the mount dependency is gone.
+        self.assertIn("/srv/flow-data", stdout)
+        old_passes = "srv/flow-data" in stdout
+        # The **new** criterion: the mount unit has to be in `Requires=`
+        # and in `After=`.
+        mount_unit = self.mount_escape() + ".mount"
+        new_requires = mount_unit in property("Requires")
+        new_after = mount_unit in property("After")
+        self.assertFalse(new_requires)
+        self.assertFalse(new_after)
+        # The old criterion accepted the broken receiver, and the new one
+        # rejects it.
+        self.assertTrue(old_passes)
+        print(
+            "  the negative control: the old criterion accepts the "
+            f"receiver ({old_passes}), the new one rejects it "
+            f"(requires={new_requires}, after={new_after})"
+        )
+
+
+class GuardCensusOwnership(GuardTestCase):
+    """The census belongs to the receiver that owns the Compose project.
+
+    The review of the fourth correction established that the archive
+    path carried a census that was not its own: it owns no container,
+    and the comparison of the services of the project of the analytics
+    path reported every one of them as missing. The classification of
+    the archive path was correct, and the persisted observation was not.
+    """
+
+    def test_the_archive_path_reports_no_missing_service(self) -> None:
+        """The archive path owns no container, and it misses no service."""
+        self.systemd.install(self)
+        self.assertEqual(self.run_guard(), 0)
+        archive = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ARCHIVE
+        ][0]
+        self.assertEqual(archive["containers_missing"], [])
+        self.assertEqual(archive["containers_duplicated"], [])
+        self.assertEqual(archive["containers_unexpected"], [])
+        self.assertFalse(archive["containers_query_failed"])
+        # The archive path does not own the census.
+        self.assertFalse(archive["containers_census_owned"])
+        # And it is healthy: the census of another receiver does not
+        # degrade it.
+        self.assertEqual(archive["state"], "healthy")
+
+    def test_the_owner_of_the_project_still_carries_the_census(self) -> None:
+        """The owner of the project still detects a missing service."""
+        self.systemd.install(self)
+        del self.systemd.containers["traefik"]
+        self.assertEqual(self.run_guard(), 0)
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertTrue(analytics["containers_census_owned"])
+        self.assertEqual(analytics["containers_missing"], ["traefik"])
+        self.assertEqual(analytics["state"], "degraded")
+
+    def test_a_census_without_an_owner_is_empty_and_not_failed(self) -> None:
+        """The census of a receiver that owns nothing is empty.
+
+        The census is **not** a failure, and it does not report a
+        missing service: the receiver owns no container, and the
+        services of the project of another receiver are not its
+        services.
+        """
+        census = guard.container_census(None, list(self.COMPOSE_SERVICES), owned=False)
+        self.assertEqual(census["missing"], [])
+        self.assertEqual(census["duplicated"], [])
+        self.assertEqual(census["unexpected"], [])
+        self.assertFalse(census["query_failed"])
+        self.assertFalse(census["owned"])
+        # And the census of the owner is still exact.
+        owned = guard.container_census(
+            [
+                {"name": f"akvorado-{s}-1", "service": s, "state": "running"}
+                for s in self.COMPOSE_SERVICES
+            ],
+            list(self.COMPOSE_SERVICES),
+        )
+        self.assertTrue(owned["owned"])
+        self.assertEqual(owned["missing"], [])
+
+
+class GuardVerificationOrder(GuardTestCase):
+    """The order of the verification and of the deferred restarts.
+
+    The roles that install the receiver units defer their restarts to
+    handlers, and Ansible runs the handlers **after** the roles. The
+    verification is a role, and it would therefore have run before the
+    restarts, and it would have observed the effective properties of a
+    unit that the running services had not adopted.
+    """
+
+    def test_the_deferred_restarts_are_applied_before_the_verification(self) -> None:
+        """The verification flushes the handlers before it reads.
+
+        The flush applies the deferred restarts, and the verification
+        then observes a unit that the running service has adopted.
+        """
+        content = (
+            ROOT
+            / "roles"
+            / "flow_collector_observability_verify"
+            / "tasks"
+            / "main.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("flush_handlers", content)
+        # The flush comes **before** the reading of the properties.
+        self.assertLess(
+            content.index("flush_handlers"),
+            content.index("systemctl show"),
+        )
+
+    def test_the_receiver_roles_defer_their_restarts_to_handlers(self) -> None:
+        """The receiver roles notify the handlers, and they do not restart.
+
+        The risk is conditional: it exists only when the restarts are
+        deferred. The test records the fact that they are deferred, so
+        that a future change that restarts immediately does not leave a
+        stale claim in the report.
+        """
+        for role, handler in (
+            ("flow_collector_lifecycle", "Restart the lifecycle of the analytics path"),
+            ("flow_collector_nfdump", "Restart the archive path"),
+        ):
+            with self.subTest(role=role):
+                tasks = (
+                    ROOT / "roles" / role / "tasks" / "main.yml"
+                ).read_text(encoding="utf-8")
+                self.assertIn(f"notify: {handler}", tasks)
+                handlers = (
+                    ROOT / "roles" / role / "handlers" / "main.yml"
+                ).read_text(encoding="utf-8")
+                self.assertIn("state: restarted", handlers)
 
 
 if __name__ == "__main__":

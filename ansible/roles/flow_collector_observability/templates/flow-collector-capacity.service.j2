@@ -4,43 +4,53 @@ Documentation=man:nfexpire(1)
 # The guard watches the data filesystem. It runs even when the receivers are
 # suspended, so it must not depend on them.
 #
-# The guard is started **at boot** and not only by its timer. The identity of
-# the data filesystem has to be checked **before** the ingestion is permitted,
-# and the timer alone is too late for that: on a host that boots without the
-# data disk, the receivers are enabled and would start before the first
-# invocation of the timer.
+# **The guard is a recurring controller, and not a startup gate.** It is
+# activated by its timer every minute, it decides whether the ingestion
+# has to be suspended, and it reconciles the receivers with that decision.
+#
+# The **startup gate** of the receivers is the preflight
+# (`/usr/local/sbin/flow-startup-preflight`), which every receiver runs
+# as its `ExecStartPre=`. The two are separate on purpose:
+#
+#   * the guard is **transient**. It is a `Type=oneshot` service without
+#     `RemainAfterExit=`, so systemd documents that "after a service of
+#     this type ran (and which has `RemainAfterExit=` not set) it will
+#     not show up as started afterwards, but as dead". A receiver that
+#     was `BindsTo=` the guard would therefore be stopped by systemd
+#     every time the guard completed, and the ingestion of the
+#     laboratory would stop once a minute. That was the defect that the
+#     review of ACT-04 found in the first correction of the boot
+#     contract.
+#   * the preflight is **read-only** and **persistent**: it is consulted
+#     by the receiver when it starts, and it never touches a unit.
+#
+# The guard therefore does not require the receivers, and the receivers do
+# not require the guard. The guard is **enabled** so that it establishes
+# the convergence of the receivers once at boot, and it is **not** a
+# prerequisite of their start: the preflight is.
 After=local-fs.target
 Before=multi-user.target
 
 [Service]
 Type=oneshot
-{% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}
-# The identity of the data filesystem is checked **before** the guard runs.
+# The guard is **transient**: it completes and it becomes inactive. It is
+# activated again by its timer, and it never stays active between two
+# runs.
 #
-# The check is an `ExecCondition`, and not a part of the program: a
-# failure of the check has to stop the unit, and it has to stop it
-# *before* the guard has touched a receiver. The guard itself verifies
-# the same UUID on every run, and the two checks are independent on
-# purpose: the `ExecCondition` refuses to let the guard act at all, and
-# the guard refuses to record an achieved state on a filesystem that it
-# was not told to expect.
+# `RemainAfterExit=` is deliberately **not** set. systemd documents that
+# "services with `RemainAfterExit=yes` set ... are usually not suitable
+# for activation via repetitive timers, as they will only be activated
+# once, and then stay around forever", and that a timer does not restart
+# an active unit. The guard is activated every minute, and it has to run
+# every minute.
 #
-# **The check runs through `/bin/sh -c`, and the command substitution is
-# inside the shell.** systemd does not perform a command substitution in
-# an `ExecCondition`: a `$(...)` that is written outside of the shell is
-# passed to the program as a literal argument, and the check then
-# compares the literal string `$(...)` with the UUID and always fails.
-# The check was written that way first, and it failed on the live
-# collector with "Invalid environment variable name evaluates to an
-# empty string" — the same class of defect as the `SuccessExitStatus`
-# that ACT-NETFLOW-LAB-02 shipped inside the argument list of the
-# program.
-#
-# A condition that does not hold **skips** the unit. The guard therefore
-# does not run at all on a filesystem that is not the declared one, and
-# the receivers are not started.
-ExecCondition=/bin/sh -c 'test "$(/usr/bin/findmnt --noheadings --output UUID --target {{ flow_collector_observability_capacity_mount_point }})" = "{{ flow_collector_observability_capacity_expected_filesystem_uuid }}"'
-{% endif %}ExecStart=/usr/local/sbin/flow-capacity-guard \
+# The **startup** identity of the data filesystem is checked by the
+# preflight of the receivers, and not by this unit: an `ExecCondition=`
+# that does not hold **skips** the unit, and a skipped unit is a unit
+# that never ran. The guard verifies the same UUID on every run, in the
+# program itself, and it refuses to record an achieved state on a
+# filesystem that it was not told to expect.
+ExecStart=/usr/local/sbin/flow-capacity-guard \
     --mount-point {{ flow_collector_observability_capacity_mount_point }} \
     --warning-percent {{ flow_collector_observability_capacity_warning_percent }} \
     --critical-percent {{ flow_collector_observability_capacity_critical_percent }} \
@@ -51,7 +61,8 @@ ExecCondition=/bin/sh -c 'test "$(/usr/bin/findmnt --noheadings --output UUID --
 {% endfor %}{% for file in flow_collector_observability_capacity_compose_files %}    --compose-file {{ file }} \
 {% endfor %}{% if flow_collector_observability_capacity_compose_project | length > 0 %}    --compose-project {{ flow_collector_observability_capacity_compose_project }} \
 {% endif %}{% if flow_collector_observability_capacity_compose_owner | length > 0 %}    --compose-owner {{ flow_collector_observability_capacity_compose_owner }} \
-{% endif %}{% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}    --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }} \
+{% endif %}{% for service in flow_collector_observability_capacity_compose_services %}    --expected-service {{ service }} \
+{% endfor %}{% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}    --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }} \
 {% endif %}    --state-file {{ flow_collector_observability_capacity_state_file }}
 # The guard reports a critical condition through its exit status and through
 # the journal. A critical condition is not a failed unit: the guard has done
@@ -86,9 +97,13 @@ ReadWritePaths={{ flow_collector_observability_capacity_mount_point }} {{ flow_c
 [Install]
 # The guard is enabled, so that it runs once at boot and establishes the
 # convergence of the receivers **before** the laboratory is expected to
-# ingest anything. The `ExecCondition` of the unit checks the identity of
-# the data filesystem at that moment, and a host that boots without the
-# data disk therefore never starts the receivers.
+# ingest anything.
+#
+# The guard is **not** the startup gate of the receivers, and the
+# receivers do **not** depend on it. The guard is transient: it
+# completes, it becomes inactive, and the timer activates it again. The
+# startup gate is the preflight of the receivers, and it is consulted by
+# every receiver when it starts.
 #
 # The timer runs the guard every minute afterwards.
 WantedBy=multi-user.target

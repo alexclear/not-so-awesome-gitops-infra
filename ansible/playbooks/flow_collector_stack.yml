@@ -14,17 +14,34 @@
 #      here: they are the bootstrap of the collector and they already ran in
 #      ACT-NETFLOW-LAB-01. The stack requires that the data filesystem is
 #      mounted, and the preflight proves that it is.
-#   3. `flow_collector_lifecycle` installs the unit that owns the
+#   3. `flow_collector_observability` installs the **capacity protection**:
+#      the startup preflight and the recurring capacity guard. The role runs
+#      **before** the roles that install the receiver units, because the
+#      receivers are gated by the preflight: the `ExecStartPre=` of a
+#      receiver refers to the program that this role installs, and a unit
+#      that refers to a program that does not exist yet cannot start.
+#   4. `flow_collector_lifecycle` installs the unit that owns the
 #      lifecycle of the analytics path. The role runs **before** the roles
 #      that deploy the two collection paths, because the analytics path
 #      needs its unit in order to be started through it.
-#   4. `flow_collector_nfdump` installs the independent archive path.
-#   5. `flow_collector_akvorado` installs the analytics path.
-#   6. `flow_collector_security` installs the firewall policy.
-#   7. `flow_collector_observability` installs the capacity guard.
+#   5. `flow_collector_nfdump` installs the independent archive path.
+#   6. `flow_collector_akvorado` installs the analytics path.
+#   7. `flow_collector_security` installs the firewall policy.
+#   8. `flow_collector_observability_verify` verifies the **effective**
+#      startup gate of the receivers, after their units are installed.
 #
 # Every mutating role begins with the gate that requires the authoritative
 # preflight result of the current run, so the preflight cannot be bypassed.
+#
+# The **post-deployment verification** is a role of its own, and it runs
+# at the end. It reads the effective startup gate of the receivers back
+# from the systemd manager. It cannot live in the role
+# `flow_collector_observability`: that role runs **before** the roles
+# that install the receiver units, because the `ExecStartPre=` of a
+# receiver refers to the program that it installs. A verification inside
+# that role would therefore read the units of the **previous**
+# deployment, and it would fail on a collector that carries the units of
+# ACT-03.
 - name: Install the application stack of the NetFlow laboratory collector
   hosts: flow_collectors
   become: true
@@ -33,8 +50,9 @@
   any_errors_fatal: true
   roles:
     - role: flow_collector_preflight
+    - role: flow_collector_observability
     - role: flow_collector_lifecycle
     - role: flow_collector_nfdump
     - role: flow_collector_akvorado
     - role: flow_collector_security
-    - role: flow_collector_observability
+    - role: flow_collector_observability_verify

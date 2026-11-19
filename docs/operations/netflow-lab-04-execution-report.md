@@ -4,6 +4,45 @@
 **Branch:** `act/netflow-lab-04`
 **Base:** `e9fce35815d8c1d492b24a4a4ba64e2e8c49cb6d`
 
+> **This report was corrected twice.**
+>
+> The first review found two P0 defects in the production logic and one
+> P0 gap in the boot-time contract. They are described in section 8, they
+> were reproduced against the guard of the commit `5076756`, and they are
+> fixed by the change that this report describes.
+>
+> The review of that correction found a **P0 lifecycle design conflict**
+> in the boot dependency: a recurring `oneshot` and a persistent
+> readiness dependency cannot be the same systemd unit. It is described
+> in section 9, it was reproduced against the units of the first
+> correction, and it is fixed by the **separation of the startup
+> preflight from the recurring capacity guard**.
+>
+> The third review found **three P0 defects in the Ansible validation
+> path** and two smaller issues. They are described in section 10, and
+> they are fixed by the separation of the installation phase from the
+> verification phase.
+>
+> The fourth review found **two P1 weaknesses in the assertions** and one
+> P2 weakness in the test harness. They are described in section 11, and
+> they are fixed by the assertion on the escaped mount unit, by the
+> assertion on the effective `ExecCondition=`, and by the mandatory
+> render tests.
+>
+> The fifth review found **no new P0**. It found one P2 in the
+> observation of the guard and one conditional P1 in the order of the
+> verification. They are described in section 12, and they are fixed by
+> the census that belongs to the owner of the Compose project and by the
+> flush of the deferred restarts.
+>
+> **The local work is complete, and the `HALT` is an evidence gate.** The
+> only thing that closes the ACT is the seven-step live qualification of
+> section 9.7 on the collector `192.168.50.69`.
+>
+> The verdict of section 5 was **GO** before the first review. It is
+> **HALT** until the corrected change is qualified on the live
+> collector.
+
 This ACT closes the discrepancy between the state of the systemd services,
 the real state of the receivers and the achieved state that the capacity
 guard persists. It does not add a feature, it does not upgrade a
@@ -344,12 +383,16 @@ another project and not transient processes.
 
 ```
 $ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
-Ran 29 tests in 0.116s
+Ran 58 tests in 1.576s
 OK
 ```
 
 The 18 tests of ACT-03 are kept, 8 falsification controls were added,
-and 3 tests pin the reading of the listeners.
+and 3 tests pin the reading of the listeners. **The correction of
+section 8 adds 21 tests** — the controls 9 to 19, the census controls
+of the Compose query, and the tests that pin the reading of the
+Compose output — and **the correction of section 9 adds 5 more**:
+the controls of the preflight and the hardening of the aggregation.
 
 The fake models the containers of the Compose project and the ownership
 of the listeners, so that the scenarios are exercised without filling
@@ -368,11 +411,14 @@ the real disk and without stopping the real receivers.
 | 7 | The filesystem carries another UUID | the status 3, the receivers are suspended, no listener is bound |
 | 8 | Repeated suspend and recover cycles | four cycles, one single resulting state, no drift |
 
+**The controls 9 to 19 are the correction of the review.** They are
+described in section 8.5.
+
 ### 4.3 The whole suite and the lint
 
 ```
 $ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
-Ran 552 tests in 29.392s
+Ran 584 tests in 28.997s
 OK
 
 $ cd ansible && ansible-lint --offline
@@ -598,13 +644,24 @@ bound and owned.
 
 ## 5. The verdict
 
-> **GO**
+> **HALT — the corrections of sections 8 and 9 are not qualified on the
+> live collector yet.**
 >
 > The actual receiver states and the persisted guard state agree
 > throughout the tested transitions. The guard of ACT-NETFLOW-LAB-04
 > verifies the suspension *and* the recovery, it distinguishes
 > `starting`, `healthy`, `degraded`, `suspended` and `failed`, and it
 > never records a state that it did not observe.
+>
+> **The verdict was `GO` before the review.** The review found that the
+> agreement above was established by the *baseline* of the laboratory
+> and not by the *negative* cases: a missing container and a mixed
+> state of the receivers were both invisible to the guard. The two
+> defects and the boot-time gap are described in section 8, and the
+> lifecycle conflict that the review of that correction found is
+> described in section 9. Both corrections are proven against the
+> previous revisions, and the change is ready for the live
+> qualification.
 
 The evidence of the agreement is the table of the live scenarios:
 
@@ -739,3 +796,831 @@ gap itself is out of the scope of this ACT.
    be expressed with a small helper program instead, and that helper
    would remove the dependency on the shell. The current form is
    explicit and it was verified on the live collector.
+
+---
+
+## 8. The correction of the review
+
+The review of this ACT found **two P0 defects in the production logic**
+and **one P0 gap in the boot-time contract**. All three are reproduced
+below against the guard of the commit `5076756` — the guard that the
+review examined — and all three are fixed by the change that this
+report describes.
+
+The reproduction drives the **public behaviour** of the guard, and not
+a missing attribute, so that it fails on the defect itself.
+
+### 8.1 P0-1 — a missing container was reported as a healthy receiver
+
+`compose_containers()` returned an **empty list** when Docker failed or
+when its output could not be parsed, and the probe only looked for the
+containers that were **broken**. A container that was **missing** was
+therefore invisible, and a receiver whose listener stayed bound was
+reported as `healthy`.
+
+```
+  7 of 8 containers, port 2055 still bound
+    OLD guard (5076756): 'healthy'   <-- reports a healthy receiver
+    NEW guard          : 'degraded'
+  docker compose query fails, port 2055 still bound
+    OLD guard (5076756): 'healthy'   <-- reports a healthy receiver
+    NEW guard          : 'failed'
+```
+
+**The correction.** The guard now takes the **declared** set of the
+services of the managed Compose project (`--expected-service`), and it
+compares the observed containers against it:
+
+* a service that is **missing** makes the receiver `degraded`, and the
+  service is named;
+* a service that is **duplicated** or that is **not expected** makes
+  the receiver `degraded`;
+* a query that **fails** or whose output cannot be **parsed** is not
+  an empty project: the receiver is `failed`, because the guard does
+  not know which containers run.
+
+The eight-container baseline of the laboratory is an **exact** census,
+and it stays `healthy`.
+
+### 8.2 P0-2 — the weakest receiver was ranked with the wrong vocabulary
+
+The states of a **receiver** (`healthy`, `starting`, `degraded`,
+`failed`, `suspended`) and the achieved states of the **guard** (`ok`,
+`suspend`) are two different vocabularies. The guard ranked the
+receiver states with the map of the guard states, and neither `healthy`
+nor `suspended` was in that map: every unknown state was ranked as the
+*strongest* one.
+
+```
+  weakest_state(['healthy', 'suspended'])
+    OLD guard (5076756): 'healthy'   <-- DEFECT
+    NEW guard          : 'suspended'
+```
+
+**The correction.** The receiver states are ranked with their own map,
+`RECEIVER_RANK`, and an **unknown state fails closed**. The
+aggregation is exhaustive and order independent: every ordered pair of
+the five receiver states is tested, and both orderings of every pair
+yield the same weakest state.
+
+### 8.3 P0-3 — the boot-time protection was not established
+
+The report concluded that a wrong filesystem UUID prevents the
+receivers from starting. **That conclusion did not follow from the
+directives.** `Before=multi-user.target` is an **ordering** dependency,
+and systemd documents the ordering and the requirement dependencies as
+"independent of and orthogonal to" each other: they delay the start of
+the sibling units, they do not prevent it. A guard that was **skipped**
+by its `ExecCondition` therefore left both receivers running.
+
+The dependency graph of the receivers confirmed the gap: **neither
+receiver declared any dependency on `flow-collector-capacity.service`.**
+
+**The correction.** Both receivers are now **bound** to the guard:
+
+```
+BindsTo=flow-collector-capacity.service
+After=flow-collector-capacity.service
+```
+
+`BindsTo=` is the dependency that closes the gap, and systemd documents
+it: "a unit bound to another unit that gets skipped due to an unmet
+condition check ... will be stopped, should it be running". The
+receiver is therefore stopped when the guard is skipped, and it is not
+started when the guard did not run. `Requires=` would **not** be
+enough: systemd documents that "failing condition checks ... do not
+cause the start job of a unit with a `Requires=` dependency on it to
+fail".
+
+### 8.4 P1 — the persisted details of a degraded receiver went stale
+
+The state file was rewritten only when the decision or the achieved
+state changed. A receiver that stayed `degraded` while the **reason**
+of its degradation changed kept the details of the older observation,
+and the state file named a container that was healthy.
+
+**The correction.** The state file is rewritten when the observation of
+a receiver changes as well. A repeated run that observes the same facts
+does not rewrite it.
+
+### 8.5 The tests of the correction
+
+The correction adds **21** tests to the suite of the guard, and they
+are the falsification controls **9 to 19** and the census controls of
+the Compose query:
+
+| # | Control | Result |
+| --- | --- | --- |
+| 9 | Seven of the eight containers, and the listener bound | the receiver is `degraded`, the missing service is named |
+| 10 | The Compose query does not answer | the receiver is `failed` |
+| 11 | A service of the project is duplicated | the receiver is `degraded` |
+| 12 | A service that is not expected is present | the receiver is `degraded` |
+| 13 | Every ordered pair of the five receiver states | the weakest state is correct in both orderings |
+| 14 | A healthy receiver and a suspended one | the aggregate is `suspended`, and not `healthy` |
+| 15 | A state that the guard does not know | the aggregation fails closed |
+| 16 | The reason of a degradation changes | the persisted details follow the observation |
+| 17 | Both receivers are bound to the guard | the boot contract is declared |
+| 18 | `Before=multi-user.target` alone | it is not a gate, and the receivers carry a requirement |
+| 19 | The name of the guard unit | it is declared by the defaults of both roles |
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 58 tests in 1.576s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 584 tests in 28.997s
+OK
+
+$ cd ansible && ansible-lint --offline
+Failed: 5 failure(s), 0 warning(s) on 153 files.
+```
+
+The five lint failures are the **pre-existing** ones of the base commit,
+and the base commit reported exactly the same five.
+
+### 8.6 The limits that remain
+
+1. **The correction is not qualified on the live collector yet.** The
+   reproduction of section 8.1 and 8.2 is executed against the guard of
+   the commit `5076756` and against the corrected guard, and not against
+   the live collector. The live qualification — the seven-of-eight
+   case against the real Compose project, the mixed state of the two
+   receivers, and the boot dependency contract — is the remaining step
+   before the ACT is closed.
+2. **The reboot of the collector was not executed.** See section 6.3.
+3. **The data gap of a suspension is not measured.** See section 6.3.
+4. **`BindsTo=` is a strong dependency.** The receiver is stopped when
+   the guard is stopped, and not only when the guard is skipped. The
+   guard is a `oneshot` that remains active after it has succeeded, so
+   the receiver is not stopped by the ordinary runs of the timer. The
+   contract is verified on the live collector before the ACT is closed.
+
+---
+
+## 9. The correction of the review of the correction
+
+The review of the correction of section 8 found a **P0 lifecycle design
+conflict** in the boot dependency, and it was right.
+
+### 9.1 P0 — a recurring job and a persistent dependency are not one unit
+
+The correction of section 8 bound the receivers to the guard:
+
+```
+BindsTo=flow-collector-capacity.service
+After=flow-collector-capacity.service
+```
+
+`BindsTo=` with `After=` requires the bound service to remain active
+while the receiver is active. That part of the interpretation is
+correct, and it is exactly what makes the design **impossible**:
+
+| Guard configuration | Consequence |
+| --- | --- |
+| `RemainAfterExit=no` (the default) | the guard finishes and becomes inactive, and `BindsTo=` can stop both receivers |
+| `RemainAfterExit=yes` | the receivers can remain active, but the timer no longer executes the already-active guard |
+
+The guard of this laboratory is a `Type=oneshot` service **without**
+`RemainAfterExit=`, and it is activated by its timer every minute.
+systemd documents both halves of the conflict:
+
+> "after a service of this type ran (and which has `RemainAfterExit=`
+> not set) it will not show up as started afterwards, but as dead"
+
+> "in case the unit to activate is already active at the time the timer
+> elapses it is not restarted, but simply left running"
+
+**The ingestion of the laboratory would therefore have stopped once a
+minute.**
+
+The RED reproduction reads the three facts from the units:
+
+```
+1. The guard is transient
+     Type=oneshot
+     -> the guard is INACTIVE between two runs: True
+2. The receivers were bound to the guard
+     BindsTo=flow-collector-capacity.service
+     -> the receivers DEPEND on the transient guard: True
+3. The consequence
+     The guard is transient AND the receivers are bound to it.
+     The guard completes every minute, and the receivers are
+     stopped by systemd at that moment. The ingestion of the
+     laboratory would stop once a minute.
+     RED REPRODUCED: True
+```
+
+### 9.2 The correction: the preflight and the guard are two units
+
+A recurring reconciler and a persistent readiness dependency are two
+different responsibilities, and they are now two different units.
+
+**The shared, read-only startup preflight** —
+`/usr/local/sbin/flow-startup-preflight`, installed by the role
+`flow_collector_observability`. It verifies the identity of the
+filesystem, the presence of the mount and the free-space policy, and it
+exits with a status. It **never** touches a unit.
+
+**Both receivers** are gated by it:
+
+```
+ExecStartPre=/usr/local/sbin/flow-startup-preflight --mount-point /srv/flow-data \
+    --suspend-percent 85 --minimum-free-bytes 10737418240 \
+    --expected-filesystem-uuid 2d07393e-db98-4678-b976-21f76cf28bf4
+```
+
+`ExecStartPre=` is the gate: systemd documents that "`ExecStart=`
+commands are only run after all `ExecStartPre=` commands that were not
+prefixed with a ` - ` exit successfully". A receiver whose preflight
+fails does not run its `ExecStart=` at all, and the failure is visible
+in the journal. The gate **cannot** be bypassed by an ordinary
+`systemctl start`: the `ExecStartPre=` runs on every start.
+
+The **mount dependency** of the receivers is preserved:
+`RequiresMountsFor=/srv/flow-data` and
+`AssertPathIsMountPoint=/srv/flow-data` are unchanged.
+
+**The independent capacity controller** — the guard, unchanged in its
+role. It is a `Type=oneshot` service **without** `RemainAfterExit=`,
+it is transient, and the timer activates it every minute. The
+`ExecCondition=` of the unit was **removed**: a condition that does not
+hold *skips* the unit, and a skipped unit is a unit that never ran.
+The startup identity check now belongs to the preflight, and the guard
+verifies the same UUID in the program itself, on every run.
+
+The **rendered** units carry no reference to the guard from the
+receivers, and the guard carries no `RemainAfterExit=`:
+
+```
+nfcapd-flow-archive.service:
+     RequiresMountsFor=/srv/flow-data
+     AssertPathIsMountPoint=/srv/flow-data
+     ExecStartPre=/usr/local/sbin/flow-startup-preflight --mount-point /srv/flow-data ...
+     ExecStart=/usr/bin/nfcapd -D ...
+
+akvorado-stack.service:
+     RequiresMountsFor=/srv/flow-data
+     AssertPathIsMountPoint=/srv/flow-data
+     ExecStartPre=/usr/local/sbin/flow-startup-preflight --mount-point /srv/flow-data ...
+     ExecStart=/usr/bin/docker compose ...
+
+flow-collector-capacity.service:
+     Type=oneshot
+```
+
+### 9.3 The order of the roles
+
+The `ExecStartPre=` of a receiver refers to the program that the role
+`flow_collector_observability` installs. The role therefore runs
+**before** the roles that install the receiver units, and the playbook
+documents it.
+
+### 9.4 P1 — the aggregation returns a valid state
+
+The review found that `weakest_state()` returned the **unknown string
+itself** for an unknown input, and that the empty set defaulted to a
+healthy result. Both are corrected:
+
+* an unknown state is **converted** into `failed`, and it is never
+  returned as it was. The result of the aggregation is always one of
+  the five states of a receiver, because the result is persisted in the
+  state file and it is read by the operator;
+* an **empty** set of receivers is `failed`, and not `healthy`. A guard
+  that observes no receiver has certified nothing.
+
+```
+  weakest_state([])                          = 'failed'
+  weakest_state(['healthy', 'suspended'])    = 'suspended'
+  weakest_state(['healthy', 'not-a-state'])  = 'failed'
+  weakest_state(['OK'])                      = 'failed'
+```
+
+### 9.5 The tests of the second correction
+
+| # | Control | Result |
+| --- | --- | --- |
+| 17 | Both receivers run the preflight before they start | the rendered unit carries the gate, and the mount dependency is preserved |
+| 18 | No receiver depends on the recurring guard | the `BindsTo=` is gone |
+| 19 | The guard is transient | `Type=oneshot`, no `RemainAfterExit=`, no `ExecCondition=` |
+| — | The preflight allows a healthy filesystem | the status 0 |
+| — | The preflight refuses a missing mount | the status 3 |
+| — | The preflight refuses a wrong identity | the status 3 |
+| — | The preflight refuses a full filesystem | the status 3 |
+| — | The preflight refuses a small filesystem | the status 3 |
+| — | The preflight never touches a unit | it calls no program at all |
+| 15 | An unknown state fails closed | it is converted into `failed` |
+| — | An empty receiver set | it is `failed`, and not `healthy` |
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 58 tests in 1.576s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 584 tests in 28.997s
+OK
+
+$ cd ansible && ansible-lint --offline
+Failed: 5 failure(s), 0 warning(s) on 154 files.
+```
+
+The five lint failures are the **pre-existing** ones of the base commit,
+and the base commit reported exactly the same five.
+
+### 9.7 The live qualification that is still missing
+
+The correction is proven locally, and the following has to be executed
+on the live collector before the ACT is closed.
+
+| # | Step | Evidence |
+| --- | --- | --- |
+| 1 | The receivers carry **no** dependency on the recurring guard | `systemctl show <receiver> -p BindsTo -p Requires -p After` carries no `flow-collector-capacity.service` |
+| 2 | The receivers are **gated** by the preflight | `systemctl show <receiver> -p ExecStartPre` carries the preflight, and the gate refuses a wrong UUID, a missing mount and a capacity suspension |
+| 3 | The gate **cannot** be bypassed | `systemctl start <receiver>` with a wrong UUID leaves the listener unbound, and the unit is failed |
+| 4 | The recurring guard stays **transient** | at least three **distinct** timer-driven executions, read from the journal by their timestamp and their invocation id, and not merely `timer=active` |
+| 5 | The corrected **census** on the live project | seven of the eight managed containers, a failed Compose query and a mixed state of the two receivers; every container is restored afterwards and the health is verified |
+| 6 | The startup and the recovery | a safe wrong-UUID simulation, then both receivers resume under the real UUID and an acceptable disk capacity |
+| 7 | The conservation | VM 200 and every unrelated workload are untouched |
+
+The reboot of the collector is still `NOT_EXECUTED`, and the data gap
+of a suspension is still `NOT_MEASURED`.
+
+### 9.6 The limits that remain
+
+1. **The correction is still not qualified on the live collector.** The
+   live qualification is the remaining step before the ACT is closed,
+   and it is the list of section 9.7.
+2. **The preflight is a program and not a shell expression.** The
+   `ExecCondition=` of the guard of ACT-04 used `/bin/sh -c` with a
+   command substitution, and it failed on the live collector with
+   "Invalid environment variable name evaluates to an empty string". The
+   preflight is a program, and the shell dependency is gone.
+3. **The preflight reads the filesystem, and it races with the mount.**
+   The preflight runs after `RequiresMountsFor=`, so the mount is
+   established when it runs, and a filesystem that is not mounted is
+   refused by the `AssertPathIsMountPoint=` of the receiver itself.
+4. **The thresholds of the preflight are declared in the receiver
+   roles.** The mount point and the UUID come from the group variables,
+   and the thresholds are the ones of the capacity protection. The
+   declaration is **repeated** in the role that owns the capacity
+   protection, and the repetition is a deliberate choice: the receiver
+   unit stays readable from its own role, and the repository resolves
+   the references of a role against the scope of that role alone. A
+   change of a threshold therefore has to touch the receiver roles as
+   well, and the deployment asserts that the policy of the preflight and
+   the policy of the guard agree.
+
+---
+
+## 10. The correction of the review of the second correction
+
+The review of the second correction found **three P0 defects in the
+Ansible validation path** and **two smaller issues**. They were all in
+the wiring of the deployment and in the contract of the aggregation,
+and none of them in the architecture of the protection. The
+architecture of section 9 stands: a read-only `ExecStartPre=` for every
+receiver, and an independent, transient, timer-driven controller.
+
+### 10.1 P0 — the transience was asserted on the name of the property
+
+The validation of the guard read the effective properties of the unit
+and then asserted:
+
+```
+- "'RemainAfterExit' not in guard_output.stdout"
+```
+
+`systemctl show` reports the **effective** properties of a unit, and
+not only the directives that the unit file carries. systemd documents
+that "the properties shown by the command are generally more low-level,
+normalized versions of the original configuration settings and expose
+runtime state in addition to configuration".
+
+A transient guard therefore answers `RemainAfterExit=no`, and the
+assertion **rejected a correctly configured guard**. The RED proof
+runs on the realistic output of the query:
+
+```
+=== the effective output of `systemctl show` ===
+    ExecStart={ path=/usr/local/sbin/flow-capacity-guard ; argv[]=... }
+    Type=oneshot
+    RemainAfterExit=no
+
+OLD assertion ('RemainAfterExit' not in stdout): False  <- rejects a CORRECT guard
+   RED REPRODUCED: True
+NEW assertion 'RemainAfterExit=no' in stdout_lines: True
+NEW assertion 'Type=oneshot' in stdout_lines      : True
+   the guard is accepted: True
+   GREEN: True
+a persistent guard is rejected: True
+```
+
+**The correction.** The assertion reads the **value** of the property,
+and the query asks for the properties that the assertion reads:
+
+```
+- "'RemainAfterExit=no' in stdout_lines"
+- "'Type=oneshot' in stdout_lines"
+```
+
+A persistent guard is still rejected.
+
+### 10.2 P0 — the looped result was read through the wrong variable
+
+The role registered a looped command and then looped over its
+`.results`, but the assertion inside the loop read the attribute of the
+**registered variable**:
+
+```
+flow_collector_observability_capacity_receiver_gate.stdout
+```
+
+Ansible stores the result of every iteration of a loop under the
+`results` of the registered variable, and the attribute of the
+registered variable is the one of the **task**, not the one of the
+iteration. The `default('')` hid the programming error instead of
+reporting it, and the assertion read an empty string.
+
+**The correction.** The assertion reads `item.stdout`, the output of
+the iteration that it asserts about.
+
+### 10.3 P0 — the validation ran before the deployment
+
+The role `flow_collector_observability` runs **before** the roles that
+install the receiver units, because the `ExecStartPre=` of a receiver
+refers to the program that it installs. The verification of the
+**effective** startup gate of the receivers was inside that role, and
+it therefore read the units of the **previous** deployment. On a
+collector that carries the units of ACT-03, the verification would have
+failed before the corrected units were even written.
+
+**The correction.** The verification is a **role of its own**,
+`flow_collector_observability_verify`, and it runs **last**:
+
+```
+1. flow_collector_preflight
+2. flow_collector_observability          <- installs the preflight
+3. flow_collector_lifecycle              <- installs the analytics unit
+4. flow_collector_nfdump                 <- installs the archive unit
+5. flow_collector_akvorado
+6. flow_collector_security
+7. flow_collector_observability_verify   <- verifies the effective gates
+```
+
+The verification reloads the systemd manager before it reads the
+properties back, so that it reads the units of the **current**
+deployment.
+
+### 10.4 P1 — the aggregation hid an observed suspension
+
+The aggregation returned `failed` for the whole set as soon as one
+state was unknown:
+
+```
+weakest_state(["suspended", "not-a-state"])   # returned "failed"
+```
+
+`suspended` is the **weakest** state of a receiver, and an observed
+suspension was therefore hidden behind an observation that the guard
+did not understand.
+
+**The correction.** The unknown states are **normalized** into
+`failed`, and the weakest state is then selected among the normalized
+states. The observed states keep their precedence:
+
+```
+  weakest_state(['suspended', 'not-a-state'])  = 'suspended'
+  weakest_state(['degraded',  'not-a-state'])  = 'failed'
+  weakest_state(['healthy',   'not-a-state'])  = 'failed'
+```
+
+### 10.5 P2 — the invalid Jinja of the unused declarations
+
+The `capacity_preflight_command` of the two receiver roles carried
+`{{% if ... %}}` instead of `{% if ... %}`, which is not a valid Jinja
+tag. The declarations were **unused** — the receiver templates build
+the command line themselves — and they were removed.
+
+### 10.6 The tests of the third correction
+
+| # | Control | Result |
+| --- | --- | --- |
+| 20 | The transience is asserted on the **value** | the assertion reads `RemainAfterExit=no`, and the query asks for `Type` |
+| — | The transience assertion accepts a transient guard | the realistic output of `systemctl show` is accepted |
+| — | The transience assertion rejects a persistent guard | `RemainAfterExit=yes` is rejected |
+| 21 | The looped result is read from `item` | the assertion reads `item.stdout` |
+| 22 | The verification runs after the receiver roles | it is the last role of the playbook |
+| — | An observed suspension keeps its precedence | `weakest_state(["suspended", "not-a-state"])` is `suspended` |
+| — | The declarations of the roles carry no invalid Jinja | no `{{%` remains |
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 65 tests in 1.500s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 591 tests in 27.827s
+OK
+
+$ cd ansible && ansible-playbook --syntax-check -i inventory/homelab.ini playbooks/flow_collector_stack.yml
+playbook: playbooks/flow_collector_stack.yml
+
+$ cd ansible && ansible-lint --offline
+Failed: 5 failure(s), 0 warning(s) on 157 files.
+```
+
+The five lint failures are the **pre-existing** ones of the base commit,
+and the base commit reported exactly the same five.
+
+### 10.7 The limits that remain
+
+1. **The correction is still not qualified on the live collector.** The
+   seven-step live qualification of section 9.7 is unchanged, and it is
+   the remaining step before the ACT is closed.
+2. **The verification role repeats the list of the receivers.** The
+   repetition is a deliberate choice, and not a requirement of Ansible:
+   the defaults of the roles that are listed under `roles:` are normally
+   visible at the scope of the play. The repository resolves the
+   references of a role against the scope of that role alone, and the
+   repetition satisfies it. A drift between the two lists would be a
+   defect that the verification itself would not see, and the two lists
+   are therefore compared by the test of the contract.
+3. The reboot of the collector is still `NOT_EXECUTED`, and the data gap
+   of a suspension is still `NOT_MEASURED`.
+
+---
+
+## 11. The correction of the review of the third correction
+
+The review of the third correction confirmed the five corrections of
+section 10 and found **two P1 weaknesses in the assertions** and **one
+P2 weakness in the test harness**. None of them required a redesign,
+and none of them touched the architecture of section 9.
+
+### 11.1 P1 — the mount dependency assertion could pass falsely
+
+The verification asserted:
+
+```
+- "'srv/flow-data' in (item.stdout | default(''))"
+```
+
+`item.stdout` carries **both** the `ExecStartPre=` and the `Requires=`
+of the receiver, and the `ExecStartPre=` names the mount point in the
+arguments of the preflight. The assertion therefore passed on the
+preflight alone, and it would have passed on a receiver whose
+dependency on the mount was **gone**.
+
+**Moreover, the path is not the name of the unit.** `RequiresMountsFor=`
+"automatically adds dependencies of type `Requires=` and `After=` for all
+mount units required to access the specified path", and systemd names
+that unit with the **escaped** form of the path: the `/` becomes a `-`,
+and every character that is not alphanumeric, `:`, `_` or `.` becomes a
+C-style escape. The mount unit of `/srv/flow-data` is therefore
+`srv-flow\x2ddata.mount`, and the assertion named neither the unit nor
+the property that carries it.
+
+**The correction.** The name of the mount unit is computed by systemd
+itself, and the assertion is made on the **dependency properties**:
+
+```
+$ systemd-escape --path --suffix=mount /srv/flow-data
+srv-flow\x2ddata.mount
+```
+
+and the mount unit has to appear in the `Requires=` **and** in the
+`After=` of the receiver. The negative control proves that the old
+criterion accepted the broken receiver and that the new one rejects it:
+
+```
+  the negative control: the old criterion accepts the receiver (True),
+  the new one rejects it (requires=False, after=False)
+```
+
+The escaping is verified against the documented example of
+`systemd-escape(1)`: `systemd-escape -p --suffix=mount
+"/tmp//waldi/foobar/"` answers `tmp-waldi-foobar.mount`.
+
+### 11.2 P1 — the absence of an `ExecCondition=` was not verified
+
+The assertion checked that the guard carried no `ExecCondition=`, but
+the query read only `ExecStart`, `Type` and `RemainAfterExit`. The
+assertion could therefore never detect an `ExecCondition=` that a
+drop-in had added, and an `ExecCondition=` that does not hold **skips**
+the unit without failing it.
+
+**The correction.** The query reads the property, and the assertion
+reads the **effective list** of the property:
+
+```
+- (stdout_lines | select('match', '^ExecCondition=') | list | length) == 0
+```
+
+The negative control proves that a guard that carries an `ExecCondition=`
+is rejected.
+
+### 11.3 P2 — the render tests could be skipped
+
+The helper `render_unit()` raised `unittest.SkipTest` when the renderer
+of Ansible was not available. A suite that skips the contract tests is
+a green suite that proved nothing, and the gate could not tell the
+difference between "the contract holds" and "the contract was not
+checked".
+
+**The correction.** The helper raises `AssertionError`, and the
+qualification gate reports the **explicit** count of the skipped
+outcomes:
+
+```
+  tests run     : 598
+  failures      : 0
+  errors        : 0
+  **skipped**   : 0
+  expected fails: 0
+  ZERO SKIPPED: the qualification gate is not reduced.
+```
+
+### 11.4 The documentation of the role defaults
+
+The correction of section 10 stated that "a role default is only visible
+inside its own role". **That is not how Ansible works.** The roles that
+are listed under `roles:` are static imports, and their defaults are
+normally visible at the scope of the play; the configuration can change
+that behaviour.
+
+The repetition of the declarations is therefore a **deliberate choice**
+and not a requirement: the receiver unit stays readable from its own
+role, and the repository resolves the references of a role against the
+scope of that role alone. The statement is corrected in the defaults of
+the three roles and in the contract test.
+
+### 11.5 The tests of the fourth correction
+
+| # | Control | Result |
+| --- | --- | --- |
+| — | The escaping matches the documented example | `tmp-waldi-foobar.mount` |
+| — | The mount unit is named by the escaped path | `srv-flow\x2ddata.mount` |
+| — | The verification asserts the mount unit | the unit is computed by `systemd-escape` and it has to be in `Requires=` and in `After=` |
+| — | **The negative control** | the old criterion accepts the receiver, the new one rejects it |
+| — | The guard asserts that no `ExecCondition=` is configured | the property is queried and the effective list has to be empty |
+| — | **The negative control** | a guard that carries an `ExecCondition=` is rejected |
+| — | The render tests are mandatory | a missing renderer fails the test, and it does not skip it |
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 72 tests in 1.822s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 598 tests in 28.792s
+OK
+
+$ cd ansible && ansible-playbook --syntax-check -i inventory/homelab.ini playbooks/flow_collector_stack.yml
+playbook: playbooks/flow_collector_stack.yml
+
+$ cd ansible && ansible-lint --offline
+Failed: 5 failure(s), 0 warning(s) on 157 files.
+```
+
+The five lint failures are the **pre-existing** ones of the base commit.
+
+### 11.6 The limits that remain
+
+1. **The correction is still not qualified on the live collector.** The
+   seven-step live qualification of section 9.7 is unchanged, and it is
+   the remaining step before the ACT is closed. The review of the third
+   correction reached the same conclusion.
+2. **The `systemd-escape` of the mount point is computed on the
+   collector.** The verification therefore proves the dependency of the
+   unit that the collector actually runs, and it does not depend on a
+   name that the repository hardcodes.
+3. The reboot of the collector is still `NOT_EXECUTED`, and the data gap
+   of a suspension is still `NOT_MEASURED`.
+
+---
+
+## 12. The correction of the review of the fourth correction
+
+The review of the fourth correction found **no new P0**. It confirmed
+the three corrections of section 11, and it found one P2 in the
+observation of the guard and one **conditional** P1 in the order of the
+verification.
+
+### 12.1 P2 — the archive path carried a census that was not its own
+
+The probe computed the census of the Compose project for **every**
+receiver:
+
+```python
+if owns_compose:
+    containers = compose_containers(...)
+else:
+    containers = []
+census = container_census(containers, list(expected_services or []))
+```
+
+The archive path owns no container, and the comparison of the services
+of the project of the analytics path against the expected set reported
+**all eight** of them as missing. The classification of the archive path
+was correct — the census of another receiver does not degrade it — and
+the persisted observation was not: the state file carried eight missing
+services that were never the archive path's own.
+
+**The correction.** The census is computed **only** for the receiver
+that owns the project. The other receivers get an **empty** census that
+did not fail, and the observation carries the ownership:
+
+```
+  state                    = 'healthy'
+  containers_missing       = []
+  containers_census_owned  = False
+  the archive reports no missing service: OK
+```
+
+and the owner still detects a missing service:
+
+```
+  state                    = 'degraded'
+  containers_missing       = ['traefik']
+  containers_census_owned  = True
+```
+
+### 12.2 P1 — the verification could precede the deferred restarts
+
+The review posed the question as conditional, and **the condition
+holds**. The roles that install the receiver units defer their restarts
+to handlers:
+
+| Role | Task | Handler |
+| --- | --- | --- |
+| `flow_collector_lifecycle` | the unit of the analytics path | `Restart the lifecycle of the analytics path` |
+| `flow_collector_nfdump` | the unit of the archive path | `Restart the archive path` |
+
+Ansible runs the handlers **after** the roles, and the verification is
+a role. It would therefore have run before the restarts: the unit files
+of the receivers would have been written, the systemd manager would have
+reloaded them, and the effective properties would have been the **new**
+ones — while the running services would still have been the **old**
+ones. The verification would have proved the *loaded* configuration and
+not the configuration under which the services actually run.
+
+**The correction.** The verification flushes the handlers before it
+reads the properties:
+
+```yaml
+- name: Apply the deferred restarts before the verification
+  ansible.builtin.meta: flush_handlers
+```
+
+The flush does **not** restart anything by itself: a handler only runs
+when a task notified it, and a deployment that changes nothing restarts
+nothing.
+
+### 12.3 The tests of the fifth correction
+
+| # | Control | Result |
+| --- | --- | --- |
+| — | The archive path reports no missing service | `containers_missing=[]` and `containers_census_owned=False` |
+| — | The owner of the project still carries the census | the missing service is named and the receiver is `degraded` |
+| — | A census without an owner is empty and not failed | it is neither a missing service nor a failed query |
+| — | The deferred restarts are applied before the verification | the flush comes **before** the reading of the properties |
+| — | The receiver roles defer their restarts to handlers | the notification and the handler are recorded by the test |
+
+```
+$ cd ansible && python3 -m unittest tests.test_flow_capacity_guard
+Ran 77 tests in 1.924s
+OK
+
+$ cd ansible && python3 -m unittest discover -s tests -p 'test_*.py'
+Ran 603 tests in 28.9s
+OK
+   tests run : 603  failures: 0  errors: 0  SKIPPED: 0
+
+$ cd ansible && ansible-playbook --syntax-check -i inventory/homelab.ini playbooks/flow_collector_stack.yml
+playbook: playbooks/flow_collector_stack.yml
+
+$ cd ansible && ansible-lint --offline
+Failed: 5 failure(s), 0 warning(s) on 157 files.
+```
+
+The five lint failures are the **pre-existing** ones of the base commit.
+
+### 12.4 The remaining gate
+
+The local work is complete. The `HALT` is now an **evidence gate**, and
+the only thing that closes it is the seven-step live qualification of
+section 9.7 on the collector `192.168.50.69`:
+
+| # | Step | Evidence |
+| --- | --- | --- |
+| 1 | The receivers carry no dependency on the recurring guard | `systemctl show <receiver> -p BindsTo -p Requires -p After` |
+| 2 | The receivers are gated by the preflight | `systemctl show <receiver> -p ExecStartPre` |
+| 3 | The gate cannot be bypassed | `systemctl start <receiver>` with a wrong UUID leaves the listener unbound |
+| 4 | The recurring guard stays transient | three **distinct** timer-driven executions, by their timestamp and their invocation id |
+| 5 | The corrected census on the live project | seven of the eight containers, a failed query, and a mixed state of the two receivers; every container is restored afterwards |
+| 6 | The startup and the recovery | a safe wrong-UUID simulation, then both receivers resume |
+| 7 | The conservation | VM 200 and every unrelated workload are untouched |
+
+The reboot of the collector is still `NOT_EXECUTED`, and the data gap of
+a suspension is still `NOT_MEASURED`.

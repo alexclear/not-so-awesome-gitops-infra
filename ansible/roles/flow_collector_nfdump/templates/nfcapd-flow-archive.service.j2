@@ -17,6 +17,41 @@ RequiresMountsFor={{ flow_collector_data_root }}
 AssertPathIsMountPoint={{ flow_collector_data_root }}
 After=network-online.target
 Wants=network-online.target
+# The receiver is **gated** by the startup preflight of the laboratory.
+#
+# **This is the boot-time contract of the ingestion.** The preflight
+# checks the identity of the data filesystem, the presence of the mount
+# and the free-space policy, and the receiver may only start when the
+# preflight allows it. The receivers are `enabled`, and systemd starts
+# them at boot — so the check has to *gate* them, and not merely precede
+# them.
+#
+# ACT-NETFLOW-LAB-04 relied on the **ordering** of the guard alone
+# (`Before=multi-user.target` on the guard). That is not a gate:
+# systemd documents the ordering and the requirement dependencies as
+# "independent of and orthogonal to" each other. They delay the start of
+# the sibling units, they do not prevent it.
+#
+# A first correction bound the receivers to the guard with `BindsTo=`.
+# **That was wrong, and the review of the correction found it.** The
+# guard is a `Type=oneshot` service that the timer activates every
+# minute, and it is **transient**: systemd documents that "after a
+# service of this type ran (and which has `RemainAfterExit=` not set)
+# it will not show up as started afterwards, but as dead". A receiver
+# that is `BindsTo=` a transient service is therefore stopped by systemd
+# every time the guard completes, and the ingestion of the laboratory
+# would stop once a minute.
+#
+# A recurring reconciler and a persistent readiness dependency are two
+# different responsibilities, and they are two different units. The
+# **preflight** is the shared, read-only startup check, and the
+# **guard** is the recurring controller.
+#
+# `ExecStartPre=` is the gate. systemd documents it: "ExecStart=
+# commands are only run after all ExecStartPre= commands that were not
+# prefixed with a ` - ` exit successfully". A receiver whose preflight
+# fails does not run its `ExecStart=` at all, and the failure is
+# visible in the journal.
 
 [Service]
 Type=forking
@@ -25,6 +60,19 @@ Group={{ flow_collector_nfdump_group }}
 PIDFile=/run/nfcapd/nfcapd.pid
 RuntimeDirectory=nfcapd
 RuntimeDirectoryMode=0755
+# The **startup preflight** gates the receiver.
+#
+# It is a shared, read-only program: it verifies the identity of the
+# data filesystem, the presence of the mount and the free-space policy,
+# and it exits with a non-zero status when the receiver may not start.
+# A failure of the preflight means that the `ExecStart=` below does **not**
+# run, and the receiver never binds its ingestion listener.
+#
+# The preflight is **not** the capacity guard. The guard is a recurring
+# controller that reconciles the receivers after the boot; the preflight
+# is a gate that the receiver itself consults when it starts. The two
+# share their policy, and they never share their lifecycle.
+ExecStartPre={{ (flow_collector_nfdump_capacity_preflight_program ~ ' ' ~ '--mount-point ' ~ flow_collector_data_root ~ ' ' ~ '--suspend-percent ' ~ flow_collector_nfdump_capacity_preflight_suspend_percent ~ ' ' ~ '--minimum-free-bytes ' ~ flow_collector_nfdump_capacity_preflight_minimum_free_bytes) ~ ((' --expected-filesystem-uuid ' ~ flow_collector_data_disk_uuid) if flow_collector_data_disk_uuid | length > 0 else '') }}
 ExecStart=/usr/bin/nfcapd -D \
     -p {{ flow_collector_nfdump_port }} \
     -w {{ flow_collector_nfdump_directory }} \

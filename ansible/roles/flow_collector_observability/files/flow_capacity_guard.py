@@ -94,6 +94,27 @@ receiver as `starting` and keeps it that way until the probe observes a
 *weakest* receiver: one `degraded` receiver makes the guard `degraded`,
 and one `failed` receiver makes it `failed`.
 
+**The receiver states are ranked with their own vocabulary.** The states
+of a receiver (`healthy`, `starting`, `degraded`, `failed`, `suspended`)
+and the achieved states of the guard (`ok`, `suspend`) are two
+different vocabularies. ACT-NETFLOW-LAB-04 ranked the receiver states
+with the map of the guard states, and neither `healthy` nor
+`suspended` was in that map: every unknown state was ranked as the
+*strongest* one, and a healthy archive receiver together with a
+suspended analytics receiver were aggregated into `healthy`. The guard
+now ranks the receiver states with `RECEIVER_RANK`, and an unknown
+state fails closed.
+
+**The census of the containers is part of the probe.** A receiver that
+owns the Compose project is only healthy when the project carries
+**exactly** the declared services: no service is missing, no service is
+duplicated and no service is unexpected. A missing container is
+otherwise invisible to the probe, because the check for the broken
+containers only sees the containers that are there. A Compose query
+that fails or that cannot be parsed is **not** an empty project: the
+receiver is `failed`, because the guard does not know which containers
+run.
+
 **A recovery cannot bypass a capacity suspension.** The release of the
 receivers is driven by the *achieved* state and is only attempted when
 the current decision is **not** a suspension. A guard that is suspended
@@ -120,7 +141,7 @@ import subprocess
 import sys
 import time
 
-STATE_VERSION = 3
+STATE_VERSION = 4
 
 # The states that the guard distinguishes.
 #
@@ -171,14 +192,48 @@ ACHIEVED_DEGRADED = "degraded"
 ACHIEVED_FAILED = "failed"
 ACHIEVED_SUSPEND = "suspend"
 
-# The order in which the achieved states are compared. A state that is
-# further down the list is weaker than a state that is further up.
+# The order in which the achieved states of the guard are compared. A state
+# that is further down the list is weaker than a state that is further up.
 ACHIEVED_RANK = {
     ACHIEVED_OK: 0,
     ACHIEVED_STARTING: 1,
     ACHIEVED_DEGRADED: 2,
     ACHIEVED_FAILED: 3,
     ACHIEVED_SUSPEND: 4,
+}
+
+# The order in which the states of a **receiver** are compared. A state that
+# is further down the list is weaker than a state that is further up.
+#
+# **This vocabulary is the one that the probe produces.** The achieved
+# states of the guard (`ok`, `suspend`) and the states of a receiver
+# (`healthy`, `suspended`) are two *different* vocabularies, and ACT-
+# NETFLOW-LAB-04 ranked the receiver states with the map of the guard
+# states. Neither `healthy` nor `suspended` was in that map, and every
+# unknown state was therefore ranked as `ok` — the *strongest* state. A
+# healthy archive receiver and a suspended analytics receiver were
+# aggregated into `healthy`, and the laboratory reported an achieved
+# state that it had never observed.
+#
+# The order below is the order of the states of the guard that they
+# correspond to:
+#
+#   "healthy"   is the receiver that accepts flow data — it is the
+#               receiver-level counterpart of the "ok" of the guard;
+#   "starting"  is a receiver that is on its way;
+#   "degraded"  is a receiver that accepts flow data only partially;
+#   "failed"    is a receiver that is broken;
+#   "suspended" is a receiver that accepts nothing at all — it is the
+#               receiver-level counterpart of the "suspend" of the guard,
+#               and it is the weakest state of all, because a suspended
+#               receiver ingests nothing while a degraded one still
+#               ingests part of the traffic.
+RECEIVER_RANK = {
+    RECEIVER_HEALTHY: 0,
+    RECEIVER_STARTING: 1,
+    RECEIVER_DEGRADED: 2,
+    RECEIVER_FAILED: 3,
+    RECEIVER_SUSPENDED: 4,
 }
 
 # The exit status of a run that could not carry out its decision. It is
@@ -413,6 +468,17 @@ def compose_containers(compose_files: list[str], project: str) -> list[dict]:
     Every entry carries the name, the service, the state and the health
     of one container. A container that is not running has no health, and
     the health is the empty string in that case.
+
+    **An unsuccessful or unparseable query returns `None`, and not an
+    empty list.** The two are different facts: an empty list is the
+    observation that the project has no container at all, and `None` is
+    the observation that the query itself did not answer. The guard
+    failed open on this distinction in ACT-NETFLOW-LAB-04: a failing
+    `docker compose ps` returned an empty list, the empty list was
+    read as "no container is broken", and the receiver was reported as
+    `healthy` while the laboratory ingested nothing. The distinction is
+    therefore carried in the return value, and the probe fails closed on
+    it.
     """
     command = ["docker", "compose"]
     for compose_file in compose_files:
@@ -427,9 +493,9 @@ def compose_containers(compose_files: list[str], project: str) -> list[dict]:
             env={**os.environ, "COMPOSE_PROJECT_NAME": project},
         )
     except OSError:
-        return []
+        return None
     if completed.returncode != 0:
-        return []
+        return None
     containers = []
     for line in completed.stdout.splitlines():
         line = line.strip()
@@ -438,9 +504,13 @@ def compose_containers(compose_files: list[str], project: str) -> list[dict]:
         try:
             entry = json.loads(line)
         except ValueError:
-            continue
+            # A line that is not a JSON object means that the output is
+            # not the expected JSON Lines. The query is therefore
+            # unparseable, and the guard must not read the containers
+            # that it *did* understand as the whole census.
+            return None
         if not isinstance(entry, dict):
-            continue
+            return None
         # The output of `docker compose ps` is a sequence of JSON objects,
         # one per line, and not a JSON array.
         containers.append(
@@ -454,10 +524,83 @@ def compose_containers(compose_files: list[str], project: str) -> list[dict]:
     return containers
 
 
+def container_census(
+    containers: list[dict] | None,
+    expected_services: list[str],
+    owned: bool = True,
+) -> dict:
+    """Compare the observed containers with the expected service set.
+
+    The census answers three questions about the managed Compose project:
+
+    * is every **expected** service present?
+    * does every service appear **exactly once**?
+    * does the project carry a service that is **not expected**?
+
+    A container that is missing is invisible to a check that only looks
+    for broken containers: the eight-container baseline of the laboratory
+    proves that all of them run, and it proves nothing about the case in
+    which one of them is gone while the listener of the path stays bound
+    by another process. The census therefore compares against the
+    **declared** set of services, and not against the set of the
+    containers that happen to be there.
+
+    The result carries the services that are missing, the services that
+    are duplicated and the services that are unexpected. The receiver is
+    `degraded` when the census is not exact.
+
+    **A receiver that does not own the project has no census at all.**
+    The `owned` argument is false for it, and the census is then empty
+    and it did not fail: the receiver owns no container, and the
+    services of the project of another receiver are not its services.
+    A census that reported them as missing would have been a false
+    observation, and the persisted state of the guard would have carried
+    it.
+    """
+    census = {
+        "expected": sorted(expected_services),
+        "missing": [],
+        "duplicated": [],
+        "unexpected": [],
+        "observed": [],
+        "owned": owned,
+    }
+    if not owned:
+        # The receiver owns no container. There is nothing to census,
+        # and the absence of a container is not a missing service.
+        census["query_failed"] = False
+        return census
+    if containers is None:
+        # The query did not answer. The census is *not* exact, and the
+        # missing services are therefore unknown rather than empty.
+        census["missing"] = sorted(expected_services)
+        census["query_failed"] = True
+        return census
+    census["query_failed"] = False
+    census["observed"] = sorted(c["service"] for c in containers)
+    counts: dict[str, int] = {}
+    for container in containers:
+        service = container["service"]
+        counts[service] = counts.get(service, 0) + 1
+    census["missing"] = sorted(
+        service for service in expected_services if counts.get(service, 0) == 0
+    )
+    census["duplicated"] = sorted(
+        service for service, count in counts.items() if count > 1
+    )
+    census["unexpected"] = sorted(
+        service
+        for service in counts
+        if service not in expected_services
+    )
+    return census
+
+
 def probe_all(
     receivers: list[dict],
     compose_files: list[str],
     compose_project: str,
+    expected_services: list[str] | None = None,
 ) -> list[dict]:
     """Probe every receiver and return the observations."""
     return [
@@ -467,6 +610,7 @@ def probe_all(
             compose_files,
             compose_project,
             receiver.get("owns_compose", False),
+            expected_services,
         )
         for receiver in receivers
     ]
@@ -477,10 +621,49 @@ def weakest_state(states: list[str]) -> str:
 
     The achieved state of the guard follows the **weakest** receiver, so
     that one broken receiver is never hidden by the healthy ones.
+
+    **The states that are ranked are the states of a *receiver*,** and
+    they are ranked with `RECEIVER_RANK`. They are not the achieved
+    states of the guard, and the two vocabularies are not
+    interchangeable: `healthy` and `suspended` are receiver states, and
+    neither of them is in `ACHIEVED_RANK`.
+
+    **The result is always one of the five receiver states.** An unknown
+    state is **converted** into `failed`, and it is never returned as it
+    was: the achieved state of the guard is persisted in the state file
+    and it is read by the operator, and a state that the guard does not
+    understand is not a state of the laboratory. `failed` is the
+    conversion, because a receiver that the guard cannot classify is a
+    receiver that it cannot certify.
+
+    **The conversion happens before the selection, and not instead of
+    it.** An unknown state is normalized into `failed`, and the weakest
+    state is then selected among the normalized states. The observed
+    states therefore keep their precedence: a receiver that the guard
+    observed as `suspended` is weaker than a receiver that the guard
+    could not classify, and the aggregate is `suspended`. Returning
+    `failed` for the whole set would have hidden the observed
+    suspension behind an observation that the guard did not understand.
+
+    **An empty set of receivers is `failed`, and not `healthy`.** A
+    guard that has no receiver to observe has certified nothing, and it
+    must not report that everything is well. The empty set was the
+    `ok` of the guard of ACT-NETFLOW-LAB-03, and it was the defect that
+    let the guard record a healthy laboratory while it observed nothing.
+
+    The aggregation is **order independent**: the same set of states
+    always yields the same weakest state, whatever order the receivers
+    are declared in.
     """
     if not states:
-        return ACHIEVED_OK
-    return max(states, key=lambda state: ACHIEVED_RANK.get(state, 0))
+        # Nothing was observed. Nothing is certified.
+        return RECEIVER_FAILED
+    # The unknown states are normalized first, and the weakest state is
+    # then selected among the normalized states.
+    normalized = [
+        state if state in RECEIVER_RANK else RECEIVER_FAILED for state in states
+    ]
+    return max(normalized, key=lambda state: RECEIVER_RANK[state])
 
 
 def probe_receiver(
@@ -489,6 +672,7 @@ def probe_receiver(
     compose_files: list[str],
     compose_project: str,
     owns_compose: bool = False,
+    expected_services: list[str] | None = None,
 ) -> dict:
     """Probe one receiver and return its observed state.
 
@@ -505,6 +689,15 @@ def probe_receiver(
     analytics path owns the whole project. A receiver that does not own
     the project is therefore not judged by the state of the containers of
     the project, because they are not its containers.
+
+    **The census of the containers is part of the probe.** A receiver
+    that owns the Compose project is only healthy when the project
+    carries **exactly** the expected services: no service is missing, no
+    service is duplicated and no unexpected service is there. A missing
+    container is otherwise invisible — the check for broken containers
+    only sees the containers that are there, and the eight-container
+    baseline of the laboratory proves nothing about the case in which
+    one of them is gone while the listener stays bound.
     """
     loaded = unit_exists(unit)
     active = unit_is_active(unit)
@@ -512,10 +705,19 @@ def probe_receiver(
 
     if owns_compose:
         containers = compose_containers(compose_files, compose_project)
+        census = container_census(containers, list(expected_services or []))
     else:
+        # **A receiver that does not own the Compose project has no
+        # census.** The archive path owns no container at all, and the
+        # services of the project of the analytics path are not its
+        # services. Comparing them against the expected set reported
+        # every service of the project as missing, and the persisted
+        # observation of the archive path carried eight missing services
+        # that were never its own.
         containers = []
-    running = [c for c in containers if c["state"] == "running"]
-    stopped = [c for c in containers if c["state"] != "running"]
+        census = container_census(None, [], owned=False)
+    running = [c for c in (containers or []) if c["state"] == "running"]
+    stopped = [c for c in (containers or []) if c["state"] != "running"]
     # A container that carries a health check is healthy when the check
     # reports `healthy`. A container without a health check is healthy as
     # soon as it runs: there is nothing to wait for.
@@ -530,6 +732,11 @@ def probe_receiver(
         "containers_running": len(running),
         "containers_stopped": [c["name"] for c in stopped],
         "containers_unhealthy": [c["name"] for c in unhealthy],
+        "containers_missing": census["missing"],
+        "containers_duplicated": census["duplicated"],
+        "containers_unexpected": census["unexpected"],
+        "containers_query_failed": census["query_failed"],
+        "containers_census_owned": census["owned"],
         "listeners": bound,
     }
 
@@ -538,6 +745,19 @@ def probe_receiver(
         # cannot be suspended either. It is a failure of the deployment.
         observation["state"] = RECEIVER_FAILED
         observation["detail"] = "the unit is not loaded"
+        return observation
+
+    if owns_compose and census["query_failed"]:
+        # The Compose project could not be read. The guard does not know
+        # which containers run, and it therefore does not know whether the
+        # receiver accepts flow data. The receiver is `failed`: an
+        # unreadable project is a failure of the observation, and the
+        # guard fails closed on it.
+        observation["state"] = RECEIVER_FAILED
+        observation["detail"] = (
+            "the Compose project could not be read, so the containers of "
+            "the receiver are unknown"
+        )
         return observation
 
     if not active:
@@ -583,6 +803,43 @@ def probe_receiver(
     # The unit is active. The receiver is only healthy when every
     # container of its project runs and is healthy, and when every
     # listener is bound.
+    if owns_compose and census["missing"]:
+        # A **missing** container is invisible to the checks below: they
+        # only look at the containers that are there. The receiver is
+        # therefore degraded, and the missing services are named.
+        observation["state"] = RECEIVER_DEGRADED
+        observation["detail"] = (
+            "the services "
+            + ", ".join(census["missing"])
+            + " of the Compose project are missing"
+        )
+        return observation
+
+    if owns_compose and census["duplicated"]:
+        # A service that appears more than once is not the declared
+        # project. The receiver is degraded: the guard cannot tell which
+        # of the containers is the one that carries the ingestion.
+        observation["state"] = RECEIVER_DEGRADED
+        observation["detail"] = (
+            "the services "
+            + ", ".join(census["duplicated"])
+            + " of the Compose project are duplicated"
+        )
+        return observation
+
+    if owns_compose and census["unexpected"]:
+        # A container of the project that is not expected belongs to a
+        # service that the deployment does not know. The receiver is
+        # degraded: the state of the declared project is not the state
+        # that the guard believes it is.
+        observation["state"] = RECEIVER_DEGRADED
+        observation["detail"] = (
+            "the services "
+            + ", ".join(census["unexpected"])
+            + " of the Compose project are not expected"
+        )
+        return observation
+
     if stopped:
         observation["state"] = RECEIVER_DEGRADED
         observation["detail"] = (
@@ -612,6 +869,45 @@ def probe_receiver(
     observation["state"] = RECEIVER_HEALTHY
     observation["detail"] = "the unit is active and every listener is bound"
     return observation
+
+
+def observations_differ(previous: list, current: list) -> bool:
+    """Return true when the observation of the receivers has changed.
+
+    The comparison is made on the **facts** that the probe observes, and
+    not on the whole dictionaries: the order of the receivers is not a
+    fact, and the name of a container is only a fact when it is broken.
+
+    The facts are the state of every receiver, the number of the running
+    containers, the containers that are stopped, the containers that are
+    unhealthy, the containers that are missing, duplicated or unexpected,
+    the failure of the query and the listeners that are bound. They are
+    exactly the facts that the operator reads in the state file, and a
+    change of any of them has to be persisted.
+    """
+    def facts(observations: list) -> list:
+        summarised = []
+        for observation in observations:
+            summarised.append(
+                (
+                    observation.get("unit", ""),
+                    observation.get("state", ""),
+                    observation.get("containers_running", 0),
+                    tuple(sorted(observation.get("containers_stopped", []))),
+                    tuple(sorted(observation.get("containers_unhealthy", []))),
+                    tuple(sorted(observation.get("containers_missing", []))),
+                    tuple(sorted(observation.get("containers_duplicated", []))),
+                    tuple(sorted(observation.get("containers_unexpected", []))),
+                    observation.get("containers_query_failed", False),
+                    tuple(sorted(
+                        (port, is_bound)
+                        for port, is_bound in (observation.get("listeners") or {}).items()
+                    )),
+                )
+            )
+        return sorted(summarised)
+
+    return facts(previous) != facts(current)
 
 
 def read_state(path: str) -> dict:
@@ -717,11 +1013,28 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--expected-service",
+        action="append",
+        default=[],
+        help=(
+            "a service that the managed Compose project has to carry. Every "
+            "expected service has to be present exactly once, and the "
+            "receiver is degraded when it is not."
+        ),
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="report the decision without changing any service",
     )
     arguments = parser.parse_args(argv)
+
+    # The **expected services** of the managed Compose project. The
+    # census of the containers is compared against this set, and not
+    # against the set of the containers that happen to be there: a
+    # missing container is invisible to a check that only looks for the
+    # broken ones.
+    expected_services = list(dict.fromkeys(arguments.expected_service))
 
     # The receivers are declared on the command line, because the guard
     # has to know the *ingestion listener* of every receiver, and not
@@ -816,7 +1129,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
         if not arguments.dry_run:
             observations = probe_all(
-                receivers, arguments.compose_file, arguments.compose_project
+                receivers,
+                arguments.compose_file,
+                arguments.compose_project,
+                expected_services,
             )
             # The suspension is only recorded when the probe confirms
             # that **no** receiver accepts flow data any more. A unit
@@ -908,7 +1224,10 @@ def main(argv: list[str] | None = None) -> int:
     # that a suspension requires to be stopped. A recorded suspension
     # that is no longer true is corrected, and not trusted.
     observations = probe_all(
-        receivers, arguments.compose_file, arguments.compose_project
+        receivers,
+        arguments.compose_file,
+        arguments.compose_project,
+        expected_services,
     )
     receiver_states = {o["unit"]: o["state"] for o in observations}
     failed = []
@@ -941,7 +1260,10 @@ def main(argv: list[str] | None = None) -> int:
         # stopped. The probe is: a container that survived the stop, or a
         # listener that is still bound, still accepts flow data.
         observations = probe_all(
-            receivers, arguments.compose_file, arguments.compose_project
+            receivers,
+            arguments.compose_file,
+            arguments.compose_project,
+            expected_services,
         )
         receiver_states = {o["unit"]: o["state"] for o in observations}
         not_suspended = [
@@ -1001,7 +1323,10 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
         observations = probe_all(
-            receivers, arguments.compose_file, arguments.compose_project
+            receivers,
+            arguments.compose_file,
+            arguments.compose_project,
+            expected_services,
         )
         receiver_states = {o["unit"]: o["state"] for o in observations}
         if failed:
@@ -1047,7 +1372,10 @@ def main(argv: list[str] | None = None) -> int:
                         file=sys.stderr,
                     )
         observations = probe_all(
-            receivers, arguments.compose_file, arguments.compose_project
+            receivers,
+            arguments.compose_file,
+            arguments.compose_project,
+            expected_services,
         )
         receiver_states = {o["unit"]: o["state"] for o in observations}
         achieved = weakest_state(list(receiver_states.values()))
@@ -1080,7 +1408,26 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
 
-    if decision != previous_decision or achieved != state.get("achieved", STATE_OK):
+    # The state file is rewritten when the decision changes, when the
+    # achieved state changes **or when the observation of a receiver
+    # changes**.
+    #
+    # The third condition is the one that ACT-NETFLOW-LAB-04 missed: a
+    # receiver that stays `degraded` while the *reason* of its
+    # degradation changes — a different container is missing, a different
+    # container is unhealthy — kept the persisted details of the older
+    # observation. The state file then named a container that was healthy
+    # and hid the one that was broken. The state file is the memory of
+    # the guard, and a stale memory is worse than no memory.
+    #
+    # The comparison ignores the parts of the observation that change on
+    # every run anyway — the timestamp of the state file is written
+    # separately — so that a repeated run in the same state stays quiet.
+    if (
+        decision != previous_decision
+        or achieved != state.get("achieved", STATE_OK)
+        or observations_differ(state.get("receivers", []), observations)
+    ):
         write_state(
             arguments.state_file,
             {

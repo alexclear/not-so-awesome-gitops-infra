@@ -108,6 +108,17 @@ flow_collector_observability_capacity_receivers:
     listeners:
       - 2055
 
+# The units of the receivers, without their listeners.
+#
+# The deployment reads back the **effective** startup gate of every
+# receiver from the systemd manager, and it asserts that the gate is the
+# preflight and that the receiver does not depend on the recurring
+# guard. The list is the identity of the receivers, and it is declared
+# next to the receivers themselves so that the two cannot drift apart.
+flow_collector_observability_capacity_receiver_units:
+  - nfcapd-flow-archive.service
+  - akvorado-stack.service
+
 # The Compose project of the analytics path. The guard reads the state of
 # its containers, because a container that is not running is a receiver
 # that does not ingest, whatever the state of its unit is.
@@ -122,6 +133,31 @@ flow_collector_observability_capacity_compose_project: akvorado
 # The archive path has no containers at all, and it must never be judged
 # by the state of the containers of the analytics path.
 flow_collector_observability_capacity_compose_owner: akvorado-stack.service
+
+# The services that the managed Compose project has to carry.
+#
+# **The guard compares the observed containers against this declared
+# set**, and not against the set of the containers that happen to be
+# there. A check that only looks for the *broken* containers cannot see
+# a *missing* one: the eight-container baseline proves that all of them
+# run, and it proves nothing about the case in which one of them is gone
+# while the listener of the path stays bound by another process. The
+# receiver is `degraded` when a service is missing, duplicated or
+# unexpected, and the guard fails closed when the Compose project cannot
+# be read at all.
+#
+# The set is the eight services of the laboratory. The `kafka-ui` of the
+# upstream configuration is in the `disabled` profile and never starts,
+# and it is therefore not a service of the managed project.
+flow_collector_observability_capacity_compose_services:
+  - akvorado-console
+  - akvorado-inlet
+  - akvorado-orchestrator
+  - akvorado-outlet
+  - clickhouse
+  - kafka
+  - redis
+  - traefik
 
 # The Compose files of the managed project. They are the files that the
 # deployment installs, and they are the ones that `docker compose ps`
@@ -152,3 +188,22 @@ flow_collector_observability_capacity_state_dir: /var/lib/flow-capacity-guard
 # deployment does not know the UUID, and the guard then checks the mount
 # point alone.
 flow_collector_observability_capacity_expected_filesystem_uuid: ""
+
+# The **startup preflight** of the receivers.
+#
+# The preflight is the read-only gate that every receiver consults when
+# it starts. It verifies the identity of the filesystem, the presence of
+# the mount and the free-space policy, and it refuses the start when the
+# ingestion must not run.
+#
+# The preflight and the guard **share their policy**: both of them read
+# the same mount point, the same thresholds and the same UUID, so that
+# the two halves of the protection cannot disagree.
+#
+# The preflight and the guard do **not** share their lifecycle. The
+# preflight is a program that a receiver runs as its `ExecStartPre=`, and
+# the guard is a recurring `oneshot` that the timer activates every
+# minute. A receiver that was `BindsTo=` the guard would be stopped by
+# systemd every time the guard completed, and the review of ACT-04 found
+# exactly that conflict.
+flow_collector_observability_capacity_preflight_program: /usr/local/sbin/flow-startup-preflight

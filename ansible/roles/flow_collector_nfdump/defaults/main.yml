@@ -84,3 +84,39 @@ flow_collector_nfdump_unit_template: nfcapd-flow-archive.service.j2
 # The timer that runs the retention cleanup.
 flow_collector_nfdump_expire_timer_name: nfcapd-flow-archive-expire.timer
 flow_collector_nfdump_expire_service_name: nfcapd-flow-archive-expire.service
+
+# The **startup preflight** that gates the archive path.
+#
+# The preflight is a shared, read-only program: it verifies the identity
+# of the data filesystem, the presence of the mount and the free-space
+# policy, and the receiver may only start when it allows it.
+#
+# **The policy is declared here, in the role that owns the receiver.**
+# The mount point and the UUID of the filesystem come from the group
+# variables of the laboratory, and the thresholds are the ones of the
+# capacity protection. The declaration is **repeated** in the role that
+# owns the capacity protection, and the repetition is a deliberate
+# choice: the receiver unit stays readable from its own role, and the
+# repository resolves the references of a role against the scope of that
+# role alone.
+#
+# The preflight and the guard share their policy, and they do **not**
+# share their lifecycle: the preflight is a gate that the receiver
+# consults when it starts, and the guard is the recurring controller that
+# reconciles the receivers after the boot.
+
+# The program of the preflight. It is installed by the role that owns
+# the capacity protection.
+flow_collector_nfdump_capacity_preflight_program: /usr/local/sbin/flow-startup-preflight
+
+# The mount point of the data filesystem.
+flow_collector_nfdump_capacity_preflight_mount_point: "{{ flow_collector_data_root }}"
+
+# The UUID of the filesystem that the mount point has to carry.
+flow_collector_nfdump_capacity_preflight_expected_filesystem_uuid: "{{ flow_collector_data_disk_uuid }}"
+
+# The utilization at which the ingestion is suspended.
+flow_collector_nfdump_capacity_preflight_suspend_percent: 85
+
+# The free space below which the ingestion is suspended.
+flow_collector_nfdump_capacity_preflight_minimum_free_bytes: 10737418240

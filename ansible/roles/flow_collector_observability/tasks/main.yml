@@ -2,12 +2,25 @@
 # The capacity protection and the observability of the NetFlow laboratory
 # collector.
 #
-# The role installs the capacity guard, its systemd units and the timer that
-# runs it, and it installs the metrics collection that observes the disk
-# consumers of the laboratory separately.
+# The role installs the **startup preflight** of the receivers, the
+# capacity guard, its systemd units and the timer that runs it, and it
+# installs the metrics collection that observes the disk consumers of the
+# laboratory separately.
 #
 # The role is mutating and therefore begins with the authoritative preflight
 # of the current run.
+#
+# **The role is the installation phase, and not the verification phase.**
+# It runs **before** the roles that install the receiver units, because
+# the `ExecStartPre=` of a receiver refers to the program that this role
+# installs, and a unit that refers to a program that does not exist yet
+# cannot start.
+#
+# The verification of the **effective** startup gate of the receivers
+# therefore lives in `tasks/verify_receivers.yml`, and the playbook
+# includes it after the receiver units are installed. A verification
+# inside this role would read the units of the **previous** deployment,
+# and it would fail on a collector that carries the units of ACT-03.
 
 - name: Require the authoritative preflight of the current run
   ansible.builtin.include_tasks:
@@ -24,6 +37,23 @@
   # The state of the guard lives **outside** the monitored data
   # filesystem. A state file on the data disk would be lost exactly when
   # it is needed most: when the data filesystem is missing or full.
+  tags: [observability]
+
+- name: Install the startup preflight of the receivers
+  ansible.builtin.copy:
+    src: flow_startup_preflight.py
+    dest: /usr/local/sbin/flow-startup-preflight
+    owner: root
+    group: root
+    mode: "0755"
+  # The preflight is the **startup gate** of the receivers, and the
+  # recurring guard is the **reconciler**. They are two different
+  # programs, because they are two different responsibilities.
+  #
+  # The role installs the preflight **before** the roles that install the
+  # receiver units: the `ExecStartPre=` of a receiver refers to this
+  # program, and a unit that refers to a program that does not exist yet
+  # cannot start.
   tags: [observability]
 
 - name: Install the capacity guard
@@ -108,6 +138,8 @@
       systemctl show
       --property=ExecStart
       --property=ExecCondition
+      --property=Type
+      --property=RemainAfterExit
       {{ flow_collector_observability_capacity_service_name }}
   changed_when: false
   check_mode: false
@@ -141,30 +173,73 @@
       start at all.
   tags: [observability]
 
-- name: Assert that the identity of the data filesystem is checked at startup
+- name: Assert that the effective command line carries the expected services
   ansible.builtin.assert:
     that:
       - >-
         flow_collector_observability_capacity_execstart.stdout
-        | default('') is search('ExecCondition')
-      # The command substitution has to be inside the shell. A `$(...)`
-      # that is written outside of it is passed to the program as a
-      # literal argument, and the check then compares the literal string
-      # with the UUID and always fails. The check was written that way
-      # first, and it failed on the live collector.
+        | default('') is search('--expected-service')
       - >-
-        '/bin/sh' in
+        item in
         (flow_collector_observability_capacity_execstart.stdout | default(''))
     fail_msg: >-
-      The unit {{ flow_collector_observability_capacity_service_name }} does
-      not check the identity of the data filesystem before it runs, or it
-      performs the check outside of a shell. The observed command line:
+      The effective command line of
+      {{ flow_collector_observability_capacity_service_name }} does not carry
+      the expected services of the managed Compose project. The observed
+      command line:
       {{ flow_collector_observability_capacity_execstart.stdout | default('') }}.
-      The ingestion would then be permitted on a filesystem that is not the
-      declared one, until the first invocation of the timer notices it.
-  # The check is only required when the deployment knows the UUID of the
-  # data filesystem. Without it, the guard has nothing to compare against.
-  when: flow_collector_observability_capacity_expected_filesystem_uuid | length > 0
+      The guard would then compare the observed containers against an empty
+      set, and a **missing** container would be invisible to it.
+  loop: "{{ flow_collector_observability_capacity_compose_services }}"
+  loop_control:
+    label: "{{ item }}"
+  tags: [observability]
+
+- name: Assert that the guard is transient
+  ansible.builtin.assert:
+    that:
+      # The guard is a recurring controller that the timer activates every
+      # minute. A `RemainAfterExit=yes` would make it stay active forever,
+      # and systemd documents that a timer "does not restart" an active
+      # unit: the guard would then run exactly once, ever.
+      #
+      # **The assertion is made on the value, and not on the name of the
+      # property.** `systemctl show` reports the **effective** properties
+      # of a unit, and not only the directives that the unit file
+      # carries: systemd documents that "the properties shown by the
+      # command are generally more low-level, normalized versions of the
+      # original configuration settings and expose runtime state in
+      # addition to configuration". A transient guard therefore answers
+      # `RemainAfterExit=no`, and an assertion on the *name* of the
+      # property would reject a correctly configured guard.
+      - >-
+        'RemainAfterExit=no' in
+        (flow_collector_observability_capacity_execstart.stdout_lines | default([]))
+      # The guard is a `oneshot`, and it is not persistent.
+      - >-
+        'Type=oneshot' in
+        (flow_collector_observability_capacity_execstart.stdout_lines | default([]))
+      # The guard is a recurring controller, and not a startup gate.
+      #
+      # **The effective list of the property is empty.** The assertion
+      # reads the value that the systemd manager reports, and not the
+      # text of the unit file: a drop-in that adds an `ExecCondition=`
+      # would not be visible in the unit file, and it would skip the
+      # guard without failing it. systemd documents that "when an
+      # `ExecCondition=` command exits with exit code 1 through 254
+      # (inclusive), the remaining commands are skipped and the unit is
+      # not marked as failed".
+      - >-
+        (flow_collector_observability_capacity_execstart.stdout_lines
+         | default([]) | select('match', '^ExecCondition=') | list | length) == 0
+    fail_msg: >-
+      The unit {{ flow_collector_observability_capacity_service_name }} is not
+      a transient `oneshot`. The guard is a recurring controller that the
+      timer activates every minute, and systemd does not restart an active
+      unit: a persistent guard would run once and then never again, and an
+      `ExecCondition=` would skip the unit instead of running it. The
+      observed properties:
+      {{ flow_collector_observability_capacity_execstart.stdout | default('') }}.
   tags: [observability]
 
 - name: Execute the guard of the capacity guard through the systemd manager
@@ -202,6 +277,9 @@
       --compose-file {{ file }}
       {% endfor %}
       --compose-project {{ flow_collector_observability_capacity_compose_project }}
+      {% for service in flow_collector_observability_capacity_compose_services %}
+      --expected-service {{ service }}
+      {% endfor %}
       {% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}
       --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }}
       {% endif %}
