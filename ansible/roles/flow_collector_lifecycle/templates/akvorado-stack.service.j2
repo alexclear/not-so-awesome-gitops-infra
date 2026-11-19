@@ -1,0 +1,110 @@
+[Unit]
+Description=Akvorado analytics path of the NetFlow laboratory collector
+Documentation=https://github.com/akvorado/akvorado
+# The unit owns the lifecycle of the whole Compose project. It exists so
+# that the lifecycle of the analytics path is **authoritative**: the
+# capacity guard stops this unit to suspend the ingestion, the reboot
+# starts this unit, and nothing else starts the stack.
+#
+# The stack writes its persistent data onto the dedicated data disk, so
+# the unit declares the same mount dependency that the archive path
+# declares:
+#
+#   RequiresMountsFor=      pulls the mount unit in and orders the unit
+#                           after it;
+#   AssertPathIsMountPoint= refuses the start when the path is an
+#                           ordinary directory, so a missing mount is a
+#                           *visible startup failure* and not a silent
+#                           fallback to the root filesystem.
+#
+# The analytics path must never be written onto the operating system
+# filesystem.
+RequiresMountsFor={{ flow_collector_lifecycle_data_root }}
+AssertPathIsMountPoint={{ flow_collector_lifecycle_data_root }}
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+# The unit runs the Compose project and **stays active** while the
+# containers run.
+#
+# `docker compose up --detach` returns as soon as the containers are
+# created, so a unit of the type `exec` would see its process exit
+# immediately and systemd would run the `ExecStop` of the unit right away
+# — the unit would stop the containers that it had just started. The
+# unit is therefore a `oneshot` that *remains active* after it has
+# succeeded: it is active exactly while the stack is up, and it is
+# inactive exactly while the stack is down.
+#
+# The start does **not** use `--wait`. The `--wait` option waits for
+# the health checks of every service of the project, and it waits for
+# them even when the container of a service is stopped — the health
+# check of a container that is not running never succeeds. ACT-
+# NETFLOW-LAB-03 observed exactly that on the live collector: the start
+# of the unit never finished, because three containers of the stack had
+# been stopped on purpose before.
+#
+# The health of the stack is verified by the role that deploys it, which
+# reads the state of every container and of the NetFlow listener after
+# the start.
+#
+# The `ExecStop` of the unit stops the Compose project. The containers
+# are stopped gracefully, so the outlet flushes its state and the
+# ClickHouse and the Kafka close their segments.
+Type=oneshot
+RemainAfterExit=true
+WorkingDirectory={{ flow_collector_lifecycle_compose_root }}
+Environment=COMPOSE_PROJECT_NAME={{ flow_collector_lifecycle_compose_project }}
+ExecStart=/usr/bin/docker compose \
+{% for file in flow_collector_lifecycle_compose_files %}    --file {{ file }} \
+{% endfor %}    up --detach --remove-orphans
+ExecStop=/usr/bin/docker compose \
+{% for file in flow_collector_lifecycle_compose_files %}    --file {{ file }} \
+{% endfor %}    stop --timeout {{ flow_collector_lifecycle_stop_timeout_seconds }}
+TimeoutStartSec={{ flow_collector_lifecycle_start_timeout_seconds }}
+TimeoutStopSec={{ flow_collector_lifecycle_stop_timeout_seconds }}
+# The unit is stopped on purpose by the capacity guard, and the stop
+# interrupts the `docker compose` command of the `ExecStart`. The command
+# then exits with the status 130, which is the status of an interrupt.
+#
+# The status is a *success* of the unit: the unit has been stopped, and
+# that is what the stop asked for. Without this, every deliberate stop
+# of the unit left it in the state `failed`, and a failed unit that is
+# *enabled* is a unit that the operator has to read about.
+SuccessExitStatus=0 130
+# The unit does **not** restart itself.
+#
+# `Restart=on-failure` would defeat the capacity guard: a stop of the
+# unit is a *deliberate* stop, and a unit that restarts itself comes
+# back up a moment later and collects the data that the guard wanted to
+# stop. ACT-NETFLOW-LAB-03 observed exactly that on the live collector:
+# the unit was stopped, it restarted itself, and the guard found it
+# active again.
+#
+# The lifecycle of the stack is therefore owned by the **guard**, which
+# verifies the state of every receiver on every run, and by the unit
+# being *enabled*, which starts it after a reboot.
+Restart=no
+# The stop of the unit has to complete: the `ExecStop` of the unit stops
+# the Compose project, and the containers are stopped gracefully, so
+# that the outlet flushes its state and the ClickHouse and the Kafka
+# close their segments.
+KillMode=mixed
+FinalKillSignal=SIGKILL
+SendSIGKILL=yes
+# The unit drives the Docker client and writes into the Compose project
+# directory on the data disk.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ flow_collector_lifecycle_data_root }}
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

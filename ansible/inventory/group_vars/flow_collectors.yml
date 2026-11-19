@@ -46,6 +46,26 @@ flow_collector_storage_disk_mount_point: /srv/flow-data
 # the same reason: the device name is not a stable identity.
 flow_collector_storage_disk_mount_by_uuid: true
 
+# The UUID of the filesystem that the data disk carries.
+#
+# The value was read from the live collector on 2026-11-19:
+#
+#   $ findmnt --noheadings --output UUID --target /srv/flow-data
+#   2d07393e-db98-4678-b976-21f76cf28bf4
+#
+# The capacity guard verifies this identity before it takes a decision,
+# so that a directory that exists but that is not a mount point — the
+# operating system filesystem underneath a missing data disk — is refused.
+flow_collector_data_disk_uuid: 2d07393e-db98-4678-b976-21f76cf28bf4
+
+# --- The capacity guard ----------------------------------------------------
+#
+# The guard watches the data filesystem and suspends the ingestion when
+# the filesystem cannot take the data any more. It verifies the identity
+# of the filesystem against the UUID above, so that a missing data disk is
+# refused instead of being written onto the operating system filesystem.
+flow_collector_observability_capacity_expected_filesystem_uuid: "{{ flow_collector_data_disk_uuid }}"
+
 # --- The data directories of the future stack -----------------------------
 #
 # These directories are created by this ACT so that the storage layout is

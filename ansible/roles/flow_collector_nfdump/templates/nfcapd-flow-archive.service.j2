@@ -34,8 +34,29 @@ ExecStart=/usr/bin/nfcapd -D \
     -I {{ flow_collector_nfdump_ident }} \
     -B {{ flow_collector_nfdump_socket_buffer_bytes }} \
     -P /run/nfcapd/nfcapd.pid
-Restart=on-failure
-RestartSec=10
+# The unit does **not** restart itself.
+#
+# `Restart=on-failure` would defeat the capacity guard: a stop of the
+# unit is a *deliberate* stop, and a unit that restarts itself comes
+# back up a moment later and collects the data that the guard wanted to
+# stop. The lifecycle of the archive path is therefore owned by the
+# **guard**, which verifies the state of every receiver on every run,
+# and by the unit being *enabled*, which starts it after a reboot.
+Restart=no
+# `nfcapd -D` forks a *privsep launcher* that does not answer SIGTERM.
+# The unit therefore declares a short stop timeout and lets systemd
+# escalate to SIGKILL, so that the stop of the receiver **completes**.
+#
+# This matters for the capacity guard: a stop that never completes hangs
+# the guard, and a hung guard never suspends the second receiver. ACT-
+# NETFLOW-LAB-03 found the guard blocked in exactly that way on the live
+# collector, with the unit stuck in `deactivating (stop-sigterm)` and
+# the analytics path still running.
+TimeoutStopSec=20
+KillMode=mixed
+KillSignal=SIGTERM
+FinalKillSignal=SIGKILL
+SendSIGKILL=yes
 # The receiver needs to bind an unprivileged port and nothing else.
 NoNewPrivileges=true
 PrivateTmp=true

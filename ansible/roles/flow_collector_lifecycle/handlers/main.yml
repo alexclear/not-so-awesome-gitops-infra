@@ -1,0 +1,19 @@
+---
+# The handlers of the lifecycle control.
+#
+# A changed unit file is applied by restarting the unit. The restart
+# adopts the running containers again, so it does not interrupt the
+# ingestion: the Compose command of the unit is `up --detach --wait`,
+# and an already running container is adopted rather than recreated.
+
+- name: Restart the lifecycle of the analytics path
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lifecycle_akvorado_unit_name }}"
+    state: restarted
+    daemon_reload: true
+  register: flow_collector_lifecycle_restart
+  # A restart of the unit is not allowed to fail silently. The handler
+  # reports the failure of the restart through the exit status of the
+  # playbook, because a lifecycle unit that cannot be started leaves the
+  # analytics path without an owner.
+  changed_when: true

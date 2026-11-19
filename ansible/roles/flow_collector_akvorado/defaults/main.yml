@@ -214,6 +214,15 @@ flow_collector_akvorado_valkey_gid: 0
 # network and every volume of the deployment.
 flow_collector_akvorado_compose_project: akvorado
 
+# The unit that owns the lifecycle of the analytics path.
+#
+# The unit is installed by the role `flow_collector_lifecycle`, and the
+# role that deploys the analytics path starts the stack *through* it, so
+# that the stack always has an authoritative lifecycle owner. The name is
+# declared here as well, so that the role does not have to reach into
+# the defaults of the role that installs the unit.
+flow_collector_akvorado_lifecycle_unit_name: akvorado-stack.service
+
 
 # The published host ports of the upstream Compose file that the laboratory
 # removes from its baseline.

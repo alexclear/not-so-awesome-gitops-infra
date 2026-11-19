@@ -1,0 +1,72 @@
+---
+# The defaults of the lifecycle control of the NetFlow laboratory collector.
+#
+# ACT-NETFLOW-LAB-02 deployed the Akvorado analytics path with an
+# *imperative* `docker compose up` that ran once during the playbook and
+# left the stack behind with `restart: unless-stopped`. That arrangement
+# had two defects that ACT-NETFLOW-LAB-03 corrects:
+#
+#   * the stack had **no authoritative lifecycle owner**. There was no
+#     systemd unit for it, so the capacity guard could not stop it, the
+#     reboot did not start it in a controlled way, and the container
+#     restart policy of Docker brought the stack back on its own; and
+#   * the stack had **no mount dependency**. The archive path declares
+#     `RequiresMountsFor=` and `AssertPathIsMountPoint=` for the data
+#     filesystem, but the Compose stack declared nothing, so a missing
+#     mount could let the containers write onto the operating system
+#     filesystem.
+#
+# This role closes both gaps. It installs one systemd unit that owns the
+# whole Compose project, and it declares the same mount dependency that
+# the archive path already declares.
+
+# The unit that owns the lifecycle of the analytics path.
+#
+# The name is the one that the capacity guard of ACT-NETFLOW-LAB-02
+# already referenced, so the guard and the lifecycle agree on a single
+# identity instead of the guard naming a unit that does not exist.
+flow_collector_lifecycle_akvorado_unit_name: akvorado-stack.service
+
+# The unit that owns the lifecycle of the archive path. The archive path
+# installs its own unit; this role only declares the identity here, so
+# that the capacity guard reads one list of receivers from one place.
+flow_collector_lifecycle_nfdump_unit_name: nfcapd-flow-archive.service
+
+# The units that the capacity guard stops when the ingestion has to be
+# suspended, and that it starts again when the ingestion is released.
+#
+# Both units exist after this role has run, and both of them are checked
+# for their existence before the guard relies on them.
+flow_collector_lifecycle_receiver_units:
+  - nfcapd-flow-archive.service
+  - akvorado-stack.service
+
+# The directory that holds the Compose project of the analytics path. It
+# is the working directory of the unit, and it is on the dedicated data
+# filesystem.
+flow_collector_lifecycle_compose_root: /srv/flow-data/akvorado
+
+# The Compose files of the deployment: the prepared upstream baseline and
+# the override of the laboratory.
+flow_collector_lifecycle_compose_files:
+  - /srv/flow-data/akvorado/docker-compose.yml
+  - /srv/flow-data/akvorado/docker-compose-lab.yml
+
+# The name of the Compose project. It is the prefix of every container,
+# every network and every volume of the stack.
+flow_collector_lifecycle_compose_project: akvorado
+
+# The mount point of the dedicated data filesystem. The unit declares a
+# hard dependency on it, so the analytics path can never write onto the
+# operating system filesystem.
+flow_collector_lifecycle_data_root: /srv/flow-data
+
+# The maximum time that the unit waits for the containers to stop. The
+# outlet of the stack needs a grace period, because it flushes its state
+# on the way out.
+flow_collector_lifecycle_stop_timeout_seconds: 60
+
+# The maximum time that the unit waits for the containers to start. The
+# containers have health checks, so a start that never becomes healthy is
+# a visible failure and not a silent degradation.
+flow_collector_lifecycle_start_timeout_seconds: 300

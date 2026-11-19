@@ -30,6 +30,16 @@ flow_collector_nfdump_package: nfdump
 # NetFlow port and it is independent of the analytics path.
 flow_collector_nfdump_port: 9995
 
+# The port that the analytics path listens on.
+#
+# The Ubuntu package of nfdump ships an instance of `nfcapd` that
+# listens on this port and that writes its archive onto the operating
+# system filesystem. The role stops that instance and proves that it
+# does not listen any more. The port is declared here, in the role that
+# checks for it, so that the role does not have to reach into the
+# defaults of the role that owns the analytics path.
+flow_collector_nfdump_analytics_port: 2055
+
 # The directory that holds the archive, on the dedicated data disk.
 flow_collector_nfdump_directory: /srv/flow-data/nfcapd
 

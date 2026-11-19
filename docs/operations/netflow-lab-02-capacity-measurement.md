@@ -240,8 +240,18 @@ filesystem:
 | the mount is missing | the ingestion is suspended, exit status 3 | yes |
 
 The suspension stops the **receivers**, not the exporters. The exporters
-keep sending, so the receivers catch up when the suspension is lifted, and
-nothing is lost while the filesystem is full.
+keep sending, so the ingestion resumes by itself when the suspension is
+lifted.
+
+> **Corrected by ACT-NETFLOW-LAB-03.** The sentence above claimed that
+> the receivers "catch up" and that "nothing is lost while the
+> filesystem is full". That is **wrong** for this pipeline: NetFlow v9
+> is carried over UDP, and a datagram that reaches a host whose
+> listener is not running is discarded by the network stack. There is no
+> buffer that holds it and replays it later. A suspension therefore
+> causes a **loss of telemetry**, and the duration of the suspension is
+> the size of the gap in the archive. The guard now reports the loss
+> instead of promising a catch-up.
 
 **The guard never deletes anything.** It does not truncate an archive, it
 does not remove a file that is newer than the retention target, and it

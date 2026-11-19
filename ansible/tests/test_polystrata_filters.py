@@ -119,6 +119,14 @@ JINJA_KEYWORDS = {
     "random",
     "str",
     "float",
+    # The Ansible builtins that a template expression may use. They are
+    # functions and keywords of the templating engine, and not variable
+    # references.
+    "lookup",
+    "quote",
+    "reject",
+    "rejectattr",
+    "role_path",
     "set_fact",
     "qemu",
     "guest",

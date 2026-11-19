@@ -14,6 +14,18 @@
     file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
   tags: [always]
 
+- name: Create the directory of the state of the capacity guard
+  ansible.builtin.file:
+    path: "{{ flow_collector_observability_capacity_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  # The state of the guard lives **outside** the monitored data
+  # filesystem. A state file on the data disk would be lost exactly when
+  # it is needed most: when the data filesystem is missing or full.
+  tags: [observability]
+
 - name: Install the capacity guard
   ansible.builtin.copy:
     src: flow_capacity_guard.py
@@ -67,19 +79,34 @@
       --suspend-percent {{ flow_collector_observability_capacity_suspend_percent }}
       --minimum-free-bytes {{ flow_collector_observability_capacity_minimum_free_bytes }}
       --state-file {{ flow_collector_observability_capacity_state_file }}
+      {% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}
+      --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }}
+      {% endif %}
       --dry-run
   changed_when: false
   check_mode: false
   register: flow_collector_observability_capacity_dry_run
+  # The dry run reports the decision of the guard. The status 3 is the
+  # status of a missing data filesystem, and it is a *visible* condition
+  # and not a failure of the deployment: the guard has done its job when
+  # it reports that the filesystem is absent.
+  failed_when: false
+  tags: [observability]
+
+- name: Report the decision of the capacity guard
+  ansible.builtin.debug:
+    msg: >-
+      The capacity guard reports: {{ flow_collector_observability_capacity_dry_run.stdout
+      | default('') | trim }} (exit status
+      {{ flow_collector_observability_capacity_dry_run.rc | default(0) }})
+  changed_when: false
+  check_mode: false
   tags: [observability]
 
 - name: Read the disk usage of the consumers of the data disk
   ansible.builtin.command:
     cmd: "du -sb {{ item }}"
-  loop:
-    - "{{ flow_collector_nfdump_directory }}"
-    - "{{ flow_collector_akvorado_kafka_dir }}"
-    - "{{ flow_collector_akvorado_clickhouse_dir }}"
+  loop: "{{ flow_collector_observability_capacity_consumer_directories }}"
   changed_when: false
   check_mode: false
   register: flow_collector_observability_capacity_consumers

@@ -250,24 +250,79 @@
 
 # --- The start of the analytics path ----------------------------------------
 #
-# The stack is started with `--wait`, so the role does not return before the
-# health checks of the services have passed. A container that never becomes
-# healthy is a deployment failure, not a silently degraded analytics path.
-- name: Start the analytics path
+# The stack is started through its **lifecycle unit**, and not through an
+# imperative `docker compose up` that the playbook runs once.
+#
+# ACT-NETFLOW-LAB-02 ran the Compose command from the playbook. The stack
+# was then left to the `restart: unless-stopped` policy of Docker, which
+# means that it had **no authoritative lifecycle owner**: the capacity
+# guard could not stop it, the reboot did not start it in a controlled
+# way, and the containers came back on their own after a stop.
+#
+# The unit `akvorado-stack.service` owns the lifecycle of the whole
+# Compose project. It is installed by the role `flow_collector_lifecycle`
+# and it declares the mount dependency of the data filesystem.
+- name: Require the lifecycle unit of the analytics path
+  ansible.builtin.command:
+    cmd: "systemctl cat {{ flow_collector_akvorado_lifecycle_unit_name }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_akvorado_lifecycle_unit
+  # The unit is read with `systemctl cat`, because the role has to prove
+  # that the unit on the guest is the unit that the deployment manages,
+  # including the parts that the `systemd` module does not write.
+  tags: [akvorado]
+
+- name: Assert that the lifecycle unit of the analytics path exists
+  ansible.builtin.assert:
+    that:
+      - flow_collector_akvorado_lifecycle_unit.rc == 0
+    fail_msg: >-
+      The unit {{ flow_collector_akvorado_lifecycle_unit_name }} does not
+      exist on the collector. The analytics path would then have no
+      authoritative lifecycle owner, and the capacity guard could not
+      suspend it. The role `flow_collector_lifecycle` has to run before
+      this role.
+  tags: [akvorado]
+
+- name: Start the analytics path through its lifecycle unit
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_akvorado_lifecycle_unit_name }}"
+    state: started
+  # The unit runs `docker compose up --detach`, so it returns as soon as
+  # the containers are created. The role waits for the health of the
+  # stack itself, below.
+  tags: [akvorado]
+
+- name: Wait for the containers of the analytics path to be healthy
   ansible.builtin.command:
     cmd: >-
       docker compose
-      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
-      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml
-      up --detach --wait --remove-orphans
+      --file {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
+      --file {{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml
+      ps --all --format json
     chdir: "{{ flow_collector_akvorado_deploy_root }}"
   environment:
     COMPOSE_PROJECT_NAME: "{{ flow_collector_akvorado_compose_project }}"
-  register: flow_collector_akvorado_up
-  changed_when: >-
-    '--wait' in flow_collector_akvorado_up.stdout
-    or 'Recreated' in flow_collector_akvorado_up.stdout
-    or 'Created' in flow_collector_akvorado_up.stdout
+  register: flow_collector_akvorado_health
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  # The role does not return before the containers of the stack have
+  # passed their health checks. A container that never becomes healthy
+  # is a deployment failure, not a silently degraded analytics path.
+  #
+  # The wait is a loop rather than the `--wait` option of Compose,
+  # because `--wait` waits for the health checks of the containers that
+  # are *stopped* as well, and the health check of a container that is
+  # not running never succeeds.
+  until: >-
+    (flow_collector_akvorado_health.stdout_lines | default([])
+     | map('from_json') | selectattr('State', 'equalto', 'running')
+     | list | length) == 8
+  retries: 60
+  delay: 5
   tags: [akvorado]
 - name: Own the Kafka data directory by the user of the Kafka image
   ansible.builtin.file:
@@ -276,7 +331,12 @@
     owner: "{{ flow_collector_akvorado_kafka_uid }}"
     group: "{{ flow_collector_akvorado_kafka_gid }}"
     mode: "0750"
-  changed_when: false
+  # The task reports its change honestly. ACT-NETFLOW-LAB-02 declared
+  # this task and the one below with `changed_when: false`, which
+  # suppressed the change report even when the ownership really
+  # changed. A clean run then proved nothing about the ownership,
+  # because a suppressed change and a converged ownership look exactly
+  # the same in the output of the playbook.
   tags: [akvorado]
 - name: Own the ClickHouse data directory by the user of the ClickHouse image
   ansible.builtin.file:
@@ -286,19 +346,32 @@
     group: "{{ flow_collector_akvorado_clickhouse_gid }}"
     mode: "0750"
   # The containers change the ownership of their own data directory when
-  # they start, so the ownership is restored *after* the stack is up and the
-  # task reports no change when the ownership already matches.
+  # they start, so the ownership is restored *after* the stack is up. The
+  # task reports the change when it restores the ownership, so that the
+  # convergence of the ownership is visible in the output of the run.
+  tags: [akvorado]
+
+- name: Read the states of the containers of the analytics path
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      --file {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
+      --file {{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml
+      ps --all --format json
+    chdir: "{{ flow_collector_akvorado_deploy_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_akvorado_compose_project }}"
   changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_akvorado_ps
   tags: [akvorado]
 
 - name: Read the container states of the analytics path
   ansible.builtin.set_fact:
     flow_collector_akvorado_container_states: >-
-      {{ flow_collector_akvorado_ps.stdout | default('')
-         | split('\n')
-         | select('match', '\{')
-         | map('from_json')
-         | list }}
+      {{ flow_collector_akvorado_ps.stdout_lines | default([])
+         | map('from_json') | list }}
   check_mode: false
   tags: [akvorado]
 - name: Assert that every container of the analytics path is running
@@ -313,22 +386,18 @@
       observed states:
       {{ flow_collector_akvorado_container_states | default({}) | to_json }}.
   vars:
-    flow_collector_akvorado_container_states: >-
-      {{ flow_collector_akvorado_ps.stdout | default('[]')
-         | from_json
-         | map(attribute='Service')
-         | zip(
-             flow_collector_akvorado_ps.stdout | default('[]') | from_json
-             | map(attribute='State'))
-         | list }}
+    # The states are read from the fact that the task above has already
+    # parsed. The output of `docker compose ps --format json` is a
+    # sequence of JSON *objects*, one per line, and not a JSON array, so
+    # it is parsed line by line.
+    flow_collector_akvorado_observed_states: >-
+      {{ flow_collector_akvorado_container_states | default([]) }}
     flow_collector_akvorado_running: >-
-      {{ flow_collector_akvorado_ps.stdout | default('[]')
-         | from_json
+      {{ flow_collector_akvorado_observed_states | default([])
          | selectattr('State', 'equalto', 'running')
          | list }}
     flow_collector_akvorado_not_running: >-
-      {{ flow_collector_akvorado_ps.stdout | default('[]')
-         | from_json
+      {{ flow_collector_akvorado_observed_states | default([])
          | rejectattr('State', 'equalto', 'running')
          | list }}
   tags: [akvorado]

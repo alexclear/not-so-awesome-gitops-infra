@@ -6,4 +6,11 @@
     name: "{{ flow_collector_observability_capacity_timer_name }}"
     state: restarted
     daemon_reload: true
-  failed_when: false
+  # The restart of the guard is **not** allowed to fail silently.
+  # ACT-NETFLOW-LAB-02 declared this handler with `failed_when: false`,
+  # which hid a failure of the restart behind a green playbook. The
+  # handler reports the failure through the exit status of the run,
+  # because a capacity guard that cannot be restarted is a guard that
+  # does not guard.
+  register: flow_collector_observability_capacity_restart
+  changed_when: true

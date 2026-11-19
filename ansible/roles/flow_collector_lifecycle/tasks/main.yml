@@ -1,0 +1,137 @@
+---
+# The lifecycle control of the NetFlow laboratory collector.
+#
+# The role gives the two collection paths an **authoritative** lifecycle
+# owner. Before this role, the analytics path was started imperatively
+# with `docker compose up` during the deployment and was then left to the
+# `restart: unless-stopped` policy of Docker. That arrangement had two
+# defects that ACT-NETFLOW-LAB-03 corrects:
+#
+#   * the capacity guard named `akvorado-stack.service` as a receiver to
+#     stop, and **no such unit existed**. On the live collector,
+#     `systemctl stop akvorado-stack.service` fails with "Unit not
+#     loaded" (exit status 5), so the guard suspended the archive path
+#     and left the whole analytics path running;
+#   * the stack had **no mount dependency**, so a missing data mount
+#     could let the containers write onto the operating system
+#     filesystem.
+#
+# The role installs the unit that owns the Compose project, and it makes
+# the role that deploys the stack use that unit instead of running the
+# Compose command itself.
+#
+# The role is mutating and therefore begins with the authoritative
+# preflight of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Read the state of the Compose project of the analytics path
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      --file {{ flow_collector_lifecycle_compose_files[0] }}
+      --file {{ flow_collector_lifecycle_compose_files[1] }}
+      ps --all --format json
+    chdir: "{{ flow_collector_lifecycle_compose_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_lifecycle_compose_project }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lifecycle_compose_ps
+  tags: [lifecycle]
+
+- name: Install the unit that owns the lifecycle of the analytics path
+  ansible.builtin.template:
+    src: akvorado-stack.service.j2
+    dest: "/etc/systemd/system/{{ flow_collector_lifecycle_akvorado_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the lifecycle of the analytics path
+  tags: [lifecycle]
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd:
+    daemon_reload: true
+  tags: [lifecycle]
+
+- name: Enable the unit that owns the lifecycle of the analytics path
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lifecycle_akvorado_unit_name }}"
+    enabled: true
+    # The unit is **not** started here. The stack that the deployment
+    # role started imperatively is still running, and starting the unit
+    # on top of it would fight over the same containers. The migration
+    # below adopts the running stack into the unit.
+  tags: [lifecycle]
+
+- name: Read the running state of the unit that owns the analytics path
+  ansible.builtin.command:
+    cmd: "systemctl is-active {{ flow_collector_lifecycle_akvorado_unit_name }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lifecycle_unit_active
+  tags: [lifecycle]
+
+- name: Adopt the running analytics path into its lifecycle unit
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lifecycle_akvorado_unit_name }}"
+    state: started
+  # The unit runs `docker compose up --detach --wait`, which adopts the
+  # containers that are already running instead of recreating them, so
+  # the adoption does not interrupt the ingestion. The unit becomes the
+  # owner of the stack from this moment on.
+  when: flow_collector_lifecycle_unit_active.stdout | trim != 'active'
+  register: flow_collector_lifecycle_started
+  tags: [lifecycle]
+
+- name: Read the state of the unit after the adoption
+  ansible.builtin.command:
+    cmd: "systemctl is-active {{ flow_collector_lifecycle_akvorado_unit_name }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lifecycle_unit_after
+  tags: [lifecycle]
+
+- name: Assert that the lifecycle unit of the analytics path is active
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lifecycle_unit_after.stdout | trim == 'active'
+    fail_msg: >-
+      The unit {{ flow_collector_lifecycle_akvorado_unit_name }} is not
+      active, so the analytics path has no authoritative lifecycle owner
+      and the capacity guard cannot suspend it. The observed state:
+      {{ flow_collector_lifecycle_unit_after.stdout | default('') | trim }}.
+  tags: [lifecycle]
+
+- name: Read the state of the analytics path after the adoption
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      --file {{ flow_collector_lifecycle_compose_files[0] }}
+      --file {{ flow_collector_lifecycle_compose_files[1] }}
+      ps --all --format json
+    chdir: "{{ flow_collector_lifecycle_compose_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_lifecycle_compose_project }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lifecycle_compose_after
+  tags: [lifecycle]
+
+- name: Record the verified lifecycle of the analytics path
+  ansible.builtin.set_fact:
+    flow_collector_lifecycle_verified:
+      unit: "{{ flow_collector_lifecycle_akvorado_unit_name }}"
+      compose_project: "{{ flow_collector_lifecycle_compose_project }}"
+      data_root: "{{ flow_collector_lifecycle_data_root }}"
+      receivers: "{{ flow_collector_lifecycle_receiver_units }}"
+  check_mode: false
+  tags: [lifecycle]

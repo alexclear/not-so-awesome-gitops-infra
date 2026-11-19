@@ -14,10 +14,14 @@
 #      here: they are the bootstrap of the collector and they already ran in
 #      ACT-NETFLOW-LAB-01. The stack requires that the data filesystem is
 #      mounted, and the preflight proves that it is.
-#   3. `flow_collector_nfdump` installs the independent archive path.
-#   4. `flow_collector_akvorado` installs the analytics path.
-#   5. `flow_collector_security` installs the firewall policy.
-#   6. `flow_collector_observability` installs the capacity guard.
+#   3. `flow_collector_lifecycle` installs the unit that owns the
+#      lifecycle of the analytics path. The role runs **before** the roles
+#      that deploy the two collection paths, because the analytics path
+#      needs its unit in order to be started through it.
+#   4. `flow_collector_nfdump` installs the independent archive path.
+#   5. `flow_collector_akvorado` installs the analytics path.
+#   6. `flow_collector_security` installs the firewall policy.
+#   7. `flow_collector_observability` installs the capacity guard.
 #
 # Every mutating role begins with the gate that requires the authoritative
 # preflight result of the current run, so the preflight cannot be bypassed.
@@ -29,6 +33,7 @@
   any_errors_fatal: true
   roles:
     - role: flow_collector_preflight
+    - role: flow_collector_lifecycle
     - role: flow_collector_nfdump
     - role: flow_collector_akvorado
     - role: flow_collector_security

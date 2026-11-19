@@ -1,20 +1,20 @@
 ---
 # The handlers of the analytics path.
 #
-# A changed configuration of the analytics path is applied by recreating the
-# containers of the stack. The recreation is deliberate: the configuration of
+# A changed configuration of the analytics path is applied by recreating
+# the containers of the stack. The recreation is deliberate: the configuration of
 # Akvorado is read once at the start of a process, so a running container
 # does not notice a changed file.
+#
+# The restart goes through the **lifecycle unit** of the stack, so that the
+# unit stays the authoritative owner of the analytics path. A handler that
+# ran `docker compose up` on its own would leave the stack running without
+# its owner, which is the arrangement that ACT-NETFLOW-LAB-02 corrected.
 
 - name: Restart the analytics path
-  ansible.builtin.command:
-    cmd: >-
-      docker compose
-      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose.yml
-      -f {{ flow_collector_akvorado_deploy_root }}/docker-compose-lab.yml
-      up --detach --wait --remove-orphans
-    chdir: "{{ flow_collector_akvorado_deploy_root }}"
-  environment:
-    COMPOSE_PROJECT_NAME: "{{ flow_collector_akvorado_compose_project }}"
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_akvorado_lifecycle_unit_name }}"
+    state: restarted
+    daemon_reload: true
   register: flow_collector_akvorado_restart
   changed_when: true

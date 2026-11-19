@@ -57,6 +57,7 @@ a `latest` tag.
 ```sh
 # On the collector
 systemctl is-active nfcapd-flow-archive.service        # the archive path
+systemctl is-active akvorado-stack.service              # the analytics path
 systemctl is-active flow-collector-capacity.timer        # the capacity guard
 docker compose -f /srv/flow-data/akvorado/docker-compose.yml \
                 -f /srv/flow-data/akvorado/docker-compose-lab.yml ps
@@ -67,6 +68,12 @@ The two listeners that must be bound are `0.0.0.0:9995/udp` (the archive)
 and `0.0.0.0:2055/udp` (the analytics). The ports `4739`, `6343` and
 `8081` **must not** be bound: the upstream Compose file publishes them,
 and the baseline of the laboratory removes those publications.
+
+Both collection paths are owned by a **systemd unit**, and the capacity
+guard stops and starts those units. The unit of the analytics path is
+`akvorado-stack.service`; it was installed by ACT-NETFLOW-LAB-03 and it
+declares the same dependency on the data filesystem that the archive
+path declares.
 
 ### 2.2 The health of the exporters
 
@@ -137,17 +144,51 @@ The unit `flow-collector-capacity.timer` runs
 | 85 %, or less than 10 GiB free | the **pilot ingestion is suspended** |
 | the data mount is missing | the ingestion is suspended, exit status 3 |
 
-The state of the last decision is recorded in
-`/srv/flow-data/.capacity-state`.
+**The suspension stops the receivers, and it causes data loss.**
+
+NetFlow v9 is carried over **UDP**. A datagram that reaches a host whose
+listener is not running is discarded by the network stack: there is no
+buffer that holds it and replays it later. The exporters keep sending, so
+the ingestion resumes by itself when the suspension is lifted, but the
+flows that the receivers missed during the suspension are **gone**.
+
+The suspension is therefore a deliberate **loss of telemetry**, and the
+duration of the suspension is the size of the gap in the archive. The
+guard reports the loss; it does not claim that the receivers catch up.
+
+> **This corrects ACT-NETFLOW-LAB-02**, which stated that "the exporters
+> keep sending, so the receivers catch up when the suspension is lifted,
+> and nothing is lost while the filesystem is full". That claim was
+> wrong for this pipeline: a UDP datagram that reaches a closed port is
+> discarded, and it is not replayed.
+
+### 4.1.1 The verification of the suspension
+
+The guard verifies every operation and records only what it has
+**achieved**, never what it intended:
+
+| Situation | What the guard does |
+| --- | --- |
+| a receiver cannot be stopped | the suspension is **not** recorded, the failure is visible, and the next run retries |
+| a receiver that is not loaded | the suspension is **not** recorded, and the failure names the unit |
+| a stop that returns without the unit leaving the active state | the suspension is **not** recorded |
+| a receiver that comes back on its own | the guard stops it again, on the next run |
+| a receiver that cannot be released | the suspension **stays**, and the next run retries |
+
+The state of the guard is recorded in
+`/var/lib/flow-capacity-guard/capacity-state.json`, which lives **outside**
+the monitored data filesystem: a state file on the data disk is lost
+exactly when it is needed most.
 
 ```sh
 journalctl -u flow-collector-capacity.service --since "-1 hour" --no-pager
-cat /srv/flow-data/.capacity-state
+cat /var/lib/flow-capacity-guard/capacity-state.json
 ```
 
-**When the suspension is active**, the receiver services are stopped and
-the exporters keep sending. The suspension is lifted automatically when
-the filesystem recovers.
+The exit statuses of the guard are `0` (the decision was carried out),
+`3` (the data filesystem is missing or carries the wrong identity), `4`
+(the decision could **not** be carried out, so the next run retries) and
+`5` (another run holds the lock, so this run did nothing).
 
 ### 4.2 The separate observation of the disk consumers
 

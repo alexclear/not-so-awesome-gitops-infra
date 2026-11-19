@@ -10,6 +10,16 @@ roles/polystrata_qwen36/tasks/main.yml command-instead-of-module skip
 # The deployed unit file is read with `systemctl cat` because the role has to
 # prove that the unit on the guest is the unit that the deployment manages.
 roles/polystrata_service/tasks/main.yml command-instead-of-module skip
+# The lifecycle unit of the analytics path is read with `systemctl cat`
+# because the role has to prove that the unit on the guest is the unit that
+# the deployment manages, including the parts that the `systemd` module does
+# not write.
+roles/flow_collector_akvorado/tasks/main.yml command-instead-of-module skip
+# The state of the lifecycle unit is read with `systemctl is-active`, because
+# the role has to know whether the unit is active *before* it adopts the
+# running stack into it, and the `systemd` module does not expose the state
+# without changing it.
+roles/flow_collector_lifecycle/tasks/main.yml command-instead-of-module skip
 # The decrypted API key is published into the variable that the group scope
 # declares, `polystrata_api_key`. That name is the contract between the
 # role that decrypts the secret and the role that installs the credential

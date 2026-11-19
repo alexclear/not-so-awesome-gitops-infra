@@ -21,7 +21,21 @@
 services:
   kafka:
     image: "{{ flow_collector_akvorado_images.kafka.repository }}@{{ flow_collector_akvorado_images.kafka.digest }}"
-    restart: unless-stopped
+    # The restart policy of the containers is `no`, and not
+    # `unless-stopped`.
+    #
+    # `unless-stopped` brings the containers back when the Docker daemon
+    # starts, even after they were stopped on purpose. The capacity
+    # guard stops the whole stack when the data filesystem cannot take
+    # the data any more, and a container that comes back on its own
+    # defeats the suspension. ACT-NETFLOW-LAB-03 observed exactly that
+    # on the live collector.
+    #
+    # The lifecycle of the stack is owned by the unit
+    # `akvorado-stack.service`, which is *enabled* and therefore starts
+    # the stack after a reboot, and by the guard, which verifies the
+    # state of the receivers on every run.
+    restart: "no"
     # The Kafka image runs as the account `appuser` (uid 1000). The
     # deployment does not assume that the image can run as the `flow`
     # account of the host, so the service declares the user that its own
@@ -47,11 +61,11 @@ services:
   kafka-ui:
     image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
     profiles: [disabled]
-    restart: unless-stopped
+    restart: "no"
 
   clickhouse:
     image: "{{ flow_collector_akvorado_images.clickhouse.repository }}@{{ flow_collector_akvorado_images.clickhouse.digest }}"
-    restart: unless-stopped
+    restart: "no"
     # The ClickHouse image runs as the account `clickhouse` (uid 101).
     user: "{{ flow_collector_akvorado_clickhouse_user }}"
     ports: []
@@ -73,7 +87,7 @@ services:
 
   redis:
     image: "{{ flow_collector_akvorado_images.valkey.repository }}@{{ flow_collector_akvorado_images.valkey.digest }}"
-    restart: unless-stopped
+    restart: "no"
     # The Valkey image runs as root and drops the privileges of its own
     # worker process.
     user: "{{ flow_collector_akvorado_valkey_user }}"
@@ -89,7 +103,7 @@ services:
 
   akvorado-orchestrator:
     image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
-    restart: unless-stopped
+    restart: "no"
     volumes:
       - {{ flow_collector_akvorado_config_dir }}:/etc/akvorado:ro
     deploy:
@@ -104,7 +118,7 @@ services:
 
   akvorado-console:
     image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
-    restart: unless-stopped
+    restart: "no"
     environment:
       AKVORADO_CFG_CONSOLE_DATABASE_DSN: /run/akvorado/console.sqlite
       AKVORADO_CFG_CONSOLE_BRANDING: "false"
@@ -125,7 +139,7 @@ services:
 
   akvorado-inlet:
     image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
-    restart: unless-stopped
+    restart: "no"
     ports:
       # The NetFlow v9 listener of the laboratory. It is the only listener
       # that the laboratory exposes to the network, and the exporters of the
@@ -151,7 +165,7 @@ services:
 
   akvorado-outlet:
     image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
-    restart: unless-stopped
+    restart: "no"
     stop_grace_period: 30s
     ports: []
     volumes:
@@ -172,7 +186,7 @@ services:
 
   traefik:
     image: "{{ flow_collector_akvorado_images.traefik.repository }}@{{ flow_collector_akvorado_images.traefik.digest }}"
-    restart: unless-stopped
+    restart: "no"
     ports:
       # The private entry point exposes the ClickHouse interface and the
       # configuration. It is bound to the loopback: the management path of

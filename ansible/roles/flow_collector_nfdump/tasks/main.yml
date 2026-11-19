@@ -133,7 +133,7 @@
 
 - name: Read the processes that listen on the port of the analytics path
   ansible.builtin.command:
-    cmd: "ss -lunp 'sport = :{{ flow_collector_akvorado_netflow_port }}'"
+    cmd: "ss -lunp 'sport = :{{ flow_collector_nfdump_analytics_port }}'"
   changed_when: false
   check_mode: false
   failed_when: false
@@ -165,7 +165,7 @@
         | list | length == 0
     fail_msg: >-
       The package instance of nfcapd is still active. It listens on the port
-      {{ flow_collector_akvorado_netflow_port | default(2055) }}, which is the
+      {{ flow_collector_nfdump_analytics_port }}, which is the
       port of the analytics path, and it writes its archive onto the operating
       system filesystem. The archive path of the laboratory would compete
       with the analytics path for the datagrams, and flow data would land

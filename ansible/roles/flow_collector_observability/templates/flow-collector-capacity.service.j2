@@ -12,17 +12,36 @@ ExecStart=/usr/local/sbin/flow-capacity-guard \
     --critical-percent {{ flow_collector_observability_capacity_critical_percent }} \
     --suspend-percent {{ flow_collector_observability_capacity_suspend_percent }} \
     --minimum-free-bytes {{ flow_collector_observability_capacity_minimum_free_bytes }} \
-    --state-file {{ flow_collector_observability_capacity_state_file }} \
-{% for unit in flow_collector_observability_capacity_suspend_units %}
-    --suspend-unit {{ unit }} \
-{% endfor %}
-    ; true
+{% for unit in flow_collector_observability_capacity_suspend_units %}    --suspend-unit {{ unit }} \
+{% endfor %}{% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}    --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }} \
+{% endif %}    --state-file {{ flow_collector_observability_capacity_state_file }}
 # The guard reports a critical condition through its exit status and through
 # the journal. A critical condition is not a failed unit: the guard has done
 # its job when it suspends the ingestion.
-SuccessExitStatus=0 3
+#
+# The exit statuses are:
+#
+#   0  the decision was carried out;
+#   3  the data filesystem is missing or carries the wrong identity, and the
+#      receivers were suspended;
+#   4  the decision could **not** be carried out, so the next run retries;
+#   5  another run of the guard holds the lock, so this run did nothing.
+#
+# The status 4 is a failure of the unit on purpose: an operation that did
+# not succeed has to be visible, and the guard retries it on its next run.
+# The status 5 is not a failure: the other run is doing the work.
+#
+# **The directive above has to stay outside the continuation of the
+# ExecStart line.** A `SuccessExitStatus` that is written while the
+# ExecStart line still carries a trailing backslash is passed to the
+# program as an *argument*, and the guard then refuses to start with
+# "unrecognized arguments: SuccessExitStatus=0 3". ACT-NETFLOW-LAB-02
+# shipped exactly that mistake, and the capacity guard therefore failed
+# on **every** run without ever taking a decision.
+SuccessExitStatus=0 3 5
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths={{ flow_collector_observability_capacity_mount_point }} {{ flow_collector_observability_capacity_state_file | dirname }}
+ReadWritePaths={{ flow_collector_observability_capacity_mount_point }} {{ flow_collector_observability_capacity_state_dir }}
+
