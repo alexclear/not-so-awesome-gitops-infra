@@ -14,8 +14,14 @@ the model.
 | Address | `127.0.0.1:8080`, or `0.0.0.0:8080` when it is exposed to the LAN |
 | Model | Qwen3.8-Flash-Next, `Q2_0` (ISTA-DASLab GSQ-RCO) |
 | Engine | `strata`, CUDA 12.9, compiled for `sm_61` |
+| Context | 131072 tokens, with the K/V cache streamed to the host's memory |
 | GPU | Tesla P40, compute capability 6.1, 23,040 MiB |
 | Authentication | an API key, delivered through a systemd credential |
+
+The context was raised from 32768 to 131072 tokens with an INT8 K/V cache
+and a resident window of 32768 cells in VRAM. The record of that change,
+with the measurement receipts, is
+`docs/operations/polystrata-qwen38-context128k-01.md`.
 
 The Qwen3.6-35B-A3B `UD-Q2_K_XL` deployment is preserved as the rollback
 target. It runs on the `strata-poly` engine, whose artifacts were not
