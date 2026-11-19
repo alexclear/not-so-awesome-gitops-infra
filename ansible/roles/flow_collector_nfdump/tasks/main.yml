@@ -113,15 +113,74 @@
 #
 # The package instance is therefore stopped and disabled. The role does not
 # delete its configuration, so the change stays visible and reversible.
+#
+# **The configuration of the package instance is moved aside, and the
+# instance is masked.** Stopping and disabling the unit is **not
+# enough**, and the live collector of ACT-NETFLOW-LAB-04 proved it: the
+# package ships a *generator* (`/usr/lib/systemd/system-generators/
+# nfdump-generator`) that reads every file of `/etc/nfdump/` and that
+# creates a `nfdump@<instance>.service` symlink for each configuration
+# that carries options. The generator runs on **every** `daemon-reload`
+# and on every boot, and it re-creates the symlink that `systemctl
+# disable` has just removed. The unit is therefore `enabled-runtime`
+# again a moment later, the instance starts, and it takes the port of
+# the analytics path.
+#
+# The three mechanisms of the package are therefore all addressed:
+#
+#   * the **configuration** is moved aside, so that the generator has
+#     nothing to enable;
+#   * the **unit** is stopped and disabled;
+#   * the **instance** is masked, so that it cannot be started even by
+#     hand.
+#
+# The archive of the moved configuration is kept, and the role asserts
+# that the instance does not run and that it does not own the port.
+
+- name: Create the directory that holds the archived configuration
+  ansible.builtin.file:
+    path: "{{ flow_collector_nfdump_package_config_archive | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  tags: [nfdump]
+
+- name: Move the configuration of the package instance of nfcapd aside
+  ansible.builtin.copy:
+    src: "/etc/nfdump/{{ flow_collector_nfdump_package_instance_config }}"
+    dest: "{{ flow_collector_nfdump_package_config_archive }}"
+    remote_src: true
+    force: false
+    mode: "0644"
+  failed_when: false
+  register: flow_collector_nfdump_package_config_archived
+  tags: [nfdump]
+
+- name: Remove the configuration that the package generator reads
+  ansible.builtin.file:
+    path: "/etc/nfdump/{{ flow_collector_nfdump_package_instance_config }}"
+    state: absent
+  failed_when: false
+  tags: [nfdump]
 
 - name: Stop and disable the package instance of nfcapd
   ansible.builtin.systemd:
-    name: "nfdump@default.service"
+    name: "nfdump@{{ flow_collector_nfdump_package_instance }}.service"
     state: stopped
     enabled: false
     daemon_reload: true
   failed_when: false
   register: flow_collector_nfdump_package_stop
+  tags: [nfdump]
+
+- name: Mask the package instance of nfcapd
+  ansible.builtin.systemd:
+    name: "nfdump@{{ flow_collector_nfdump_package_instance }}.service"
+    masked: true
+    daemon_reload: true
+  failed_when: false
+  register: flow_collector_nfdump_package_mask
   tags: [nfdump]
 
 - name: Read the service facts of the package instance of nfcapd
@@ -151,7 +210,7 @@
         flow_collector_nfdump_service_facts.ansible_facts.services
         | default({})
         | dict2items
-        | selectattr('key', 'equalto', 'nfdump@default.service')
+        | selectattr('key', 'equalto', 'nfdump@{{ flow_collector_nfdump_package_instance }}.service')
         | map(attribute='value.state')
         | list | first | default('not-found') != 'running'
       # The receiver of the package instance does not listen on the port of

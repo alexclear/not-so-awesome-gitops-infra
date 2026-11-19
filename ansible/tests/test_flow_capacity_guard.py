@@ -2666,6 +2666,89 @@ class GuardVerificationOrder(GuardTestCase):
                 self.assertIn("state: restarted", handlers)
 
 
+class GuardPackageInstance(GuardTestCase):
+    """The instance of nfcapd that the package of nfdump ships.
+
+    The Ubuntu package of nfdump ships an `nfdump@.service` unit and an
+    instance called `default` that listens on the port 2055 — the port of
+    the analytics path — and that writes its archive onto the operating
+    system filesystem.
+
+    **Stopping and disabling the instance is not enough.** The package
+    ships a *generator* that reads every file of `/etc/nfdump/` and that
+    enables an instance for every configuration that carries options. The
+    generator runs on every `daemon-reload` and on every boot, and it
+    re-creates the symlink that `systemctl disable` has just removed.
+
+    The live collector of ACT-NETFLOW-LAB-04 proved it: the instance was
+    `enabled-runtime` and running, it owned the port 2055, and the
+    analytics path could not bind it. The role therefore moves the
+    configuration aside, stops and disables the unit, and masks the
+    instance.
+    """
+
+    def nfdump_tasks(self) -> str:
+        return (
+            ROOT / "roles" / "flow_collector_nfdump" / "tasks" / "main.yml"
+        ).read_text(encoding="utf-8")
+
+    def test_the_configuration_of_the_package_instance_is_moved_aside(self) -> None:
+        """The generator has nothing to enable.
+
+        The configuration is **moved** and not deleted: the archive is
+        kept, so that the change stays visible and reversible.
+        """
+        content = self.nfdump_tasks()
+        self.assertIn("/etc/nfdump/", content)
+        self.assertIn("state: absent", content)
+        # The archive is a copy, and it is **not** on the data disk: it
+        # belongs to the operating system filesystem, like the
+        # configuration that it replaces.
+        self.assertIn("remote_src: true", content)
+        self.assertIn("force: false", content)
+        defaults = (
+            ROOT / "roles" / "flow_collector_nfdump" / "defaults" / "main.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("flow_collector_nfdump_package_config_archive", defaults)
+
+    def test_the_package_instance_is_stopped_disabled_and_masked(self) -> None:
+        """The three mechanisms of the package are all addressed."""
+        content = self.nfdump_tasks()
+        self.assertIn("state: stopped", content)
+        self.assertIn("enabled: false", content)
+        # The mask is what makes the instance unstartable by hand.
+        self.assertIn("masked: true", content)
+
+    def test_the_configuration_is_removed_before_the_unit_is_masked(self) -> None:
+        """The order of the tasks is the order of the mechanisms.
+
+        The configuration is removed **before** the unit is masked, so
+        that the generator has nothing to enable by the time the manager
+        reloads. A mask that is applied while the configuration is still
+        there is undone by the next `daemon-reload`.
+        """
+        content = self.nfdump_tasks()
+        self.assertLess(
+            content.index("Remove the configuration that the package generator reads"),
+            content.index("Mask the package instance of nfcapd"),
+        )
+
+    def test_the_assertion_covers_the_process_that_owns_the_port(self) -> None:
+        """The assertion does not only look at the state of the unit.
+
+        The instance of the package was `enabled-runtime` while it was
+        running, and a check on the state of the unit alone would not
+        have proved that the port was free. The assertion looks for the
+        **process** that owns the socket of the analytics path.
+        """
+        content = self.nfdump_tasks()
+        self.assertIn("ss -lunp", content)
+        self.assertIn("nfcapd", content)
+        # And the port that the assertion protects is the port of the
+        # analytics path.
+        self.assertIn("flow_collector_nfdump_analytics_port", content)
+
+
 class GuardEngineCensus(unittest.TestCase):
     """The independent census of the Docker Engine.
 
