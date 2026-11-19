@@ -32,6 +32,13 @@ roles/flow_collector_observability/tasks/main.yml command-instead-of-module skip
 # depend on the recurring guard, and the `systemd` module does not expose
 # the effective `ExecStartPre`, `Requires` and `BindsTo` of a unit.
 roles/flow_collector_observability_verify/tasks/main.yml command-instead-of-module skip
+# The effective properties of the PolyStrata unit are read with
+# `systemctl show`, because the read-only survey has to report the main
+# PID, the restart policy, the working directory, the service account, the
+# credential, the memory lock and the sandboxing directives of the unit
+# that serves the inference port, and the `systemd` module manages a
+# service instead of reporting the effective state of one.
+roles/p40_host_survey/tasks/main.yml command-instead-of-module skip
 # The decrypted API key is published into the variable that the group scope
 # declares, `polystrata_api_key`. That name is the contract between the
 # role that decrypts the secret and the role that installs the credential

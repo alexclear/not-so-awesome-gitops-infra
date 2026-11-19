@@ -1,0 +1,24 @@
+---
+# The read-only survey of the P40 inference VM.
+#
+# ACT-KURCHATOV-P40-ANSIBLE-01, Gate 0. The play reads the running state
+# of the guest and writes the evidence to the control host. It installs
+# nothing, it builds nothing, it restarts nothing and it writes nothing on
+# the guest.
+#
+# The play does not need the API key and it does not decrypt the secret:
+# the `sops_secret` role is deliberately *not* part of it. The survey
+# observes the presence of the environment keys and never their values, so
+# the secret never has to leave the controller.
+#
+# The play targets the `inference` group of the approved inventory, which
+# is the single host `192.168.50.239`.
+- name: Survey the P40 inference VM (read-only)
+  hosts: inference
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: p40_host_survey
+      tags: [survey]

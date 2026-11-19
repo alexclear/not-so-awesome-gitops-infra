@@ -1,0 +1,72 @@
+---
+# The read-only survey of the P40 inference VM (ACT-KURCHATOV-P40-ANSIBLE-01,
+# Gate 0).
+#
+# Every value here is an *observation target*, not a policy. The role reads
+# the running state of the guest and writes it to the evidence directory; it
+# changes nothing on the guest and it asserts nothing that the guest does
+# not already satisfy. The assertions exist so that a survey that lands on
+# the wrong host, or on a host whose service ownership is not recognised,
+# fails loudly instead of producing a plausible-looking report.
+#
+# The paths are the ones that the rest of this repository already declares
+# in `inventory/group_vars/inference.yml`. The survey reads that scope and
+# never repeats a path of its own, so that a change of the deployment's
+# layout moves the survey with it.
+#
+# The secret-bearing values are never read. The survey observes the
+# *presence* of the environment keys of the engine process and never their
+# values, and it never reads the API key credential itself.
+
+# The installation directory of the PolyStrata deployment.
+p40_host_survey_install_dir: "{{ polystrata_install_dir }}"
+
+# The data directory of the deployment, which is the mount point of the
+# dedicated model disk.
+p40_host_survey_data_dir: "{{ polystrata_data_dir }}"
+
+# The systemd unit that serves the inference API.
+p40_host_survey_service_unit: polystrata.service
+
+# The TCP port that the service serves.
+p40_host_survey_service_port: "{{ polystrata_api_port }}"
+
+# The two engine directories of the deployment. The first one is the engine
+# of the `strata` architecture family (`qwen4exp`, the model that runs now)
+# and the second one is the `strata-poly` engine of the other families.
+p40_host_survey_engine_dir: "{{ polystrata_engine_dir }}"
+p40_host_survey_engine_executable: "{{ polystrata_engine_executable }}"
+p40_host_survey_poly_engine_dir: "{{ polystrata_poly_engine_dir }}"
+p40_host_survey_poly_engine_executable: "{{ polystrata_poly_engine_executable }}"
+
+# The preservation directory and the helper that owns the lifecycle of the
+# preserved engine. The helper's `state` operation is read-only.
+p40_host_survey_preserve_dir: "/opt/.polystrata-engine-preserve"
+p40_host_survey_preserve_helper: "{{ p40_host_survey_install_dir }}/engine_preserve.py"
+p40_host_survey_preserved_name: engine
+
+# The directory that the survey writes its evidence into, on the control
+# host. The evidence is a set of JSON documents, one per observation group.
+p40_host_survey_evidence_dir: "{{ playbook_dir }}/../.evidence/p40-host-survey"
+
+# The CUDA toolkit versions that the deployment manages. The survey reports
+# what is installed and compares it with these, but it installs nothing.
+p40_host_survey_cuda_version: "{{ polystrata_cuda_version }}"
+p40_host_survey_cuda_home: "{{ polystrata_cuda_home }}"
+
+# The compute capability of the Tesla P40, in the two-digit form that the
+# `sm_` code names carry.
+p40_host_survey_compute_capability: "{{ polystrata_compute_capability }}"
+
+# The environment variables whose *presence* the survey reports. The values
+# are never read and never written to the evidence.
+#
+# `STRATA_CACHE_DIAG` is the switch of the conversation cache's decision
+# observability, which the Kurchatov branch introduces. The survey reports
+# whether it is configured, because a deployment that measures the cache's
+# behaviour needs the switch to be on, and a deployment that measures
+# anything else needs it to be off.
+p40_host_survey_env_keys:
+  - STRATA_API_KEY
+  - STRATA_CACHE_DIAG
+  - STRATA_ROUTE_TAIL_SKIP

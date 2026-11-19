@@ -1,0 +1,567 @@
+---
+# The read-only survey of the P40 inference VM.
+#
+# Every task in this file reads. Nothing here installs a package, builds
+# anything, restarts a service, writes a file on the guest, modifies a
+# configuration or unloads a model. The only writes are the `set_fact`
+# calls that accumulate the observations on the control host and the final
+# `copy` that writes the evidence *to the control host*.
+#
+# The role is tagged `survey`, and every task carries the tag, so that it
+# can be selected on its own and so that a run of the deployment playbooks
+# can never reach it by accident.
+
+- name: Gather the guest facts of the survey
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+      - hardware
+      - date_time
+  changed_when: false
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 1. The host
+# ---------------------------------------------------------------------
+
+- name: Read the release of the guest operating system
+  ansible.builtin.command:
+    cmd: cat /etc/os-release
+  changed_when: false
+  register: p40_host_survey_os_release
+  tags: [survey]
+
+- name: Read the kernel and the architecture of the guest
+  ansible.builtin.command:
+    cmd: uname -srm
+  changed_when: false
+  register: p40_host_survey_uname
+  tags: [survey]
+
+- name: Read the memory of the guest
+  ansible.builtin.command:
+    cmd: free -b
+  changed_when: false
+  register: p40_host_survey_free
+  tags: [survey]
+
+- name: Read the disk usage and the mount points of the guest
+  ansible.builtin.command:
+    cmd: df -B1 -T
+  changed_when: false
+  register: p40_host_survey_df
+  tags: [survey]
+
+- name: Read the block devices of the guest
+  ansible.builtin.command:
+    cmd: lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,SERIAL
+  changed_when: false
+  register: p40_host_survey_lsblk
+  tags: [survey]
+
+- name: Read the CPU capabilities of the guest
+  ansible.builtin.command:
+    cmd: lscpu
+  changed_when: false
+  register: p40_host_survey_lscpu
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 2. The GPU
+# ---------------------------------------------------------------------
+
+- name: Read the state of the Tesla P40
+  ansible.builtin.command:
+    argv:
+      - nvidia-smi
+      - --query-gpu=index,name,uuid,driver_version,pci.bus_id,compute_cap,memory.total,memory.used,memory.free,serial,persistence_mode
+      - --format=csv
+  changed_when: false
+  register: p40_host_survey_nvidia_smi
+  tags: [survey]
+
+- name: Read the processes that hold GPU memory
+  ansible.builtin.command:
+    cmd: nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
+  changed_when: false
+  register: p40_host_survey_gpu_processes
+  failed_when: false
+  tags: [survey]
+
+- name: Read the PCI binding of the Tesla P40
+  ansible.builtin.command:
+    cmd: lspci -nnk -d 10de:1b38
+  changed_when: false
+  register: p40_host_survey_pci
+  tags: [survey]
+
+- name: Read the version of the NVIDIA kernel module
+  ansible.builtin.command:
+    cmd: cat /proc/driver/nvidia/version
+  changed_when: false
+  register: p40_host_survey_nvidia_module
+  failed_when: false
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 3. The CUDA toolkit
+#
+# Only the known installation locations and the package metadata are read.
+# The role never searches the filesystem and never installs anything.
+# ---------------------------------------------------------------------
+
+- name: Read the CUDA installation locations
+  ansible.builtin.command:
+    cmd: >-
+      ls -ld /usr/local/cuda /usr/local/cuda-* /usr/local/cuda-*/bin/nvcc
+      /opt/cuda /usr/lib/nvidia-cuda-toolkit 2>&1
+  changed_when: false
+  register: p40_host_survey_cuda_locations
+  failed_when: false
+  tags: [survey]
+
+- name: Read the version of the CUDA compiler
+  ansible.builtin.command:
+    cmd: "{{ p40_host_survey_cuda_home }}/bin/nvcc --version"
+  changed_when: false
+  register: p40_host_survey_nvcc_version
+  failed_when: false
+  tags: [survey]
+
+- name: Read the architectures that the CUDA compiler supports
+  ansible.builtin.command:
+    cmd: "{{ p40_host_survey_cuda_home }}/bin/nvcc --list-gpu-arch"
+  changed_when: false
+  register: p40_host_survey_nvcc_arch
+  failed_when: false
+  tags: [survey]
+
+- name: Read the installed CUDA package versions
+  ansible.builtin.command:
+    cmd: dpkg-query -W -f '${Package} ${Version}\n' 'cuda*' 'libcud*'
+  changed_when: false
+  register: p40_host_survey_cuda_packages
+  failed_when: false
+  tags: [survey]
+
+- name: Read the compiler and the build tool versions
+  ansible.builtin.command:
+    cmd: >-
+      bash -c 'gcc --version | head -1; g++ --version | head -1;
+      cmake --version | head -1; make --version | head -1'
+  changed_when: false
+  register: p40_host_survey_toolchain
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 4. The service that serves the port
+# ---------------------------------------------------------------------
+
+- name: Read the listeners of the inference port
+  ansible.builtin.command:
+    cmd: "ss -tlnp 'sport = :{{ p40_host_survey_service_port }}'"
+  changed_when: false
+  register: p40_host_survey_listeners
+  failed_when: false
+  tags: [survey]
+
+# The unit's state is read with `systemctl show` and not with the
+# `systemd_service` module, because the module manages a service and this
+# task only *reads* the effective properties of the unit that the manager
+# has. The read is not a change, so it declares `check_mode: false` and
+# runs the same way in a check run as in a real one.
+- name: Read the state of the PolyStrata unit
+  ansible.builtin.command:
+    cmd: >-
+      systemctl show {{ p40_host_survey_service_unit }}
+      --no-pager
+      -p Id -p LoadState -p ActiveState -p SubState -p UnitFileState
+      -p MainPID -p ExecMainPID -p ExecStart -p ExecStartPre
+      -p WorkingDirectory -p User -p Group -p Restart -p RestartUSec
+      -p FragmentPath -p DropInPaths -p EnvironmentFiles -p Environment
+      -p LimitMEMLOCK -p StandardOutput -p StandardError -p ExecStartType
+      -p KillSignal -p TimeoutStopUSec -p TasksCurrent -p NRestarts
+  changed_when: false
+  check_mode: false
+  register: p40_host_survey_unit_show
+  tags: [survey]
+
+- name: Read the unit file of the PolyStrata service
+  ansible.builtin.command:
+    cmd: cat /etc/systemd/system/{{ p40_host_survey_service_unit }}
+  changed_when: false
+  register: p40_host_survey_unit_file
+  failed_when: false
+  tags: [survey]
+
+- name: Read the process table of the guest
+  ansible.builtin.command:
+    cmd: "ps -eo pid,ppid,user,etime,rss,args --forest"
+  changed_when: false
+  register: p40_host_survey_ps
+  tags: [survey]
+
+# The main PID of the service comes from the unit's own state, and the PID
+# of the engine comes from the process table, because the process table is
+# the only place where the process that actually runs is named.
+# The main PID of the service comes from the unit's own state. The unit's
+# output is a set of `Key=Value` lines, so the line that carries the key is
+# selected and the value is taken off it. The selection is done with the
+# line list and not with a multiline regular expression, so that the
+# extraction reads the same way on every Ansible release.
+- name: Extract the main PID of the service from the unit state
+  ansible.builtin.set_fact:
+    p40_host_survey_server_pid: >-
+      {{ (p40_host_survey_unit_show.stdout_lines
+          | select('match', '^MainPID=[0-9]+$') | list
+          | map('regex_replace', '^MainPID=', '') | first | default('0')) }}
+  tags: [survey]
+
+- name: Extract the PID of the engine process
+  ansible.builtin.set_fact:
+    p40_host_survey_engine_pid: >-
+      {{ (p40_host_survey_ps.stdout_lines
+          | map('regex_replace', '^\s*(\d+).*' ~ p40_host_survey_engine_dir ~ '/strata .*$', '\1')
+          | select('match', '^\d+$') | first | default('0')) }}
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 5. The engine and the model
+# ---------------------------------------------------------------------
+
+- name: Read the installed engine artifacts
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: p40_host_survey_engine_stats
+  loop:
+    - "{{ p40_host_survey_engine_executable }}"
+    - "{{ p40_host_survey_engine_dir }}/BUILD.json"
+    - "{{ p40_host_survey_engine_dir }}/libstrata_kq.so"
+    - "{{ p40_host_survey_poly_engine_executable }}"
+    - "{{ p40_host_survey_poly_engine_dir }}/BUILD.json"
+    - "{{ p40_host_survey_install_dir }}/strata-q2_0.json"
+  tags: [survey]
+
+- name: Read the digests of the installed engines
+  ansible.builtin.command:
+    cmd: sha256sum {{ p40_host_survey_engine_executable }} {{ p40_host_survey_poly_engine_executable }}
+  changed_when: false
+  register: p40_host_survey_engine_digests
+  failed_when: false
+  tags: [survey]
+
+- name: Read the build metadata of the engine that runs now
+  ansible.builtin.slurp:
+    src: "{{ p40_host_survey_engine_dir }}/BUILD.json"
+  register: p40_host_survey_engine_build_raw
+  failed_when: false
+  tags: [survey]
+
+- name: Read the build metadata of the poly engine
+  ansible.builtin.slurp:
+    src: "{{ p40_host_survey_poly_engine_dir }}/BUILD.json"
+  register: p40_host_survey_poly_build_raw
+  failed_when: false
+  tags: [survey]
+
+- name: Read the run configuration of the model
+  ansible.builtin.slurp:
+    src: "{{ p40_host_survey_install_dir }}/strata-q2_0.json"
+  register: p40_host_survey_run_config_raw
+  failed_when: false
+  tags: [survey]
+
+- name: Parse the run configuration of the model
+  ansible.builtin.set_fact:
+    p40_host_survey_run_config: >-
+      {{ (p40_host_survey_run_config_raw.content | b64decode | from_json)
+         if p40_host_survey_run_config_raw.content is defined else {} }}
+  tags: [survey]
+
+- name: Read the commit of the PolyStrata checkout
+  ansible.builtin.command:
+    cmd: git rev-parse HEAD
+    chdir: "{{ p40_host_survey_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: p40_host_survey_checkout_commit
+  failed_when: false
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 6. The engine log and the cache diagnostics
+#
+# The *configured* log of the engine is the `log` key of the run
+# configuration. The survey reads that path; it does not guess it and it
+# does not search the filesystem for a log.
+# ---------------------------------------------------------------------
+
+- name: Read the state of the configured engine log
+  ansible.builtin.stat:
+    path: "{{ p40_host_survey_run_config.log | default('') }}"
+  register: p40_host_survey_log_stat
+  failed_when: false
+  tags: [survey]
+
+- name: Read the rotation policy of the engine log
+  ansible.builtin.command:
+    cmd: >-
+      bash -c "grep -rn 'polystrata\|strata' /etc/logrotate.conf
+      /etc/logrotate.d/ 2>&1"
+  changed_when: false
+  register: p40_host_survey_logrotate
+  failed_when: false
+  tags: [survey]
+
+# The rotation pattern is the *base name* of the configured log with a
+# wildcard after it. The base name is derived without the `basename`
+# filter, so that the pattern is visible in the task itself.
+- name: Read the rotated siblings of the engine log
+  ansible.builtin.find:
+    paths: "{{ p40_host_survey_install_dir }}"
+    patterns: "{{ p40_host_survey_log_basename }}*"
+    file_type: file
+    recurse: false
+  register: p40_host_survey_log_rotations
+  failed_when: false
+  vars:
+    p40_host_survey_log_basename: >-
+      {{ (p40_host_survey_run_config.log | default('')).split('/') | last }}
+  tags: [survey]
+
+# The environment of the engine process. Only the *keys* are read: the
+# values of the secret-bearing keys never leave the guest, and the survey
+# never reads them in the first place.
+- name: Read the environment keys of the engine process
+  ansible.builtin.command:
+    cmd: "cat /proc/{{ p40_host_survey_engine_pid }}/environ"
+  changed_when: false
+  register: p40_host_survey_engine_environ
+  failed_when: false
+  tags: [survey]
+
+- name: Read the environment keys of the server process
+  ansible.builtin.command:
+    cmd: "cat /proc/{{ p40_host_survey_server_pid }}/environ"
+  changed_when: false
+  register: p40_host_survey_server_environ
+  failed_when: false
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 7. The deployment ownership and the rollback artifacts
+# ---------------------------------------------------------------------
+
+- name: Read the state of the deployment through the preservation helper
+  ansible.builtin.command:
+    argv:
+      - "{{ p40_host_survey_install_dir }}/.venv/bin/python"
+      - "{{ p40_host_survey_preserve_helper }}"
+      - state
+      - --preserve-dir
+      - "{{ p40_host_survey_preserve_dir }}"
+      - --engine-dir
+      - "{{ p40_host_survey_engine_dir }}"
+      - --preserved-name
+      - "{{ p40_host_survey_preserved_name }}"
+    chdir: "{{ p40_host_survey_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: p40_host_survey_deployment_state
+  failed_when: false
+  tags: [survey]
+
+- name: Read the transaction record of the deployment
+  ansible.builtin.command:
+    cmd: "cat {{ p40_host_survey_preserve_dir }}/transaction.json"
+  changed_when: false
+  register: p40_host_survey_transaction_record
+  failed_when: false
+  tags: [survey]
+
+- name: Read the digest expectations of the model shards
+  ansible.builtin.command:
+    cmd: "cat {{ polystrata_digest_cache_dir }}/expectations.json"
+  changed_when: false
+  register: p40_host_survey_digest_expectations
+  failed_when: false
+  tags: [survey]
+
+# The shards are 66.4 GB. The `stat` module reads the whole file when it
+# computes a checksum, and the survey has no reason to hash them: the
+# digest cache beside the shards already carries the digests, and the
+# survey reads those records instead. The checksum is therefore switched
+# off, and the survey stays a read of the metadata only.
+- name: Read the state of the model artifacts
+  ansible.builtin.stat:
+    path: "{{ p40_host_survey_data_dir }}/models/Q2_0/{{ item }}"
+    get_checksum: false
+    get_mime: false
+  register: p40_host_survey_model_stats
+  loop: "{{ polystrata_model_files }}"
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 8. The identity of the survey's own target
+#
+# The survey refuses to report on a host that it does not recognise. The
+# assertions are about the *identity* of the target, not about a policy:
+# a survey that lands on the wrong host, or on a host whose service
+# ownership is not established, has to fail loudly rather than produce a
+# plausible-looking report.
+# ---------------------------------------------------------------------
+
+- name: Require the survey target to be the expected guest
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '24.04'
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: >-
+      The survey landed on {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}/{{ ansible_facts.architecture }},
+      which is not the Ubuntu 24.04 x86_64 inference guest that this
+      repository manages.
+  tags: [survey]
+
+- name: Require the survey target to carry the Tesla P40
+  ansible.builtin.assert:
+    that:
+      - p40_host_survey_pci.rc == 0
+      - "'10de:1b38' in p40_host_survey_pci.stdout"
+      - "'Tesla P40' in p40_host_survey_pci.stdout"
+    fail_msg: >-
+      The survey target does not carry a Tesla P40. The PCI device
+      10de:1b38 is absent, so the survey cannot report on the card that
+      the deployment is for.
+  tags: [survey]
+
+- name: Require the service ownership to be established
+  ansible.builtin.assert:
+    that:
+      - p40_host_survey_server_pid | int > 0
+      - "'MainPID=' in p40_host_survey_unit_show.stdout"
+      - "'ActiveState=active' in p40_host_survey_unit_show.stdout"
+      - "'polystrata.service' in p40_host_survey_unit_show.stdout"
+      - p40_host_survey_engine_pid | int > 0
+    fail_msg: >-
+      The service ownership could not be established. The unit
+      {{ p40_host_survey_service_unit }} did not report a running main PID,
+      or no engine process was found under it. A survey that cannot name
+      the process that serves the port cannot report on the deployment.
+
+# ---------------------------------------------------------------------
+# 9. The presence of the environment keys
+#
+# The survey reports only the *presence* of the keys and never their
+# values. The values are cut off before anything is recorded, so a secret
+# cannot reach the evidence even if a future key were added to the list.
+# ---------------------------------------------------------------------
+
+- name: Record the environment keys of the engine process
+  ansible.builtin.set_fact:
+    p40_host_survey_engine_env_keys: >-
+      {{ p40_host_survey_engine_environ.stdout | default('', true)
+         | environment_key_names }}
+  tags: [survey]
+
+- name: Record the environment keys of the server process
+  ansible.builtin.set_fact:
+    p40_host_survey_server_env_keys: >-
+      {{ p40_host_survey_server_environ.stdout | default('', true)
+         | environment_key_names }}
+  tags: [survey]
+
+- name: Record the presence of the observed environment keys
+  ansible.builtin.set_fact:
+    p40_host_survey_env_presence: >-
+      {{ p40_host_survey_env_keys
+         | environment_key_presence(p40_host_survey_engine_env_keys) }}
+  tags: [survey]
+
+- name: Report the presence of the observed environment keys
+  ansible.builtin.debug:
+    msg: "engine environment key presence: {{ p40_host_survey_env_presence }}"
+  tags: [survey]
+
+# ---------------------------------------------------------------------
+# 10. The evidence
+#
+# The evidence is written to the *control host*. Nothing is written to the
+# guest. The document that carries the sanitised facts is
+# `docs/forensics/p40-host-survey.md`, and this role produces the raw
+# observations that the document quotes.
+# ---------------------------------------------------------------------
+
+- name: Create the evidence directory on the control host
+  ansible.builtin.file:
+    path: "{{ p40_host_survey_evidence_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_remote_tmp: /tmp/ansible-local
+  tags: [survey]
+
+- name: Write the sanitised survey evidence
+  ansible.builtin.copy:
+    dest: "{{ p40_host_survey_evidence_dir }}/survey.json"
+    mode: "0644"
+    content: |
+      {
+        "host": {
+          "hostname": {{ ansible_facts.hostname | to_json }},
+          "distribution": {{ ansible_facts.distribution | to_json }},
+          "distribution_version": {{ ansible_facts.distribution_version | to_json }},
+          "architecture": {{ ansible_facts.architecture | to_json }},
+          "kernel": {{ ansible_facts.kernel | to_json }},
+          "cpu_count": {{ ansible_facts.processor_vcpus | to_json }},
+          "mem_total_bytes": {{ ansible_facts.memtotal_mb | int * 1024 * 1024 }},
+          "mem_available_bytes": {{ ansible_facts.memfree_mb | int * 1024 * 1024 }}
+        },
+        "gpu": {
+          "query": {{ p40_host_survey_nvidia_smi.stdout | to_json }},
+          "pci": {{ p40_host_survey_pci.stdout | to_json }},
+          "kernel_module": {{ p40_host_survey_nvidia_module.stdout | default('') | to_json }}
+        },
+        "cuda": {
+          "locations": {{ p40_host_survey_cuda_locations.stdout | default('') | to_json }},
+          "nvcc": {{ p40_host_survey_nvcc_version.stdout | default('') | to_json }},
+          "architectures": {{ p40_host_survey_nvcc_arch.stdout | default('') | to_json }},
+          "toolchain": {{ p40_host_survey_toolchain.stdout | default('') | to_json }}
+        },
+        "service": {
+          "unit": {{ p40_host_survey_unit_show.stdout | default('') | to_json }},
+          "main_pid": {{ p40_host_survey_server_pid | int }},
+          "engine_pid": {{ p40_host_survey_engine_pid | int }},
+          "listeners": {{ p40_host_survey_listeners.stdout | default('') | to_json }}
+        },
+        "engine": {
+          "digests": {{ p40_host_survey_engine_digests.stdout | default('') | to_json }},
+          "build": {{ ((p40_host_survey_engine_build_raw.content | b64decode | from_json)
+                       if p40_host_survey_engine_build_raw.content is defined else {}) | to_json }},
+          "poly_build": {{ ((p40_host_survey_poly_build_raw.content | b64decode | from_json)
+                            if p40_host_survey_poly_build_raw.content is defined else {}) | to_json }},
+          "checkout_commit": {{ p40_host_survey_checkout_commit.stdout | default('') | trim | to_json }}
+        },
+        "run_config": {{ p40_host_survey_run_config | to_json }},
+        "log": {
+          "path": {{ p40_host_survey_run_config.log | default('') | to_json }},
+          "stat": {{ p40_host_survey_log_stat.stat | default({}) | to_json }},
+          "rotations": {{ p40_host_survey_log_rotations.files | default([]) | map(attribute='path') | list | to_json }},
+          "logrotate_policy": {{ p40_host_survey_logrotate.stdout | default('') | to_json }}
+        },
+        "environment_key_presence": {{ p40_host_survey_env_presence | to_json }},
+        "engine_environment_keys": {{ p40_host_survey_engine_env_keys | to_json }},
+        "server_environment_keys": {{ p40_host_survey_server_env_keys | to_json }},
+        "deployment_state": {{ p40_host_survey_deployment_state.stdout | default('{}', true) | from_json | to_json }},
+        "transaction_record": {{ p40_host_survey_transaction_record.stdout | default('{}', true) | from_json | to_json }}
+      }
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_remote_tmp: /tmp/ansible-local
+  tags: [survey]

@@ -896,6 +896,51 @@ def json_object(text: str) -> dict[str, Any]:
     return value
 
 
+def environment_key_names(environ: Any) -> list[str]:
+    """Return the *names* of the environment variables, never their values.
+
+    The input is the raw content of ``/proc/<pid>/environ``, whose entries
+    are NUL-separated and of the form ``NAME=VALUE``. A secret-bearing
+    variable is a name like any other, and the survey has to be able to
+    report that the variable is set without reading what it carries, so
+    the value is cut off before anything is returned.
+
+    The name is taken up to the first ``=``. An entry without a ``=`` is
+    not a variable and is dropped.
+    """
+    if environ is None:
+        return []
+    if isinstance(environ, bytes):
+        text = environ.decode("utf-8", "replace")
+    elif isinstance(environ, str):
+        text = environ
+    else:
+        text = "\n".join(str(part) for part in environ)
+    names: list[str] = []
+    for entry in text.replace("\x00", "\n").split("\n"):
+        name, separator, _value = entry.partition("=")
+        if separator and name:
+            names.append(name)
+    return names
+
+
+def environment_key_presence(
+    wanted: list[str] | None,
+    present: list[str] | None,
+) -> list[list[str]]:
+    """Report which of the wanted environment keys are set.
+
+    The result is a list of ``[name, "present" | "absent"]`` pairs, one for
+    each wanted key and in the order of the wanted list. Only the presence
+    is reported: the value of a variable never reaches the evidence.
+    """
+    present_names = set(present or [])
+    return [
+        [name, "present" if name in present_names else "absent"]
+        for name in (wanted or [])
+    ]
+
+
 def environment_path(base: str | None = None) -> str:
     """Return a PATH with the managed CUDA directory first."""
     current = base if base is not None else os.environ.get("PATH", "")
@@ -1356,6 +1401,8 @@ class FilterModule:
             "evidence_change_required": evidence_change_required,
             "split_evidence": split_evidence,
             "json_object": json_object,
+            "environment_key_names": environment_key_names,
+            "environment_key_presence": environment_key_presence,
             "polystrata_environment_path": environment_path,
             "parse_lsblk_disk": parse_lsblk_disk,
             "disk_size_bytes": disk_size_bytes,

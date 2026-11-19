@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  role_name: p40_host_survey
+  author: Alex Chistyakov
+  description: >-
+    The read-only survey of the P40 inference VM. The role reads the
+    running state of the guest - the host, the GPU, the CUDA toolkit, the
+    service that serves the port, the engine, the model and the rollback
+    artifacts - and writes the sanitised observations to the control host.
+    It changes nothing on the guest.
+  license: MIT
+  min_ansible_version: "2.15"
+  galaxy_tags:
+    - monitoring
+    - diagnostics
+    - inference

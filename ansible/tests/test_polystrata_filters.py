@@ -1945,6 +1945,8 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "model_disk_blank_state",
         "model_disk_mount_source",
         "model_storage_state",
+        "environment_key_names",
+        "environment_key_presence",
     )
 
     def _yaml_sources(self) -> list[tuple[Path, str]]:
@@ -9163,6 +9165,172 @@ class RunConfigurationRestartTests(unittest.TestCase):
         """
         text = self.TASKS.read_text(encoding="utf-8")
         self.assertIn("| string | trim | length) > 0)", text)
+
+
+class EnvironmentKeyTests(unittest.TestCase):
+    """The survey reports the *presence* of an environment key, never its value.
+
+    The survey reads the environment of the running engine so that it can
+    report whether a diagnostic switch is configured. The API key is a
+    secret, and a report that carried its value would leak it into the
+    evidence, so the value is cut off before the name is returned.
+    """
+
+    def test_the_names_are_returned_without_the_values(self) -> None:
+        environ = "USER=ubuntu\x00STRATA_API_KEY=s3cret-value\x00PATH=/usr/bin"
+        self.assertEqual(
+            filters.environment_key_names(environ),
+            ["USER", "STRATA_API_KEY", "PATH"],
+        )
+
+    def test_a_value_never_survives_the_filter(self) -> None:
+        environ = "STRATA_API_KEY=s3cret-value"
+        names = filters.environment_key_names(environ)
+        self.assertNotIn("s3cret-value", " ".join(names))
+        self.assertIn("STRATA_API_KEY", names)
+
+    def test_a_value_with_an_equals_sign_is_still_cut_off(self) -> None:
+        environ = "STRATA_API_KEY=abc=def=ghi"
+        self.assertEqual(
+            filters.environment_key_names(environ), ["STRATA_API_KEY"]
+        )
+
+    def test_an_entry_without_an_equals_sign_is_not_a_variable(self) -> None:
+        self.assertEqual(filters.environment_key_names("NOEQUALS"), [])
+
+    def test_an_empty_environment_yields_no_names(self) -> None:
+        self.assertEqual(filters.environment_key_names(""), [])
+        self.assertEqual(filters.environment_key_names(None), [])
+
+    def test_the_presence_is_reported_for_the_wanted_keys(self) -> None:
+        present = ["STRATA_API_KEY", "STRATA_ROUTE_TAIL_SKIP"]
+        self.assertEqual(
+            filters.environment_key_presence(
+                ["STRATA_API_KEY", "STRATA_CACHE_DIAG", "STRATA_ROUTE_TAIL_SKIP"],
+                present,
+            ),
+            [
+                ["STRATA_API_KEY", "present"],
+                ["STRATA_CACHE_DIAG", "absent"],
+                ["STRATA_ROUTE_TAIL_SKIP", "present"],
+            ],
+        )
+
+    def test_the_presence_keeps_the_order_of_the_wanted_keys(self) -> None:
+        self.assertEqual(
+            filters.environment_key_presence(["B", "A"], ["A", "B"]),
+            [["B", "present"], ["A", "present"]],
+        )
+
+    def test_an_absent_environment_makes_every_key_absent(self) -> None:
+        self.assertEqual(
+            filters.environment_key_presence(["A"], []),
+            [["A", "absent"]],
+        )
+
+
+class P40HostSurveyTests(unittest.TestCase):
+    """The read-only survey of the P40 inference VM.
+
+    The survey is read-only by construction: every task in the role reads,
+    and the only writes are the two controller-side tasks that write the
+    evidence to the control host. The tests below assert that property
+    mechanically, because a survey that changed the guest would be a
+    deployment and not a survey.
+    """
+
+    SURVEY_ROLE = ROOT / "roles" / "p40_host_survey"
+    SURVEY_TASKS = SURVEY_ROLE / "tasks" / "main.yml"
+    SURVEY_PLAYBOOK = ROOT / "playbooks" / "p40_host_survey.yml"
+
+    def test_the_survey_role_and_playbook_exist(self) -> None:
+        self.assertTrue(self.SURVEY_TASKS.is_file())
+        self.assertTrue(self.SURVEY_PLAYBOOK.is_file())
+
+    def test_the_survey_uses_no_module_that_changes_the_guest(self) -> None:
+        """No task of the survey may install, build, restart or write."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        forbidden = (
+            "ansible.builtin.apt",
+            "ansible.builtin.package",
+            "ansible.builtin.pip",
+            "ansible.builtin.systemd_service",
+            "ansible.builtin.service",
+            "ansible.builtin.git",
+            "ansible.builtin.command:",
+        )
+        # The `command` module is allowed, because every read of the guest
+        # goes through it; the check below is on the *modules* that change
+        # something.
+        for module in forbidden:
+            if module == "ansible.builtin.command:":
+                continue
+            self.assertNotIn(module, text, module)
+
+    def test_the_survey_declares_no_change(self) -> None:
+        """Every read-only task declares `changed_when: false`."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^- name: ", text)[1:]
+        self.assertTrue(blocks)
+        checked = 0
+        for block in blocks:
+            if "ansible.builtin.command:" not in block:
+                continue
+            checked += 1
+            if "changed_when: false" not in block:
+                self.fail(
+                    "a command task does not declare changed_when: false: "
+                    + block.splitlines()[0]
+                )
+        self.assertGreater(checked, 0)
+
+    def test_the_survey_never_reads_the_api_key_credential(self) -> None:
+        """The credential file itself is never read by the survey."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        self.assertNotIn("polystrata_service_api_key_credential_file", text)
+        self.assertNotIn("polystrata_api_key", text)
+
+    def test_the_survey_does_not_decrypt_the_secret(self) -> None:
+        """The survey play does not include the `sops_secret` role.
+
+        The check looks at the play's *roles*, and not at its comments: the
+        playbook explains in prose that the role is deliberately absent.
+        """
+        text = self.SURVEY_PLAYBOOK.read_text(encoding="utf-8")
+        roles = [
+            line.strip()
+            for line in text.splitlines()
+            if line.strip().startswith("- role:")
+        ]
+        self.assertEqual(roles, ["- role: p40_host_survey"])
+
+    def test_the_survey_writes_only_to_the_control_host(self) -> None:
+        """Every write of the survey is delegated to the controller.
+
+        The tasks of the role are separated by their `- name:` markers, and
+        each block is checked on its own: a write that reached the guest
+        would be a deployment and not a survey.
+        """
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^- name: ", text)[1:]
+        writes = [
+            block
+            for block in blocks
+            if "ansible.builtin.copy:" in block
+            or "ansible.builtin.file:" in block
+        ]
+        self.assertTrue(writes, "the survey writes no evidence at all")
+        for block in writes:
+            self.assertIn("delegate_to: localhost", block)
+            self.assertIn("ansible_remote_tmp", block)
+
+    def test_the_survey_reports_only_the_presence_of_the_environment_keys(
+        self,
+    ) -> None:
+        """The environment is reduced to its key names before it is recorded."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        self.assertIn("environment_key_names", text)
+        self.assertIn("environment_key_presence", text)
 
 
 if __name__ == "__main__":

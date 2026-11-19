@@ -87,6 +87,23 @@ The capacity report, the measured values, the execution record and the
 operating manual are in
 [`../docs/operations/`](../docs/operations/).
 
+### The read-only host survey
+
+The `p40_host_survey` role reads the running state of the inference guest
+and writes the observations to the control host. It installs nothing, it
+builds nothing, it restarts nothing and it writes nothing on the guest;
+the only writes are the two controller-side tasks that produce the
+evidence. It does not decrypt the API key, and it reports the *presence*
+of the service's environment keys and never their values.
+
+```sh
+export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
+ansible-playbook -i inventory/homelab.ini playbooks/p40_host_survey.yml
+```
+
+The evidence that the survey produces is
+`../docs/forensics/p40-host-survey.md`.
+
 ## Requirements
 
 * macOS control host with Ansible Core and `ansible-lint` installed.

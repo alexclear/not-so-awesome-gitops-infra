@@ -1,3 +1,7 @@
 __pycache__/
 *.py[cod]
 .ansible/
+# The survey's raw observations. They are written on the control host by
+# the `p40_host_survey` role and they are the run's output, not source.
+# The evidence that is committed is `docs/forensics/p40-host-survey.md`.
+.evidence/
