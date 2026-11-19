@@ -2359,3 +2359,136 @@ and they are **not** closed by it:
 The seven steps of the qualification are therefore **proven**, and the
 verdict of ACT-NETFLOW-LAB-04 moves from `HALT_LIVE` to **`GO`**, with
 the three limits above recorded as outstanding observations.
+
+## 17. The closure review of the qualified commit
+
+The closure review accepted the live `GO` for the seven-step
+qualification and found **two P1 defects in the Ansible nfdump
+remediation**. Neither invalidated the observed live result, and both
+affect the repeatability and the safety of a future deployment. Both
+are confirmed, corrected and proven on the live collector.
+
+| Commit | Subject |
+| --- | --- |
+| `d37568a` | correct the two assertions of the nfdump remediation |
+| `4a4554d` | make the remediation of the package instance idempotent |
+
+### 17.1 P1 — the assertion on the state of the instance was falsely green
+
+The assertion selected the instance with a **nested** template
+expression inside a string literal:
+
+```yaml
+| selectattr('key', 'equalto', 'nfdump@{{ flow_collector_nfdump_package_instance }}.service')
+```
+
+Ansible does not evaluate a template expression inside a **string**
+recursively, and the literal matches no key at all. The selection was
+therefore **empty**, the state was `not-found`, and the assertion was
+**falsely green** while the instance was running.
+
+The defect was reproduced with Ansible's own engine, against a service
+dictionary in which the instance runs:
+
+```
+literal select  : 0
+literal state   : not-found
+literal verdict : True      <-- the assertion ACCEPTS a running instance
+concat select  : 1
+concat state   : running
+concat verdict : False     <-- the assertion REJECTS a running instance
+```
+
+The name is now concatenated:
+
+```yaml
+| selectattr(
+    'key',
+    'equalto',
+    'nfdump@' ~ flow_collector_nfdump_package_instance ~ '.service')
+```
+
+The test renders the **real** expression of the role — it is read out
+of the task file with the YAML parser of the repository — with
+Ansible's own engine, and it requires the assertion to **fail** for a
+running instance and to **pass** for a stopped one. The control is
+**not vacuous**: it fails against the expression of the defect.
+
+### 17.2 P1 — the removal of the configuration could follow a failed archive
+
+The copy of the configuration used `force: false` and
+`failed_when: false`, and the removal of the source used
+`failed_when: false` as well, with no dependency between the two.
+
+**The live collector shows what that costs.** The copy failed — the
+source belongs to `root` and the role runs as the `ubuntu` user — the
+failure was suppressed, the removal went on, and the archive was
+**empty** while the configuration was gone:
+
+```
+total 8
+drwxr-xr-x 2 root root 4096 Nov 19 22:39 .
+drwxr-x--- 3 root root 4096 Nov 19 22:39 ..
+--- the source ---
+/var/backups/flow-collector/nfdump-default.conf: No such file or directory
+```
+
+The configuration was recovered from the package, which keeps it as a
+conffile, and the **mask** — the mechanism that the generator of the
+package cannot defeat — held the instance down throughout.
+
+The remediation now:
+
+* compares the archive with the source **by their checksums** before
+  the copy, and **halts** on a conflict: it overwrites neither and
+  removes neither;
+* verifies the archive **after** the copy, and the removal of the
+  source depends on that verification;
+* does not suppress the failure of the copy, of the removal and of the
+  **mask**;
+* reads the effective `LoadState` back from the manager and asserts
+  that the instance is masked.
+
+### 17.3 The idempotent rerun
+
+The closure review asked for an idempotent rerun, and the first rerun
+of the corrected remediation failed:
+
+```
+fatal: [ubuntu-flow-collector-01]: FAILED! => {"changed": false,
+    "msg": "Source /etc/nfdump/default.conf not found"}
+```
+
+The copy ran on every run, and the source is gone after the first one.
+The copy therefore only runs when the source is there, and the
+verification of the archive accepts a source that is already absent.
+
+Two consecutive reruns of the playbook now complete with `changed=0`
+and without a failure:
+
+```
+PLAY RECAP *********************************************************************
+ubuntu-flow-collector-01   : ok=150   changed=0    unreachable=0    failed=0    skipped=2
+```
+
+### 17.4 The state of the collector after the correction
+
+```
+--- the archive (verified) ---
+a1ea45b342b15117c5cfd1e3e9c691a5b89dcde592986eb782329d7bc9a2b790  /var/backups/flow-collector/nfdump-default.conf
+--- the source ---
+0
+--- the instance ---
+inactive
+masked
+--- the receivers ---
+active
+active
+--- the guard ---
+achieved: healthy | decision: ok
+   nfcapd-flow-archive.service -> healthy | running: 0
+   akvorado-stack.service -> healthy | running: 8
+```
+
+The checksum of the archive is the checksum of the configuration that
+the package ships, and the remediation is repeatable.
