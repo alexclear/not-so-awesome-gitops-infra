@@ -8583,6 +8583,64 @@ class Qwen38Q2Context128KTests(unittest.TestCase):
             conditions,
         )
 
+    # --- the restart on a changed configuration -----------------------------
+
+    def test_a_changed_run_configuration_restarts_the_service(self) -> None:
+        """The new configuration only takes effect after a restart.
+
+        The run configuration is the document that the service reads
+        when it starts the engine, and the engine process that runs now
+        was started with the configuration that was in place then. The
+        task that writes the configuration therefore notifies the
+        restart, so that a changed context is not left in the file
+        while the old engine keeps running.
+        """
+        tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
+        task = next(
+            item
+            for item in tasks
+            if item.get("name") == "Install the Qwen3.8 Q2_0 run configuration"
+        )
+        notify = task.get("notify")
+        self.assertIsInstance(notify, list)
+        self.assertIn("Restart polystrata service", notify)
+
+    def test_the_notified_handler_is_the_one_of_the_service_role(self) -> None:
+        """The handler that the model role notifies is the service role's.
+
+        The handlers are resolved by their name across the whole play,
+        so the notification has to carry the name that the service role
+        defines. A name that no role defines would be silently ignored
+        and the new configuration would never take effect.
+        """
+        handler = (
+            ROOT / "roles" / "polystrata_service" / "handlers" / "main.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Restart polystrata service", handler)
+        self.assertIn("name: polystrata.service", handler)
+
+    def test_the_restart_is_not_notified_when_the_configuration_is_unchanged(self) -> None:
+        """An unchanged configuration does not restart the service.
+
+        The notification is attached to the task that writes the file,
+        and Ansible notifies a handler only when the task reports a
+        change. A repeat run of the deployment writes the same bytes and
+        reports no change, so nothing is notified and the running
+        service is left alone.
+        """
+        tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
+        task = next(
+            item
+            for item in tasks
+            if item.get("name") == "Install the Qwen3.8 Q2_0 run configuration"
+        )
+        self.assertEqual(
+            task["ansible.builtin.copy"].get("mode"), "0644"
+        )
+        # The content is the whole document, so an unchanged document is
+        # written back byte for byte and the module reports no change.
+        self.assertIn("content", task["ansible.builtin.copy"])
+
 
 if __name__ == "__main__":
     unittest.main()

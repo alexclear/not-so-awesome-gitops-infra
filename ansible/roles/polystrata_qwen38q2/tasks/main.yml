@@ -511,6 +511,21 @@
         }
       }
   register: polystrata_qwen38q2_config
+  # The run configuration is the document that the service reads when it
+  # starts the engine, and the engine process that is running now was
+  # started with the configuration that was in place then. A changed run
+  # configuration therefore does not take effect until the service is
+  # restarted, and the restart has to be notified here.
+  #
+  # The handler is the one of the `polystrata_service` role, and the
+  # handlers are resolved by their name across the whole play, so the
+  # notification from this role fires the same handler that the service
+  # role notifies when its own unit, credential or wrapper changed.
+  #
+  # The restart is conditional in the handler's own terms: a run of the
+  # deployment whose configuration is already the desired one does not
+  # change the file, nothing is notified, and the service keeps running.
+  notify: Restart polystrata service
   tags: [qwen38q2]
 
 - name: Read the installed Qwen3.8 Q2_0 run configuration
