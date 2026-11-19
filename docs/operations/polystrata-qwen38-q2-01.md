@@ -253,3 +253,35 @@ block belongs to the model and not to the quantization:
 
 The inventory that the upstream wrote beside it records the source of the
 block: **31 tensors, 5.214 GB, in 28 shards** of the BF16 checkpoint.
+
+### The engine was already ready
+
+The engine that the `qwen` family needs is the one that the Coder
+installation already runs, and the staging rebuilt it from the pinned
+source. The deployment's own fingerprint check reads the same value on
+both sides, so the activation does **not** rebuild it:
+
+```
+engine-cuda12/BUILD.json  "src": "676ab80f90bff1b2"
+engine_source_hash.py     676ab80f90bff1b2
+```
+
+The metadata of the rebuilt engine is the one that the deployment asserts
+on: `source: local`, `version: 0.1.45`, `archs: [61]`, `toolkit: 12`,
+`cuda_dirs: [/usr/local/cuda-12.9/bin, /usr/local/cuda-12.9/lib64]`.
+
+The checkout was **not** replaced: it already carried the pinned commit
+`f66f19b9244cd30da5b30a41834d46896e808c7d` and had no modified tracked
+file, so the Coder engine, the Coder run configuration and the Qwen3.6
+artifacts are untouched by the deployment.
+
+### The service ran throughout
+
+The staging did not stop or restart the service. The health endpoint
+answered on every reading of the staging window, and it always reported
+the model that ran before the staging:
+
+```json
+{"status": "ok", "max_context": 32768, "model": "ud-q2_k_xl",
+ "images": false, "api_key": true, "loaded": true, "service": "strata"}
+```
