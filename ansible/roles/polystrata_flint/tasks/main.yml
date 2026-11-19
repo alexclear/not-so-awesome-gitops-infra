@@ -16,13 +16,44 @@
 
 # The model file is validated against its pinned SHA-256 before the service
 # is switched over to it.
-- name: Read the state of the Flint model file
-  ansible.builtin.stat:
-    path: "{{ polystrata_model_dir }}/{{ item }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: polystrata_flint_model_stats
-  loop: "{{ polystrata_model_files }}"
+#
+# The file is read through the digest cache helper and not through the
+# `stat` module with `get_checksum: true`. The `stat` module reads the
+# whole file to compute its digest, and the file is 18.5 GB, so every run
+# of the deployment spent minutes of reading of the whole file to arrive
+# at a digest that did not change. The helper records the digest beside
+# the file, together with the size and the modification time of the file
+# that it was computed from, and it re-hashes the file only when one of
+# those moved.
+- name: Read the digest of the Flint model file
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/digest_cache.py
+      digest
+      --cache-dir {{ polystrata_digest_cache_dir }}
+      {% for file in polystrata_model_files %}
+      {{ polystrata_model_dir }}/{{ file }}
+      {% endfor %}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_flint_model_digests
+  tags: [flint]
+
+- name: Assess the state of the Flint model file
+  ansible.builtin.set_fact:
+    flint_model_states: >-
+      {{ (polystrata_flint_model_digests.stdout_lines
+          | default([], true)
+          | map('from_json')
+          | digest_records_to_maps)['states'] }}
+    flint_model_checksums: >-
+      {{ (polystrata_flint_model_digests.stdout_lines
+          | default([], true)
+          | map('from_json')
+          | digest_records_to_maps)['checksums'] }}
   tags: [flint]
 
 - name: Validate the Flint model file against its pinned checksum
@@ -34,11 +65,6 @@
       deployment does not switch the service over to a model that it cannot
       verify.
     quiet: true
-  vars:
-    flint_model_states: >-
-      {{ (polystrata_flint_model_stats.results | model_shard_maps)['states'] }}
-    flint_model_checksums: >-
-      {{ (polystrata_flint_model_stats.results | model_shard_maps)['checksums'] }}
   tags: [flint]
 
 # The tokenizer is part of the model preparation. The pack folder must carry

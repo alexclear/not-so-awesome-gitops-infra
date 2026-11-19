@@ -12,10 +12,15 @@ the model.
 | --- | --- |
 | Service | `polystrata.service`, enabled and started at boot |
 | Address | `127.0.0.1:8080`, or `0.0.0.0:8080` when it is exposed to the LAN |
-| Model | Qwen3.6-35B-A3B, `UD-Q2_K_XL` |
-| Engine | `strata-poly`, CUDA 12.9, compiled for `sm_61` |
+| Model | Qwen3.8-Flash-Next, `Q2_0` (ISTA-DASLab GSQ-RCO) |
+| Engine | `strata`, CUDA 12.9, compiled for `sm_61` |
 | GPU | Tesla P40, compute capability 6.1, 23,040 MiB |
 | Authentication | an API key, delivered through a systemd credential |
+
+The Qwen3.6-35B-A3B `UD-Q2_K_XL` deployment is preserved as the rollback
+target. It runs on the `strata-poly` engine, whose artifacts were not
+touched by the deployment of the Qwen3.8 model. The record of that
+deployment is `docs/operations/polystrata-qwen38-q2-01.md`.
 
 ## The model
 
@@ -26,6 +31,7 @@ deployment activates:
 
 | Entry | Model | Engine | Artifact | Rollback |
 | --- | --- | --- | --- | --- |
+| `qwen38q2` | Qwen3.8-Flash-Next `Q2_0` | `strata` | `ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF` | the selected one |
 | `qwen36` | Qwen3.6-35B-A3B `UD-Q2_K_XL` | `strata-poly` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` | the immediate target |
 | `flint` | Flint 40B-A2.5B `UD-Q3_K_XL` | `strata-poly` | `unsloth/flint-GGUF` | the second target |
 

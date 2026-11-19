@@ -432,6 +432,38 @@ def model_artifacts_valid(
     return True
 
 
+def digest_records_to_maps(
+    digest_records: Any,
+) -> dict[str, dict[str, Any]]:
+    """Return the existence and checksum maps of digest records.
+
+    The input is the list of JSON documents that the digest helper
+    prints, one per file. Each document carries the name of the file, its
+    digest and its size. A file that the helper could not read carries an
+    ``error`` key instead of a digest, and it is reported as absent: a
+    file that cannot be read is not a file that can be published.
+
+    The maps have the same shape as the ones that ``model_shard_maps``
+    returns for the results of the ``stat`` module, so that the two can
+    be used by the same filters.
+    """
+    states: dict[str, bool] = {}
+    checksums: dict[str, str | None] = {}
+    if not isinstance(digest_records, list):
+        return {"states": states, "checksums": checksums}
+    for entry in digest_records:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("file", ""))
+        digest = entry.get("sha256")
+        error = entry.get("error")
+        # A record that carries an error describes a file that could not
+        # be read, and it is reported as absent.
+        states[name] = bool(digest) and not error
+        checksums[name] = digest if isinstance(digest, str) and digest else None
+    return {"states": states, "checksums": checksums}
+
+
 def model_download_decision(
     shard_states: Any,
     shard_checksums: Any = None,
@@ -1312,6 +1344,7 @@ class FilterModule:
             "model_artifacts_valid": model_artifacts_valid,
             "shard_validity_map": shard_validity_map,
             "model_shard_maps": model_shard_maps,
+            "digest_records_to_maps": digest_records_to_maps,
             "model_download_decision": model_download_decision,
             "installation_decision": installation_decision,
             "service_restart_required": service_restart_required,

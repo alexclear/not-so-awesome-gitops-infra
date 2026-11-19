@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import configparser
+import hashlib
 import importlib.util
 import json
 import os
@@ -1903,6 +1904,7 @@ class FilterCallSyntaxTests(unittest.TestCase):
     CUSTOM_FILTERS = (
         "artifact_state",
         "disk_assessment",
+        "digest_records_to_maps",
         "evidence_change_required",
         "guest_agent_accepted",
         "installation_capacity_assessment",
@@ -3386,6 +3388,471 @@ class PolyStrataCheckoutTests(unittest.TestCase):
         )
         self.assertNotIn("polystrata_data_dir", task["ansible.builtin.file"]["path"])
 
+    def test_the_engine_marker_of_the_strata_engine_is_discriminating(self) -> None:
+        """The `strata` marker must not match the `strata-poly` markers.
+
+        `git grep -n` prefixes every line with `file:line:`, so the marker
+        of the `strata` engine has to be matched as `:EXE = `. The bare
+        form `EXE = ` also matches the `POLY_EXE = ` and the
+        `OLD_POLY_EXE = ` lines of the other engine, and the assertion
+        would then accept a revision that carries the model family on
+        the wrong engine.
+        """
+        task = self._task(
+            "Require the selected model family and its engine in the pinned source"
+        )
+        conditions = task["ansible.builtin.assert"]["that"]
+        strata_condition = [
+            condition for condition in conditions if ":EXE = " in str(condition)
+        ]
+        self.assertEqual(
+            len(strata_condition),
+            1,
+            "the assertion must match the `strata` engine with ':EXE = '",
+        )
+        # The bare form must not appear anywhere in the assertion: it
+        # would accept the markers of the other engine as well.
+        for condition in conditions:
+            self.assertNotIn(
+                "'EXE = '",
+                str(condition),
+                "the bare marker form matches the markers of both engines",
+            )
+
+
+class ModelFamilyEngineMarkerTests(unittest.TestCase):
+    """The marker of the selected engine must be the one of that engine.
+
+    The `qwen` family of the original Qwen3.8-Flash-Next runs on the
+    `strata` engine, and the `strata-poly` engine does not carry the
+    `qwen4exp` architecture. The assertion that proves this has to be
+    discriminating, so a revision that carries the family on the wrong
+    engine is refused.
+    """
+
+    ROLE = ROOT / "roles" / "polystrata" / "tasks" / "main.yml"
+
+    # The output of `git grep -n` on the pinned upstream `setup.py`. It is
+    # the real shape of the output: every line carries the `file:line:`
+    # prefix that the `-n` flag adds.
+    GREP_OUTPUT = (
+        'setup.py:269:    "Q2_0": {"about": "2-bit, the fastest", '
+        '"families": ("qwen",)},\n'
+        'setup.py:429:    "qwen": {"title": "Qwen3.8-Flash-Next", ...},\n'
+        'setup.py:773:EXE = "strata.exe" if WIN else "strata"\n'
+        'setup.py:780:POLY_EXE = "strata-poly.exe" if WIN else "strata-poly"\n'
+        'setup.py:790:ENGINE_POLY_DIR = "engine-poly"\n'
+        'setup.py:791:OLD_POLY_EXE = "strata-glm.exe" if WIN else "strata-glm"\n'
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tasks = yaml.safe_load(cls.ROLE.read_text(encoding="utf-8"))
+
+    def _task(self, name: str) -> dict:
+        for task in self.tasks:
+            if task.get("name") == name:
+                return task
+        raise AssertionError(f"the task {name!r} is missing from the role")
+
+    def test_the_strata_engine_marker_matches_only_its_own_line(self) -> None:
+        """The `:EXE = ` form matches exactly the line of the engine."""
+        self.assertEqual(self.GREP_OUTPUT.count(":EXE = "), 1)
+
+    def test_the_bare_marker_form_matches_the_other_engine_as_well(self) -> None:
+        """The bare form is not discriminating, and must not be used."""
+        self.assertEqual(self.GREP_OUTPUT.count("EXE = "), 3)
+
+    def test_the_grep_restricts_itself_to_the_engine_constant(self) -> None:
+        """The grep must ask for the constant of the `strata` engine."""
+        task = self._task("Read the upstream model family markers")
+        command = task["ansible.builtin.command"]["cmd"]
+        self.assertIn("'^EXE = '", command)
+        self.assertIn("'POLY_EXE'", command)
+        self.assertIn("'ENGINE_POLY_DIR'", command)
+
+
+class NoRepeatedHashingTests(unittest.TestCase):
+    """No role may hash a model shard with the `stat` module.
+
+    The `stat` module reads the whole file to compute its digest, and the
+    model is 66.4 GB. Every run of the deployment therefore spent several
+    minutes of reading of the whole model to arrive at a digest that did
+    not change, and the deployment hashed the same shards three times
+    over.
+
+    The digests are computed by the digest cache helper instead, which
+    records the digest beside the file and re-hashes the file only when
+    the size or the modification time moved.
+    """
+
+    ROLES = (
+        "inference_base",
+        "polystrata",
+        "polystrata_flint",
+        "polystrata_qwen36",
+        "polystrata_qwen38q2",
+    )
+
+    def test_no_role_hashes_a_model_shard_with_the_stat_module(self) -> None:
+        """No role asks the `stat` module for a checksum."""
+        for role in self.ROLES:
+            path = ROOT / "roles" / role / "tasks" / "main.yml"
+            tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for task in tasks:
+                module = task.get("ansible.builtin.stat")
+                if not isinstance(module, dict):
+                    continue
+                if module.get("get_checksum") is True:
+                    self.fail(
+                        f"{role}: the task {task.get('name')!r} hashes the file "
+                        "with the `stat` module"
+                    )
+
+    def test_the_shards_are_read_through_the_digest_cache(self) -> None:
+        """Every role that proves a digest reads the digest cache."""
+        for role in self.ROLES:
+            path = ROOT / "roles" / role / "tasks" / "main.yml"
+            source = path.read_text(encoding="utf-8")
+            if "digest_cache.py" not in source:
+                continue
+            self.assertIn("digest_cache_dir", source, role)
+
+    def test_the_digest_cache_directory_is_declared_once(self) -> None:
+        """The directory of the records has one declaration."""
+        group_vars = yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8"))
+        self.assertIn("polystrata_digest_cache_dir", group_vars)
+        self.assertEqual(
+            group_vars["polystrata_digest_cache_dir"],
+            "{{ polystrata_data_dir }}/.digests",
+        )
+
+    def test_the_digest_cache_helper_is_installed_by_the_shared_role(self) -> None:
+        """The helper is installed once, by the shared role."""
+        path = ROOT / "roles" / "polystrata" / "tasks" / "main.yml"
+        tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
+        installed = [
+            task
+            for task in tasks
+            if task.get("name") == "Install the digest cache helper"
+        ]
+        self.assertEqual(len(installed), 1)
+        self.assertEqual(
+            installed[0]["ansible.builtin.copy"]["src"], "digest_cache.py"
+        )
+
+
+class DigestArgumentListTests(unittest.TestCase):
+    """The arguments of the digest helper are a list, not a string.
+
+    The expectation of a shard is a JSON document, and it carries a
+    space. The `command` module splits a command string on whitespace,
+    so a string would hand the two halves of the expectation to the
+    helper as two arguments, and the helper would refuse to read the
+    expectation at all.
+    """
+
+    ROLES = ("polystrata_qwen36", "polystrata_qwen38q2")
+
+    def test_the_verification_uses_an_argument_list(self) -> None:
+        """No role passes the expectation as a command string."""
+        for role in self.ROLES:
+            path = ROOT / "roles" / role / "tasks" / "main.yml"
+            tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for task in tasks:
+                module = task.get("ansible.builtin.command")
+                if not isinstance(module, dict):
+                    continue
+                if "digest_cache.py" not in str(module.get("cmd", "")):
+                    if "verify" not in str(module.get("argv", "")):
+                        continue
+                if "verify" not in str(module):
+                    continue
+                self.assertIn(
+                    "argv",
+                    module,
+                    f"{role}: {task.get('name')} passes a command string",
+                )
+                self.assertNotIn("cmd", module, role)
+
+    def test_the_expectation_is_one_argument(self) -> None:
+        """The expectation is a single element of the argument list."""
+        for role in self.ROLES:
+            path = ROOT / "roles" / role / "tasks" / "main.yml"
+            tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for task in tasks:
+                module = task.get("ansible.builtin.command")
+                if not isinstance(module, dict) or "argv" not in module:
+                    continue
+                arguments = [str(item) for item in module["argv"]]
+                if "--expected" not in arguments:
+                    continue
+                index = arguments.index("--expected")
+                # The expectation is one element of the list, and the
+                # file that it describes is the one that follows it.
+                self.assertIn("sha256", arguments[index + 1], role)
+                self.assertNotIn(
+                    "sha256",
+                    arguments[index + 2] if index + 2 < len(arguments) else "",
+                    role,
+                )
+
+
+class MtpDraftLayerTests(unittest.TestCase):
+    """The MTP draft layer is a directory, and it is measured as one.
+
+    The upstream `tools/mtp_rt.py` writes four files into the layer: the
+    routed experts, the dense tensors, the vocabulary of the draft and
+    the index of the dense tensors. The declared size is therefore the
+    size of the whole layer, and a check that measures one file against
+    the size of the layer refuses a draft layer whose bytes are in fact
+    complete.
+    """
+
+    ROLE = ROOT / "roles" / "polystrata_qwen38q2" / "tasks" / "main.yml"
+
+    # The four files that the upstream procedure writes, with the sizes
+    # that the guest carries them in.
+    LAYER_FILES = {
+        "experts.bin": 707788800,
+        "dense.bin": 116099072,
+        "draft_vocab.bin": 425196,
+        "dense.txt": 1851,
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tasks = yaml.safe_load(cls.ROLE.read_text(encoding="utf-8"))
+
+    def _task(self, name: str) -> dict:
+        for task in self.tasks:
+            if task.get("name") == name:
+                return task
+        raise AssertionError(f"the task {name!r} is missing from the role")
+
+    def test_the_layer_is_measured_as_the_sum_of_its_files(self) -> None:
+        """The declared size is the size of the whole layer."""
+        self.assertEqual(sum(self.LAYER_FILES.values()), 824314919)
+
+    def test_the_layer_is_read_as_a_directory(self) -> None:
+        """The state of the layer is the state of its directory."""
+        task = self._task("Read the state of the MTP draft layer")
+        path = task["ansible.builtin.stat"]["path"]
+        self.assertEqual(
+            path,
+            "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}",
+        )
+
+    def test_every_file_of_the_layer_is_read(self) -> None:
+        """All four files of the layer are read."""
+        task = self._task("Read the state of the files of the MTP draft layer")
+        self.assertEqual(
+            sorted(task["loop"]),
+            ["dense.bin", "dense.txt", "draft_vocab.bin", "experts.bin"],
+        )
+
+    def test_the_size_of_the_layer_is_the_sum_of_its_files(self) -> None:
+        """The total is computed from the files, not from the directory.
+
+        The `stat` module reports the size of the directory entry itself
+        for a directory, not the size of its contents, so the total has
+        to be the sum of the files.
+        """
+        task = self._task("Assess the size of the MTP draft layer")
+        expression = str(task["ansible.builtin.set_fact"])
+        self.assertIn("map(attribute='stat.size')", expression)
+        self.assertIn("sum", expression)
+
+    def test_the_layer_assertion_requires_every_file(self) -> None:
+        """A layer with a missing file is refused."""
+        task = self._task("Require the MTP draft layer of the Qwen3.8 Q2_0 model")
+        conditions = [str(item) for item in task["ansible.builtin.assert"]["that"]]
+        joined = " ".join(conditions)
+        self.assertIn("selectattr('stat.exists', 'equalto', false)", joined)
+        self.assertIn("isdir", joined)
+
+    def test_the_layer_is_not_hashed_to_be_measured(self) -> None:
+        """The size of the layer is read, not hashed."""
+        for name in (
+            "Read the state of the MTP draft layer",
+            "Read the state of the files of the MTP draft layer",
+        ):
+            task = self._task(name)
+            self.assertIs(task["ansible.builtin.stat"]["get_checksum"], False, name)
+
+
+class DigestCacheHelperTests(unittest.TestCase):
+    """The digest of a shard is computed once and remembered beside it.
+
+    The two shards of the Qwen3.8 Q2_0 model are 66.4 GB. Hashing them
+    on every run of the deployment costs several minutes of reading of
+    the whole model, and nothing about the model changes between two
+    runs. The helper therefore records the digest of a file beside the
+    file, together with the size and the modification time of the file
+    that the digest was computed from.
+    """
+
+    HELPER = ROOT / "roles" / "polystrata" / "files" / "digest_cache.py"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "digest_cache", cls.HELPER
+        )
+        assert spec is not None and spec.loader is not None
+        cls.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.module)
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.cache = Path(self.directory.name) / "cache"
+        self.artifact = Path(self.directory.name) / "shard.gguf"
+        self.artifact.write_bytes(b"qwen3.8 flash next")
+
+    def test_the_digest_of_a_file_is_its_sha256(self) -> None:
+        """The helper computes the SHA-256 of the whole file."""
+        expected = hashlib.sha256(b"qwen3.8 flash next").hexdigest()
+        self.assertEqual(self.module.digest_of(self.artifact), expected)
+
+    def test_the_record_is_written_beside_the_file(self) -> None:
+        """The record lives in the cache directory, named after the file."""
+        self.module.command_digest(self.cache, [self.artifact])
+        record = self.cache / "shard.gguf.sha256.json"
+        self.assertTrue(record.exists())
+        document = json.loads(record.read_text(encoding="utf-8"))
+        self.assertEqual(document["file"], "shard.gguf")
+        self.assertEqual(len(document["sha256"]), 64)
+        self.assertEqual(document["size"], self.artifact.stat().st_size)
+
+    def test_a_unchanged_file_is_not_hashed_again(self) -> None:
+        """The second run reads the record instead of the file."""
+        first = self.module.command_digest(self.cache, [self.artifact])
+        self.assertEqual(first, 0)
+        self.assertTrue(self.module.read_record(self.cache, self.artifact))
+        # The record describes the file, so the helper does not read it.
+        self.assertTrue(
+            self.module.record_matches(
+                self.module.read_record(self.cache, self.artifact), self.artifact
+            )
+        )
+
+    def test_a_changed_file_is_hashed_again(self) -> None:
+        """A file whose bytes moved is hashed again."""
+        self.module.command_digest(self.cache, [self.artifact])
+        before = self.module.read_record(self.cache, self.artifact)
+        # The file is rewritten with the same length, so that only the
+        # modification time can tell the two apart. The time is set
+        # explicitly, because a rewrite that happens inside the same
+        # tick of the clock of the filesystem would leave the record
+        # valid, and the test would then prove nothing.
+        self.artifact.write_bytes(b"Qwen3.8 Flash Next")
+        os.utime(self.artifact, (before["mtime"] + 60, before["mtime"] + 60))
+        self.assertFalse(
+            self.module.record_matches(before, self.artifact),
+            "the record of the old file must not describe the new file",
+        )
+        self.module.command_digest(self.cache, [self.artifact])
+        refreshed = self.module.read_record(self.cache, self.artifact)
+        self.assertTrue(self.module.record_matches(refreshed, self.artifact))
+        self.assertNotEqual(before["sha256"], refreshed["sha256"])
+
+    def test_a_record_of_another_size_does_not_describe_the_file(self) -> None:
+        """A record of a different file never describes the file in place."""
+        self.module.command_digest(self.cache, [self.artifact])
+        record = self.module.read_record(self.cache, self.artifact)
+        self.artifact.write_bytes(b"a much longer content than before")
+        self.assertFalse(self.module.record_matches(record, self.artifact))
+
+    def test_the_size_alone_does_not_describe_the_file(self) -> None:
+        """A file of the same size but another time is another file."""
+        self.module.command_digest(self.cache, [self.artifact])
+        record = self.module.read_record(self.cache, self.artifact)
+        self.artifact.write_bytes(b"Qwen3.8 Flash Next")
+        os.utime(self.artifact, (record["mtime"] + 60, record["mtime"] + 60))
+        self.assertEqual(record["size"], self.artifact.stat().st_size)
+        self.assertFalse(self.module.record_matches(record, self.artifact))
+
+    def test_a_corrupt_record_is_treated_as_no_record(self) -> None:
+        """A record that cannot be parsed is the evidence of a partial write."""
+        self.module.command_digest(self.cache, [self.artifact])
+        (self.cache / "shard.gguf.sha256.json").write_text("{not json", encoding="utf-8")
+        self.assertIsNone(self.module.read_record(self.cache, self.artifact))
+        # The helper therefore hashes the file again instead of trusting it.
+        self.assertFalse(
+            self.module.record_matches(
+                self.module.read_record(self.cache, self.artifact), self.artifact
+            )
+        )
+
+    def test_the_verification_refuses_a_wrong_digest(self) -> None:
+        """A digest that is not the pinned one is refused."""
+        self.module.command_digest(self.cache, [self.artifact])
+        expected = {"shard.gguf": "0" * 64}
+        status = self.module.command_verify(self.cache, expected, [self.artifact])
+        self.assertEqual(status, 1)
+
+    def test_the_verification_accepts_the_pinned_digest(self) -> None:
+        """The digest that the deployment expects is accepted."""
+        self.module.command_digest(self.cache, [self.artifact])
+        expected = {"shard.gguf": self.module.digest_of(self.artifact)}
+        status = self.module.command_verify(self.cache, expected, [self.artifact])
+        self.assertEqual(status, 0)
+
+    def test_an_expectation_without_a_digest_is_refused(self) -> None:
+        """A mistyped expectation is never mistaken for a match."""
+        with self.assertRaises(ValueError):
+            self.module.parse_expected(["shard.gguf=not-json"])
+        with self.assertRaises(ValueError):
+            self.module.parse_expected(['shard.gguf={"size": 1}'])
+
+
+class DigestRecordsFilterTests(unittest.TestCase):
+    """The digest records of the helper are read as the shard maps."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.filters = importlib.import_module("filter_plugins.polystrata_filters")
+
+    def test_a_record_becomes_a_state_and_a_checksum(self) -> None:
+        """A record that carries a digest describes a file that is there."""
+        records = [{"file": "a.gguf", "sha256": "a" * 64, "size": 10}]
+        maps = self.filters.digest_records_to_maps(records)
+        self.assertEqual(maps["states"], {"a.gguf": True})
+        self.assertEqual(maps["checksums"], {"a.gguf": "a" * 64})
+
+    def test_a_record_with_an_error_is_an_absent_file(self) -> None:
+        """A file that could not be read is not a file that can be used."""
+        records = [{"file": "a.gguf", "error": "absent"}]
+        maps = self.filters.digest_records_to_maps(records)
+        self.assertEqual(maps["states"], {"a.gguf": False})
+        self.assertEqual(maps["checksums"], {"a.gguf": None})
+
+    def test_a_list_that_is_not_a_list_yields_empty_maps(self) -> None:
+        """The filter refuses to raise on a malformed input."""
+        maps = self.filters.digest_records_to_maps("not a list")
+        self.assertEqual(maps["states"], {})
+        self.assertEqual(maps["checksums"], {})
+
+    def test_the_maps_are_usable_by_the_digest_filters(self) -> None:
+        """The maps have the shape that the other filters expect."""
+        records = [
+            {"file": "a.gguf", "sha256": "a" * 64},
+            {"file": "b.gguf", "sha256": "b" * 64},
+        ]
+        maps = self.filters.digest_records_to_maps(records)
+        expected = {"a.gguf": "a" * 64, "b.gguf": "b" * 64}
+        self.assertTrue(
+            self.filters.model_artifacts_valid(
+                maps["states"], maps["checksums"], expected
+            )
+        )
+        decision = self.filters.model_download_decision(
+            maps["states"], maps["checksums"], expected
+        )
+        self.assertFalse(decision["download_required"])
+        self.assertEqual(decision["missing_shards"], [])
+
 
 class ModelStorageDeploymentTests(unittest.TestCase):
     """The storage playbook is separate from the read-only preflight."""
@@ -3542,9 +4009,18 @@ class ModelSelectionDeploymentTests(unittest.TestCase):
         )
         cls.models = cls.group_vars["polystrata_models"]
 
-    def test_the_selected_model_is_qwen36_by_default(self) -> None:
-        """The deployment activates Qwen3.6 unless it is told otherwise."""
-        self.assertEqual(self.group_vars["polystrata_model_select"], "qwen36")
+    def test_the_selected_model_is_qwen38_q2_0(self) -> None:
+        """The deployment activates the Qwen3.8 Q2_0 model.
+
+        This ACT switches the selection from Qwen3.6 to the original
+        Qwen3.8-Flash-Next in the ISTA-DASLab GSQ-RCO Q2_0 quantization.
+        The selection always names an entry of the registry, and the
+        Qwen3.6 entry stays in the registry as the rollback target.
+        """
+        selected = self.group_vars["polystrata_model_select"]
+        self.assertEqual(selected, "qwen38q2")
+        self.assertIn(selected, self.group_vars["polystrata_models"])
+        self.assertIn("qwen36", self.group_vars["polystrata_models"])
 
     def test_the_registry_carries_both_models(self) -> None:
         """Qwen3.6, Flint and Qwen3.8 Q2_0 are all known."""
@@ -3940,6 +4416,67 @@ class Qwen38Q2DeploymentTests(unittest.TestCase):
         digest = tasks.index("Verify the digest of the staged Qwen3.8 Q2_0")
         publish = tasks.index("Publish the verified Qwen3.8 Q2_0")
         self.assertLess(digest, publish)
+
+    def test_the_published_digest_assertion_pipes_the_states(self) -> None:
+        """The digest assertion has to pipe the *states* into the filter.
+
+        `model_artifacts_valid` takes the states as its piped value and the
+        checksums as its second argument. Piping the checksums map instead
+        leaves the states undefined, and the filter then refuses an
+        installation whose bytes are in fact correct: it reported a
+        mismatch for a model whose two shards carried their pinned SHA-256
+        digests exactly.
+        """
+        tasks = yaml.safe_load(self.TASKS.read_text(encoding="utf-8"))
+        assertion = None
+        for task in tasks:
+            if task.get("name") == (
+                "Require the published Qwen3.8 Q2_0 artifacts to match their "
+                "pinned digests"
+            ):
+                assertion = task
+                break
+        self.assertIsNotNone(assertion, "the digest assertion is missing")
+        conditions = assertion["ansible.builtin.assert"]["that"]
+        condition = next(
+            str(item) for item in conditions if "model_artifacts_valid" in str(item)
+        )
+        self.assertIn("model_artifacts_valid", condition)
+        # The piped value has to be the states, and the checksums have to
+        # be the second argument.
+        piped = condition.split("|", 1)[0].strip()
+        self.assertIn("states", piped, "the filter has to be piped the states")
+        self.assertNotIn("checksums", piped)
+        arguments = condition.split("model_artifacts_valid(", 1)[1]
+        self.assertIn("checksums", arguments)
+        self.assertNotIn("states", arguments)
+
+    def test_every_role_that_verifies_a_digest_pipes_the_states(self) -> None:
+        """No role may pipe the checksums into the digest filter.
+
+        The shared `polystrata` role and the `polystrata_flint` role
+        already pipe the states. The Qwen3.8 Q2_0 role is the model that
+        this ACT deploys, and it has to agree with them.
+        """
+        for role in ("polystrata", "polystrata_flint", "polystrata_qwen38q2"):
+            path = ROOT / "roles" / role / "tasks" / "main.yml"
+            tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for task in tasks:
+                conditions = (
+                    task.get("ansible.builtin.assert", {}).get("that", [])
+                    if isinstance(task.get("ansible.builtin.assert"), dict)
+                    else []
+                )
+                for condition in conditions:
+                    text = str(condition)
+                    if "model_artifacts_valid" not in text:
+                        continue
+                    piped = text.split("|", 1)[0].strip()
+                    self.assertIn(
+                        "states",
+                        piped,
+                        f"{role}: {task.get('name')} pipes the wrong map",
+                    )
 
     def test_a_valid_shard_is_not_fetched_again(self) -> None:
         """The download decision is made per shard.

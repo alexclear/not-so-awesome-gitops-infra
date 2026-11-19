@@ -3,6 +3,22 @@ polystrata_service_user: polystrata
 polystrata_service_group: polystrata
 polystrata_install_dir: /opt/polystrata
 polystrata_data_dir: /srv/polystrata-data
+# The directory that holds the digest records of the model shards.
+#
+# The SHA-256 of a file is the only proof of its identity, and the model
+# is 66.4 GB. The record of a shard is written beside the shard, so that
+# a later run of the deployment reads the record instead of hashing the
+# 66 GB again. The record carries the digest, the size and the
+# modification time of the file that the digest was computed from, and it
+# is used only when it describes the file that is actually in place.
+#
+# The directory lives on the model filesystem, next to the shards, so
+# that the record and the file that it describes are on the same
+# filesystem and the record is removed together with the model.
+#
+# Every role that proves the identity of a shard reads this one
+# declaration, so that they all hash a shard once and share the record.
+polystrata_digest_cache_dir: "{{ polystrata_data_dir }}/.digests"
 # The permissions of the model data directory. The storage role creates the
 # mount point and the PolyStrata role manages the contents of the same
 # directory, so both read one declaration here. Without it the two roles
@@ -32,7 +48,7 @@ model_storage_disk_mount_by_uuid: true
 # qwen38q2 deploys the original Qwen3.8-Flash-Next in the ISTA-DASLab
 # GSQ-RCO Q2_0 quantization, on the `strata` engine that the upstream
 # `docs/BACKENDS.md` names for the `qwen4exp` architecture.
-polystrata_model_select: qwen36
+polystrata_model_select: qwen38q2
 # The model registry. Each entry carries only the model-specific
 # metadata: the upstream family, the quantization, the engine, the
 # artifact's identity and the run configuration's own name. The shared

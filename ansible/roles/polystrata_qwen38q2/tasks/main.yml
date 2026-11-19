@@ -30,16 +30,38 @@
     - "{{ polystrata_qwen38q2_download_staging_dir }}"
   tags: [qwen38q2]
 
-# The state of the pinned artifacts. The checksums are only computed when
-# the files are there, so the first run does not hash a file that does not
-# exist yet.
-- name: Read the state of the pinned Qwen3.8 Q2_0 artifacts
-  ansible.builtin.stat:
-    path: "{{ polystrata_model_dir }}/{{ item }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: polystrata_qwen38q2_artifact_stats
-  loop: "{{ polystrata_model_files }}"
+# The state of the pinned artifacts.
+#
+# The two shards are 66.4 GB, and the SHA-256 of a file is the only
+# proof of its identity. Hashing them on every run of the deployment
+# costs several minutes of reading of the whole model, and nothing about
+# the model changes between two runs of the deployment.
+#
+# The digest of a shard that was already proved is therefore recorded
+# *beside* the shard, together with the size and the modification time of
+# the file that the digest was computed from. A later run reads that
+# record instead of the 66 GB, and it re-hashes the file only when the
+# size or the modification time moved, which is the only way in which
+# the bytes of a file can have changed.
+#
+# The helper owns the record and the invalidation, and it prints the
+# digest of every file as a JSON document, so that the deployment reads
+# one digest per shard instead of hashing the shards itself.
+- name: Read the digests of the pinned Qwen3.8 Q2_0 artifacts
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/digest_cache.py
+      digest
+      --cache-dir {{ polystrata_digest_cache_dir }}
+      {% for file in polystrata_model_files %}
+      {{ polystrata_model_dir }}/{{ file }}
+      {% endfor %}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen38q2_artifact_digests
   tags: [qwen38q2]
 
 # The state of a partial download. A partial file is kept: the next run
@@ -51,19 +73,30 @@
   loop: "{{ polystrata_model_files }}"
   tags: [qwen38q2]
 
+# The maps of the shards that the helper reported. The helper prints one
+# JSON document per shard, and the filter turns them into the same
+# existence and checksum maps that the `stat` module produces, so that
+# the same filters decide on them.
+- name: Assess the digests of the pinned Qwen3.8 Q2_0 artifacts
+  ansible.builtin.set_fact:
+    polystrata_qwen38q2_artifact_maps: >-
+      {{ polystrata_qwen38q2_artifact_digests.stdout_lines
+         | map('from_json')
+         | digest_records_to_maps }}
+  tags: [qwen38q2]
+
 # The decision is made per shard: a shard that is present and carries its
 # pinned digest is not fetched again, and a shard that is missing or that
 # does not match is. The identity of a valid shard is never changed.
 - name: Decide which Qwen3.8 Q2_0 shards must be fetched
   ansible.builtin.set_fact:
     polystrata_qwen38q2_download_decision: >-
-      {{
-        (polystrata_qwen38q2_artifact_stats.results | model_shard_maps)['states']
-        | model_download_decision(
-            (polystrata_qwen38q2_artifact_stats.results | model_shard_maps)['checksums'],
-            polystrata_model_sha256
-          )
-      }}
+      {{ polystrata_qwen38q2_artifact_maps['states']
+         | model_download_decision(
+             polystrata_qwen38q2_artifact_maps['checksums'],
+             polystrata_model_sha256
+           )
+         }}
   tags: [qwen38q2]
 
 # The artifacts are fetched from the pinned revision of the pinned
@@ -124,26 +157,94 @@
 # The final artifacts are verified again, against the pinned digests, so
 # that an artifact that was already present is proved on every run and not
 # only on the run that downloaded it.
+#
+# The verification reads the digest records that the helper wrote, so a
+# run that has already proved the shards does not read the 66 GB again.
+# A shard whose size or whose modification time moved is hashed again by
+# the helper, because those are the only ways in which its bytes can have
+# changed.
+# The expectations of the shards. The helper reads them from a document,
+# so that the argument list of the command carries no document with a
+# space in it. The document maps the name of every shard to its pinned
+# digest.
+- name: Write the digest expectations of the Qwen3.8 Q2_0 artifacts
+  ansible.builtin.copy:
+    dest: "{{ polystrata_digest_cache_dir }}/expectations.json"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0644"
+    content: >-
+      {{ dict(polystrata_model_files
+              | zip(polystrata_model_files
+                    | map('extract', polystrata_model_sha256)
+                    | list)
+              | map('list'))
+         | to_json }}
+  tags: [qwen38q2]
+
 - name: Verify the published Qwen3.8 Q2_0 artifacts
-  ansible.builtin.stat:
-    path: "{{ polystrata_model_dir }}/{{ item }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: polystrata_qwen38q2_published_stats
-  loop: "{{ polystrata_model_files }}"
+  ansible.builtin.command:
+    # The arguments are a list and not a command string, so that an
+    # argument cannot be split. The expectation of a shard is a JSON
+    # document and it carries a space, and a command string would hand
+    # the two halves of it to the helper as two arguments.
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "{{ polystrata_install_dir }}/tools/digest_cache.py"
+      - "verify"
+      - "--cache-dir"
+      - "{{ polystrata_digest_cache_dir }}"
+      - "--expectations"
+      - "{{ polystrata_digest_cache_dir }}/expectations.json"
+      - "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}"
+      - "{{ polystrata_model_dir }}/{{ polystrata_model_files | last }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen38q2_published_digests
+  failed_when: false
   tags: [qwen38q2]
 
 - name: Require the published Qwen3.8 Q2_0 artifacts to match their pinned digests
   ansible.builtin.assert:
     that:
-      - polystrata_qwen38q2_published_stats.results | model_artifacts_valid(
-          (polystrata_qwen38q2_published_stats.results | model_shard_maps)['checksums'],
+      # The helper verifies every shard on its own and reports it, so
+      # that the report names the shard that does not match instead of
+      # only saying that the set is invalid.
+      - polystrata_qwen38q2_published_digests.rc | default(1) == 0
+      - >-
+        polystrata_qwen38q2_published_digests.stdout_lines
+        | default([], true)
+        | map('from_json')
+        | selectattr('valid', 'equalto', false)
+        | list | length == 0
+      # The filter takes the *states* as its piped value and the checksums
+      # as its second argument, exactly as the shared `polystrata` role and
+      # the `polystrata_flint` role use it. Piping the checksums map
+      # instead would leave the states undefined, and the filter would
+      # refuse an installation whose bytes are in fact correct.
+      - polystrata_qwen38q2_published_states | model_artifacts_valid(
+          polystrata_qwen38q2_published_checksums,
           polystrata_model_sha256
         )
     fail_msg: >-
       The Qwen3.8 Q2_0 artifacts do not match their pinned SHA-256 digests.
-      The deployment does not activate a model that it cannot verify.
+      The deployment does not activate a model that it cannot verify. The
+      helper reported:
+      {{ polystrata_qwen38q2_published_digests.stdout | default('') }}
+      {{ polystrata_qwen38q2_published_digests.stderr | default('') }}
     quiet: true
+  vars:
+    polystrata_qwen38q2_published_maps: >-
+      {{ polystrata_qwen38q2_published_digests.stdout_lines
+         | default([], true)
+         | map('from_json')
+         | digest_records_to_maps }}
+    polystrata_qwen38q2_published_states: >-
+      {{ polystrata_qwen38q2_published_maps['states'] }}
+    polystrata_qwen38q2_published_checksums: >-
+      {{ polystrata_qwen38q2_published_maps['checksums'] }}
   tags: [qwen38q2]
 
 # The architecture, the quantization and the expert set are the metadata
@@ -242,23 +343,69 @@
 # original BF16 checkpoint, and the guest already carried it for the
 # Coder installation: the draft block belongs to the model, not to the
 # quantization. The deployment proves that it is there.
+#
+# The draft layer is a *directory* of four files, not a single file. The
+# upstream `tools/mtp_rt.py` writes `experts.bin` (the routed experts),
+# `dense.bin` (every other tensor), `draft_vocab.bin` (the vocabulary of
+# the draft) and `dense.txt` (the index of the dense tensors). The
+# declared size is therefore the size of the whole layer, and the check
+# has to measure the whole layer. Measuring a single file against the
+# size of the layer refuses a draft layer whose bytes are in fact
+# complete.
 - name: Read the state of the MTP draft layer
   ansible.builtin.stat:
-    path: "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}/experts.bin"
+    path: "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
   register: polystrata_qwen38q2_mtp_stat
+  tags: [qwen38q2]
+
+# The four files that the upstream procedure writes into the layer.
+- name: Read the state of the files of the MTP draft layer
+  ansible.builtin.stat:
+    path: "{{ polystrata_data_dir }}/mtp/{{ polystrata_mtp_artifact }}/{{ item }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: polystrata_qwen38q2_mtp_file_stats
+  loop:
+    - experts.bin
+    - dense.bin
+    - draft_vocab.bin
+    - dense.txt
+  tags: [qwen38q2]
+
+# The size of the layer is the sum of the sizes of its files. The
+# `stat` module of a directory reports the size of the directory entry
+# itself, not the size of its contents, so the total is the sum of the
+# files.
+- name: Assess the size of the MTP draft layer
+  ansible.builtin.set_fact:
+    polystrata_qwen38q2_mtp_total_bytes: >-
+      {{ polystrata_qwen38q2_mtp_file_stats.results
+         | map(attribute='stat.size') | map('int') | sum }}
   tags: [qwen38q2]
 
 - name: Require the MTP draft layer of the Qwen3.8 Q2_0 model
   ansible.builtin.assert:
     that:
       - polystrata_qwen38q2_mtp_stat.stat.exists
-      - polystrata_qwen38q2_mtp_stat.stat.size == polystrata_mtp_size_bytes
+      - polystrata_qwen38q2_mtp_stat.stat.isdir | default(false) | bool
+      - >-
+        polystrata_qwen38q2_mtp_file_stats.results
+        | selectattr('stat.exists', 'equalto', false) | list | length == 0
+      - polystrata_qwen38q2_mtp_total_bytes | int == polystrata_mtp_size_bytes | int
     fail_msg: >-
       The MTP draft layer of the Qwen3.8 Q2_0 model is missing or has the
       wrong size. The file carries no MTP block of its own, so the draft
       layer is a separate artifact and the server cannot speculate without
       it. The upstream procedure builds it with tools/mtp_fetch.py,
-      tools/mtp_pack.py and tools/mtp_rt.py.
+      tools/mtp_pack.py and tools/mtp_rt.py. The layer holds the files
+      {{ polystrata_qwen38q2_mtp_file_stats.results | map(attribute='item')
+         | list }} and they measure
+      {{ polystrata_qwen38q2_mtp_total_bytes | int }} bytes against the
+      declared {{ polystrata_mtp_size_bytes | int }} bytes.
     quiet: true
   tags: [qwen38q2]
 

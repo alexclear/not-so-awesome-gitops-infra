@@ -30,6 +30,7 @@
     - "{{ polystrata_data_dir }}/models"
     - "{{ polystrata_data_dir }}/packs"
     - "{{ polystrata_data_dir }}/mtp"
+    - "{{ polystrata_digest_cache_dir }}"
   tags: [polystrata]
 
 - name: Read the PolyStrata installation directory state
@@ -311,6 +312,12 @@
 # `POLY_EXE` and `ENGINE_POLY_DIR`. The `qwen` family of the original
 # Qwen3.8-Flash-Next runs on the `strata` engine, because the upstream
 # `docs/BACKENDS.md` puts the `qwen4exp` architecture there.
+#
+# `git grep -n` prefixes every line with `file:line:`, so the marker of
+# the `strata` engine is matched as `:EXE = ` and not as `EXE = `. The
+# bare form would also match the `POLY_EXE = ` and the `OLD_POLY_EXE = `
+# lines of the other engine, and the assertion would then accept a
+# revision that carries the family on the wrong engine.
 - name: Read the upstream model family markers
   ansible.builtin.command:
     cmd: >-
@@ -336,7 +343,7 @@
         ('POLY_EXE' in polystrata_selected_family_support.stdout
          and 'ENGINE_POLY_DIR' in polystrata_selected_family_support.stdout)
         if polystrata_model_engine == 'strata-poly'
-        else '^EXE = ' in polystrata_selected_family_support.stdout
+        else ':EXE = ' in polystrata_selected_family_support.stdout
     fail_msg: >-
       The pinned PolyStrata source does not carry the
       {{ polystrata_model_family }} model family on the
@@ -392,6 +399,19 @@
     owner: "{{ polystrata_service_user }}"
     group: "{{ polystrata_service_group }}"
     mode: "0644"
+  tags: [polystrata]
+
+# The helper that owns the digests of the model shards. It computes the
+# SHA-256 of a shard once and records it beside the shard, so that a
+# later run of the deployment reads the record instead of hashing the
+# whole model again.
+- name: Install the digest cache helper
+  ansible.builtin.copy:
+    src: digest_cache.py
+    dest: "{{ polystrata_install_dir }}/tools/digest_cache.py"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0755"
   tags: [polystrata]
 
 # The helper that owns the lifecycle of the preserved engine. It is
@@ -543,13 +563,39 @@
          if polystrata_model_config_stat.stat.exists else {} }}
   tags: [polystrata]
 
-- name: Read model shard state and checksums
-  ansible.builtin.stat:
-    path: "{{ polystrata_model_dir }}/{{ item }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: polystrata_model_file_stats
-  loop: "{{ polystrata_model_files }}"
+# The digests of the model shards.
+#
+# The shards are read through the digest cache helper and not through the
+# `stat` module with `get_checksum: true`. The `stat` module reads the
+# whole file to compute its digest, and the model is 66.4 GB, so every
+# run of the deployment spent several minutes of reading of the whole
+# model to arrive at a digest that did not change. The helper records
+# the digest beside the shard, together with the size and the
+# modification time of the file that it was computed from, and it
+# re-hashes the file only when one of those moved.
+- name: Read the digests of the model shards
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/digest_cache.py
+      digest
+      --cache-dir {{ polystrata_digest_cache_dir }}
+      {% for file in polystrata_model_files %}
+      {{ polystrata_model_dir }}/{{ file }}
+      {% endfor %}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_model_digest_records
+  tags: [polystrata]
+
+- name: Assess the model shard state and checksums
+  ansible.builtin.set_fact:
+    polystrata_model_file_stats: >-
+      {{ polystrata_model_digest_records.stdout_lines
+         | map('from_json')
+         | digest_records_to_maps }}
   tags: [polystrata]
 
 - name: Assess installed PolyStrata artifacts
@@ -564,9 +610,9 @@
            ) }}
   vars:
     model_shard_states: >-
-      {{ (polystrata_model_file_stats.results | model_shard_maps)['states'] }}
+      {{ polystrata_model_file_stats['states'] }}
     model_shard_checksums: >-
-      {{ (polystrata_model_file_stats.results | model_shard_maps)['checksums'] }}
+      {{ polystrata_model_file_stats['checksums'] }}
     model_artifacts_valid: >-
       {{ model_shard_states
          | model_artifacts_valid(model_shard_checksums, polystrata_model_sha256) }}
@@ -662,13 +708,34 @@
     - "{{ polystrata_install_dir }}/{{ polystrata_coder_model_config }}"
   tags: [polystrata]
 
-- name: Read the state of the Coder model shards
-  ansible.builtin.stat:
-    path: "{{ polystrata_coder_model_dir }}/{{ item }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: polystrata_coder_model_stats
-  loop: "{{ polystrata_coder_model_files }}"
+# The Coder shards are read through the digest cache helper, for the
+# same reason as the shards of the selected model: they are 66.4 GB, and
+# the `stat` module would read all of them on every run of the
+# deployment to arrive at a digest that did not change.
+- name: Read the digests of the Coder model shards
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/digest_cache.py
+      digest
+      --cache-dir {{ polystrata_digest_cache_dir }}
+      {% for file in polystrata_coder_model_files %}
+      {{ polystrata_coder_model_dir }}/{{ file }}
+      {% endfor %}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_coder_model_digests
+  tags: [polystrata]
+
+- name: Assess the state of the Coder model shards
+  ansible.builtin.set_fact:
+    polystrata_coder_model_stats: >-
+      {{ polystrata_coder_model_digests.stdout_lines
+         | default([], true)
+         | map('from_json')
+         | digest_records_to_maps }}
   tags: [polystrata]
 
 - name: Require the Coder rollback target to be intact
@@ -685,7 +752,7 @@
     quiet: true
   vars:
     coder_model_states: >-
-      {{ (polystrata_coder_model_stats.results | model_shard_maps)['states'] }}
+      {{ polystrata_coder_model_stats['states'] }}
     coder_model_checksums: >-
-      {{ (polystrata_coder_model_stats.results | model_shard_maps)['checksums'] }}
+      {{ polystrata_coder_model_stats['checksums'] }}
   tags: [polystrata]

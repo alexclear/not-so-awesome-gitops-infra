@@ -25,15 +25,38 @@
     - "{{ polystrata_qwen36_download_staging_dir }}"
   tags: [qwen36]
 
-# The state of the pinned artifact. The checksum is only computed when
-# the file is there, so the first run does not hash a file that does not
-# exist yet.
-- name: Read the state of the pinned Qwen3.6 artifact
-  ansible.builtin.stat:
-    path: "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: polystrata_qwen36_artifact_stat
+# The state of the pinned artifact.
+#
+# The artifact is read through the digest cache helper and not through the
+# `stat` module with `get_checksum: true`. The `stat` module reads the
+# whole file to compute its digest, and the artifact is 12.3 GB, so every
+# run of the deployment spent minutes of reading of the whole file to
+# arrive at a digest that did not change. The helper records the digest
+# beside the file, together with the size and the modification time of
+# the file that it was computed from, and it re-hashes the file only when
+# one of those moved.
+- name: Read the digest of the pinned Qwen3.6 artifact
+  ansible.builtin.command:
+    cmd: >-
+      {{ polystrata_install_dir }}/.venv/bin/python
+      {{ polystrata_install_dir }}/tools/digest_cache.py
+      digest
+      --cache-dir {{ polystrata_digest_cache_dir }}
+      {{ polystrata_model_dir }}/{{ polystrata_model_files | first }}
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen36_artifact_digest
+  tags: [qwen36]
+
+- name: Assess the state of the pinned Qwen3.6 artifact
+  ansible.builtin.set_fact:
+    polystrata_qwen36_artifact_stat: >-
+      {{ polystrata_qwen36_artifact_digest.stdout_lines
+         | default([], true)
+         | map('from_json')
+         | digest_records_to_maps }}
   tags: [qwen36]
 
 # The state of a partial download. A partial file is kept: the next run
@@ -47,8 +70,10 @@
 - name: Decide whether the Qwen3.6 artifact must be fetched
   ansible.builtin.set_fact:
     polystrata_qwen36_download_required: >-
-      {{ not (polystrata_qwen36_artifact_stat.stat.exists
-             and polystrata_qwen36_artifact_stat.stat.checksum
+      {{ not (polystrata_qwen36_artifact_stat['states']
+                .get(polystrata_model_files | first], false)
+             and polystrata_qwen36_artifact_stat['checksums']
+                .get(polystrata_model_files | first])
                 == polystrata_model_sha256[polystrata_model_files | first]) }}
   tags: [qwen36]
 
@@ -108,21 +133,55 @@
 # The final artifact is verified again, against the pinned digest, so
 # that an artifact that was already present is proved on every run and
 # not only on the run that downloaded it.
+# The expectations of the artifact. The helper reads them from a
+# document, so that the argument list of the command carries no document
+# with a space in it.
+- name: Write the digest expectations of the Qwen3.6 artifact
+  ansible.builtin.copy:
+    dest: "{{ polystrata_digest_cache_dir }}/expectations.json"
+    owner: "{{ polystrata_service_user }}"
+    group: "{{ polystrata_service_group }}"
+    mode: "0644"
+    content: >-
+      {{ dict(polystrata_model_files
+              | zip(polystrata_model_files
+                    | map('extract', polystrata_model_sha256)
+                    | list)
+              | map('list'))
+         | to_json }}
+  tags: [qwen36]
+
 - name: Verify the published Qwen3.6 artifact
-  ansible.builtin.stat:
-    path: "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}"
-    checksum_algorithm: sha256
-    get_checksum: true
-  register: polystrata_qwen36_published_stat
+  ansible.builtin.command:
+    # The arguments are a list and not a command string, so that an
+    # argument cannot be split. The expectation of the artifact is a JSON
+    # document and it carries a space, and a command string would hand
+    # the two halves of it to the helper as two arguments.
+    argv:
+      - "{{ polystrata_install_dir }}/.venv/bin/python"
+      - "{{ polystrata_install_dir }}/tools/digest_cache.py"
+      - "verify"
+      - "--cache-dir"
+      - "{{ polystrata_digest_cache_dir }}"
+      - "--expectations"
+      - "{{ polystrata_digest_cache_dir }}/expectations.json"
+      - "{{ polystrata_model_dir }}/{{ polystrata_model_files | first }}"
+    chdir: "{{ polystrata_install_dir }}"
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: polystrata_qwen36_published_digest
+  failed_when: false
   tags: [qwen36]
 
 - name: Require the published Qwen3.6 artifact to match its pinned digest
   ansible.builtin.assert:
     that:
-      - polystrata_qwen36_published_stat.stat.exists
+      - polystrata_qwen36_published_digest.rc | default(1) == 0
       - >-
-        polystrata_qwen36_published_stat.stat.checksum
-        == polystrata_model_sha256[polystrata_model_files | first]
+        (polystrata_qwen36_published_digest.stdout_lines
+         | default([], true) | map('from_json') | map(attribute='valid') | first)
+        | default(false) | bool
     fail_msg: >-
       The Qwen3.6 artifact does not match its pinned SHA-256 digest. The
       deployment does not activate a model that it cannot verify.
