@@ -49,6 +49,57 @@ suspension that it did not verify, because a recorded suspension that never
 happened is indistinguishable from a recorded suspension that did happen,
 and the second one would stop the retry.
 
+**The achieved state is verified in *both* directions.**
+ACT-NETFLOW-LAB-04 found that the guard of ACT-NETFLOW-LAB-03 only
+verified the *suspension* direction. It never checked whether the
+receivers were actually **running**, and therefore:
+
+* it recorded `achieved = "ok"` while the analytics path was still
+  `activating`, with no container up and no listener bound — a state in
+  which the laboratory accepted **no** flow data at all;
+* it recorded `achieved = "ok"` after a required container had been
+  killed, with the NetFlow listener of the analytics path gone and the
+  systemd unit still reporting `active (exited)`.
+
+Both are the same defect: the *unit state* was taken for the *receiver
+state*. A systemd unit that owns a Compose project is `active (exited)`
+as soon as `docker compose up` has returned, and it stays `active` when a
+container of the project dies afterwards. The unit therefore says nothing
+about whether the receiver accepts flow data.
+
+The guard therefore **probes** every receiver, and it probes the three
+things that together decide whether the receiver accepts flow data:
+
+* the state of its systemd unit;
+* the state of its Compose containers — running, and healthy where a
+  health check exists;
+* the ownership of its ingestion listener — the UDP port that the
+  exporters send to.
+
+The probe yields exactly one of five states, and the guard never
+conflates them:
+
+| State | Meaning |
+| --- | --- |
+| `starting` | the unit is activating, or a container is still passing its health check |
+| `healthy` | the unit is active, every container runs and is healthy, and every listener is bound |
+| `degraded` | the unit is active, but a container or a listener is missing |
+| `suspended` | the unit is inactive, no container runs, and no listener is bound |
+| `failed` | the unit could not be started, or a container is in a failed state |
+
+`activating` is **not** a successful recovery. A unit that is still
+activating has not bound its listener yet, and the guard reports the
+receiver as `starting` and keeps it that way until the probe observes a
+`healthy` receiver. The achieved state of the whole guard follows the
+*weakest* receiver: one `degraded` receiver makes the guard `degraded`,
+and one `failed` receiver makes it `failed`.
+
+**A recovery cannot bypass a capacity suspension.** The release of the
+receivers is driven by the *achieved* state and is only attempted when
+the current decision is **not** a suspension. A guard that is suspended
+because the filesystem is full therefore never starts a receiver, even
+when a receiver died on its own in the meantime.
+
 The state file lives **outside** the monitored data filesystem. A state
 file on the data disk would be lost exactly when it is needed most: when
 the filesystem is missing or full.
@@ -69,7 +120,7 @@ import subprocess
 import sys
 import time
 
-STATE_VERSION = 2
+STATE_VERSION = 3
 
 # The states that the guard distinguishes.
 #
@@ -80,6 +131,55 @@ STATE_VERSION = 2
 # merely intended.
 STATE_OK = "ok"
 STATE_SUSPEND = "suspend"
+
+# The states of a **single receiver**, as the probe observes them.
+#
+# The guard distinguishes them, and it never reports `activating` as a
+# successful recovery: a unit that is still activating has not bound its
+# listener yet, so the receiver does not accept flow data.
+#
+#   "starting"  the unit is activating, or a container is still passing
+#               its health check;
+#   "healthy"   the unit is active, every container of the receiver runs
+#               and is healthy where a health check exists, and every
+#               ingestion listener of the receiver is bound;
+#   "degraded"  the unit is active, but a container is missing, a
+#               container is unhealthy, or a listener is not bound;
+#   "suspended" the unit is inactive, no container runs, and no listener
+#               is bound;
+#   "failed"    the unit could not be started, or a container of the
+#               receiver is in a failed state.
+RECEIVER_STARTING = "starting"
+RECEIVER_HEALTHY = "healthy"
+RECEIVER_DEGRADED = "degraded"
+RECEIVER_SUSPENDED = "suspended"
+RECEIVER_FAILED = "failed"
+
+# The states of the guard as a whole, derived from the states of its
+# receivers. The achieved state of the guard is the **weakest** state of
+# its receivers, so that one broken receiver is never hidden by the
+# healthy ones.
+#
+#   "ok"       every receiver is healthy;
+#   "starting" at least one receiver is starting and none is broken;
+#   "degraded" at least one receiver is degraded;
+#   "failed"   at least one receiver has failed;
+#   "suspend"  every receiver is suspended.
+ACHIEVED_OK = "ok"
+ACHIEVED_STARTING = "starting"
+ACHIEVED_DEGRADED = "degraded"
+ACHIEVED_FAILED = "failed"
+ACHIEVED_SUSPEND = "suspend"
+
+# The order in which the achieved states are compared. A state that is
+# further down the list is weaker than a state that is further up.
+ACHIEVED_RANK = {
+    ACHIEVED_OK: 0,
+    ACHIEVED_STARTING: 1,
+    ACHIEVED_DEGRADED: 2,
+    ACHIEVED_FAILED: 3,
+    ACHIEVED_SUSPEND: 4,
+}
 
 # The exit status of a run that could not carry out its decision. It is
 # distinct from the exit status of a missing mount, so that a failed
@@ -233,19 +333,21 @@ def stop_receiver(unit: str) -> tuple[bool, str]:
 
 
 def start_receiver(unit: str) -> tuple[bool, str]:
-    """Start one receiver and report whether it is really running.
+    """Start one receiver and report whether it really started.
 
     The start is **not** allowed to block the guard for a long time. The
-    lifecycle unit of the analytics path runs `docker compose up --wait`,
-    which waits for the health checks of the containers and therefore
-    takes a long time. A guard that waits for it holds its lock for the
-    whole time, and the next run of the timer is rejected.
+    lifecycle unit of the analytics path runs `docker compose up`, which
+    waits for the health checks of the containers and therefore takes a
+    long time. A guard that waits for it holds its lock for the whole
+    time, and the next run of the timer is rejected.
 
     The start is therefore issued with `--no-block`, and the guard only
-    waits for the unit to *leave* the inactive state. A unit that is
-    still activating is reported as a success of the start: the start
-    itself has succeeded, and the unit finishes on its own. The next run
-    of the guard verifies the result.
+    waits for the unit to *leave* the inactive state.
+
+    **A unit that is still activating is a start, but not a recovery.**
+    The distinction between "active" and "activating" is left to the
+    probe, which is the only place that decides whether the receiver
+    accepts flow data.
     """
     status, output = systemctl("start", "--no-block", unit)
     if status != 0:
@@ -255,6 +357,261 @@ def start_receiver(unit: str) -> tuple[bool, str]:
             return True, output
         time.sleep(STARTUP_INTERVAL_SECONDS)
     return False, "the unit did not leave the inactive state after the start"
+
+
+# --- The probe of a receiver ------------------------------------------------
+#
+# The probe reads the three facts that together decide whether a receiver
+# accepts flow data. It is deliberately a separate layer from the
+# operations, so that the guard can *verify* an operation instead of
+# trusting its exit status.
+
+
+def listener_is_bound(port: int) -> bool:
+    """Return true when a process owns a listening socket on the port.
+
+    The socket is read through `ss`, because the guard has to know that
+    the socket is *owned*: a UDP socket of a process that is not
+    listening does not accept datagrams.
+
+    **`ss` is called with `-p`, and the check requires it.** Without
+    `-p`, `ss` prints the socket without its owner, and a check that
+    looks for the owner then reports every bound socket as unbound. The
+    guard would then report a healthy receiver as `degraded` on every
+    run, and the first deployment of ACT-NETFLOW-LAB-04 did exactly
+    that on the live collector.
+    """
+    try:
+        completed = subprocess.run(
+            ["ss", "-lunp", "--numeric", f"sport = :{port}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    if completed.returncode != 0:
+        return False
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        # The first line is the header of `ss`.
+        return False
+    # Every remaining line is a bound socket. The `users:` part carries
+    # the owner of the socket, and a socket without an owner is not
+    # usable by a datagram.
+    return all("users:" in line for line in lines[1:])
+
+
+def compose_containers(compose_files: list[str], project: str) -> list[dict]:
+    """Return the containers of a Compose project, with their state.
+
+    The list is read through `docker compose ps`, because the Compose
+    project is the owner of the containers and the label of the project
+    is what makes a container a container *of that project*. A container
+    of another project is never counted.
+
+    Every entry carries the name, the service, the state and the health
+    of one container. A container that is not running has no health, and
+    the health is the empty string in that case.
+    """
+    command = ["docker", "compose"]
+    for compose_file in compose_files:
+        command.extend(["--file", compose_file])
+    command.extend(["ps", "--all", "--format", "json"])
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "COMPOSE_PROJECT_NAME": project},
+        )
+    except OSError:
+        return []
+    if completed.returncode != 0:
+        return []
+    containers = []
+    for line in completed.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        # The output of `docker compose ps` is a sequence of JSON objects,
+        # one per line, and not a JSON array.
+        containers.append(
+            {
+                "name": entry.get("Name", ""),
+                "service": entry.get("Service", ""),
+                "state": entry.get("State", ""),
+                "health": entry.get("Health", "") or "",
+            }
+        )
+    return containers
+
+
+def probe_all(
+    receivers: list[dict],
+    compose_files: list[str],
+    compose_project: str,
+) -> list[dict]:
+    """Probe every receiver and return the observations."""
+    return [
+        probe_receiver(
+            receiver["unit"],
+            receiver["listeners"],
+            compose_files,
+            compose_project,
+            receiver.get("owns_compose", False),
+        )
+        for receiver in receivers
+    ]
+
+
+def weakest_state(states: list[str]) -> str:
+    """Return the weakest of the given states.
+
+    The achieved state of the guard follows the **weakest** receiver, so
+    that one broken receiver is never hidden by the healthy ones.
+    """
+    if not states:
+        return ACHIEVED_OK
+    return max(states, key=lambda state: ACHIEVED_RANK.get(state, 0))
+
+
+def probe_receiver(
+    unit: str,
+    listeners: list[int],
+    compose_files: list[str],
+    compose_project: str,
+    owns_compose: bool = False,
+) -> dict:
+    """Probe one receiver and return its observed state.
+
+    The probe never changes anything. It only observes, so that the
+    guard can compare the observation against the decision that it has
+    taken.
+
+    The returned dictionary carries the state of the receiver, the state
+    of its unit, the containers of its Compose project and the listeners
+    that it owns.
+
+    **The containers belong to the receiver that owns the Compose
+    project.** The archive path has no containers at all, and the
+    analytics path owns the whole project. A receiver that does not own
+    the project is therefore not judged by the state of the containers of
+    the project, because they are not its containers.
+    """
+    loaded = unit_exists(unit)
+    active = unit_is_active(unit)
+    starting = unit_is_starting(unit)
+
+    if owns_compose:
+        containers = compose_containers(compose_files, compose_project)
+    else:
+        containers = []
+    running = [c for c in containers if c["state"] == "running"]
+    stopped = [c for c in containers if c["state"] != "running"]
+    # A container that carries a health check is healthy when the check
+    # reports `healthy`. A container without a health check is healthy as
+    # soon as it runs: there is nothing to wait for.
+    unhealthy = [c for c in running if c["health"] and c["health"] != "healthy"]
+    bound = {port: listener_is_bound(port) for port in listeners}
+
+    observation = {
+        "unit": unit,
+        "unit_loaded": loaded,
+        "unit_active": active,
+        "unit_starting": starting,
+        "containers_running": len(running),
+        "containers_stopped": [c["name"] for c in stopped],
+        "containers_unhealthy": [c["name"] for c in unhealthy],
+        "listeners": bound,
+    }
+
+    if not loaded:
+        # A receiver whose unit is not loaded cannot be running, and it
+        # cannot be suspended either. It is a failure of the deployment.
+        observation["state"] = RECEIVER_FAILED
+        observation["detail"] = "the unit is not loaded"
+        return observation
+
+    if not active:
+        # The unit is stopped. The receiver is suspended only when no
+        # listener is bound any more: a listener that survives the stop
+        # of the unit is a receiver that still accepts flow data.
+        surviving = [port for port, is_bound in bound.items() if is_bound]
+        if surviving:
+            observation["state"] = RECEIVER_DEGRADED
+            observation["detail"] = (
+                "the unit is stopped, but the listeners "
+                + ", ".join(str(port) for port in surviving)
+                + " are still bound"
+            )
+            return observation
+        # A container of the Compose project that is **still running**
+        # behind a stopped unit still holds the port of the host, and the
+        # data that it receives never reaches the archive. The receiver is
+        # therefore not suspended, and the suspension is not recorded.
+        #
+        # The containers that are *stopped* are the expected state of a
+        # suspended receiver, and they are not a defect.
+        still_running = [c["name"] for c in running]
+        if still_running:
+            observation["state"] = RECEIVER_DEGRADED
+            observation["detail"] = (
+                "the unit is stopped, but the containers "
+                + ", ".join(still_running)
+                + " are still running"
+            )
+            return observation
+        observation["state"] = RECEIVER_SUSPENDED
+        observation["detail"] = "the unit is stopped and no listener is bound"
+        return observation
+
+    if starting:
+        # The unit is activating. It has accepted the start, but it has
+        # not bound its listener yet. This is **not** a recovery.
+        observation["state"] = RECEIVER_STARTING
+        observation["detail"] = "the unit is activating"
+        return observation
+
+    # The unit is active. The receiver is only healthy when every
+    # container of its project runs and is healthy, and when every
+    # listener is bound.
+    if stopped:
+        observation["state"] = RECEIVER_DEGRADED
+        observation["detail"] = (
+            "the containers "
+            + ", ".join(c["name"] for c in stopped)
+            + " are not running"
+        )
+        return observation
+
+    if unhealthy:
+        observation["state"] = RECEIVER_DEGRADED
+        observation["detail"] = (
+            "the containers "
+            + ", ".join(c["name"] for c in unhealthy)
+            + " are not healthy"
+        )
+        return observation
+
+    missing = [port for port, is_bound in bound.items() if not is_bound]
+    if missing:
+        observation["state"] = RECEIVER_DEGRADED
+        observation["detail"] = (
+            "the listeners " + ", ".join(str(port) for port in missing) + " are not bound"
+        )
+        return observation
+
+    observation["state"] = RECEIVER_HEALTHY
+    observation["detail"] = "the unit is active and every listener is bound"
+    return observation
 
 
 def read_state(path: str) -> dict:
@@ -331,11 +688,68 @@ def main(argv: list[str] | None = None) -> int:
         help="the unit that is suspended when the threshold is crossed",
     )
     parser.add_argument(
+        "--receiver",
+        action="append",
+        default=[],
+        help=(
+            "a receiver of the laboratory, declared as "
+            "<unit>:<listener-port>[:<listener-port>...]. Every receiver "
+            "is probed before the guard records an achieved state."
+        ),
+    )
+    parser.add_argument(
+        "--compose-file",
+        action="append",
+        default=[],
+        help="a Compose file of the managed Compose project",
+    )
+    parser.add_argument(
+        "--compose-project",
+        default="",
+        help="the name of the managed Compose project",
+    )
+    parser.add_argument(
+        "--compose-owner",
+        default="",
+        help=(
+            "the unit that owns the managed Compose project. The containers "
+            "of the project belong to that receiver, and to no other."
+        ),
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="report the decision without changing any service",
     )
     arguments = parser.parse_args(argv)
+
+    # The receivers are declared on the command line, because the guard
+    # has to know the *ingestion listener* of every receiver, and not
+    # only the unit that owns it. A receiver without a listener would be
+    # probed on its unit alone, and the unit alone is exactly what
+    # ACT-NETFLOW-LAB-04 proved to be insufficient.
+    receivers = []
+    for declaration in arguments.receiver:
+        parts = declaration.split(":")
+        unit = parts[0]
+        ports = [int(port) for port in parts[1:] if port]
+        receivers.append({"unit": unit, "listeners": ports})
+
+    # The receiver that owns the Compose project is the one whose
+    # containers the guard reads. The archive path has no containers, and
+    # it must not be judged by the state of the containers of the
+    # analytics path.
+    if arguments.compose_project:
+        for receiver in receivers:
+            receiver["owns_compose"] = receiver["unit"] == arguments.compose_owner
+
+    # The units that the guard suspends are the units of the receivers.
+    # A unit that is named only as a `--suspend-unit` is still suspended,
+    # but it is not probed, because the probe needs a listener.
+    suspend_units = list(dict.fromkeys(arguments.suspend_unit))
+    for receiver in receivers:
+        if receiver["unit"] not in suspend_units:
+            suspend_units.append(receiver["unit"])
 
     # The guard takes its lock before it reads the state and before it
     # touches a receiver. A run that finds the lock taken reports the
@@ -389,7 +803,7 @@ def main(argv: list[str] | None = None) -> int:
         # *not* recorded as a suspension: the achieved state stays at what
         # it was, so the next run retries.
         stopped = True
-        for unit in arguments.suspend_unit:
+        for unit in suspend_units:
             if arguments.dry_run:
                 continue
             ok, output = stop_receiver(unit)
@@ -401,13 +815,33 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
         if not arguments.dry_run:
+            observations = probe_all(
+                receivers, arguments.compose_file, arguments.compose_project
+            )
+            # The suspension is only recorded when the probe confirms
+            # that **no** receiver accepts flow data any more. A unit
+            # that is stopped but that still owns its listener, or a
+            # container that survived the stop, keeps the achieved state
+            # where it was, so that the next run retries.
+            verified = all(
+                observation["state"] == RECEIVER_SUSPENDED
+                for observation in observations
+            ) and bool(observations)
+            if not verified:
+                stopped = False
+                print(
+                    "flow_capacity_guard: the suspension is not recorded, "
+                    "because a receiver still accepts flow data",
+                    file=sys.stderr,
+                )
             write_state(
                 arguments.state_file,
                 {
                     "version": STATE_VERSION,
                     "decision": "missing-mount",
-                    "achieved": STATE_SUSPEND if stopped else achieved,
+                    "achieved": ACHIEVED_SUSPEND if (stopped and verified) else achieved,
                     "mount_uuid": observed_uuid,
+                    "receivers": observations,
                     "timestamp": int(time.time()),
                 },
             )
@@ -449,15 +883,22 @@ def main(argv: list[str] | None = None) -> int:
     # *achieved* state, and it verifies every operation. A failed operation
     # leaves the achieved state untouched, so the next run retries it.
     #
-    # The transition out of a suspension is driven by the *achieved* state
-    # and not by the previous decision, so a suspension that was recorded
-    # but never carried out is still undone when the filesystem recovers.
+    # **Both directions of the contract are verified.**
     #
-    # The receivers are released as soon as the decision is **not** a
-    # suspension. A warning or a critical condition does not stop the
-    # ingestion: it reports the condition and leaves the collection
-    # running. Only the suspension threshold, and the missing mount, stop
-    # the receivers.
+    #   SUSPENDED: no receiver accepts flow data. Every unit is stopped,
+    #              every container of the managed Compose project is
+    #              stopped, and no ingestion listener is bound. Only then
+    #              is the achieved state moved to "suspend".
+    #
+    #   RUNNING:   every receiver accepts flow data. Every unit is active,
+    #              every container of the managed Compose project runs and
+    #              is healthy where a health check exists, and every
+    #              ingestion listener is bound.
+    #
+    # The guard of ACT-NETFLOW-LAB-03 only verified the first direction,
+    # and it therefore recorded `achieved = "ok"` while the analytics path
+    # was still activating with no listener bound, and after a required
+    # container had been killed.
     #
     # **The achieved state is verified on every run.** A receiver that
     # comes back on its own — the archive path restarts itself on a
@@ -466,9 +907,14 @@ def main(argv: list[str] | None = None) -> int:
     # reads the state of every receiver on every run and stops the ones
     # that a suspension requires to be stopped. A recorded suspension
     # that is no longer true is corrected, and not trusted.
+    observations = probe_all(
+        receivers, arguments.compose_file, arguments.compose_project
+    )
+    receiver_states = {o["unit"]: o["state"] for o in observations}
+    failed = []
+
     if decision == STATE_SUSPEND:
-        failed = []
-        for unit in arguments.suspend_unit:
+        for unit in suspend_units:
             if not unit_exists(unit):
                 failed.append(unit)
                 print(
@@ -478,7 +924,7 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 continue
-            if achieved == STATE_SUSPEND and not unit_is_active(unit):
+            if achieved == ACHIEVED_SUSPEND and not unit_is_active(unit):
                 # The receiver is already stopped, and the suspension was
                 # already recorded: there is nothing to do.
                 continue
@@ -490,6 +936,26 @@ def main(argv: list[str] | None = None) -> int:
                     f"suspended: {output}",
                     file=sys.stderr,
                 )
+
+        # The stop of the units is not the proof that the ingestion has
+        # stopped. The probe is: a container that survived the stop, or a
+        # listener that is still bound, still accepts flow data.
+        observations = probe_all(
+            receivers, arguments.compose_file, arguments.compose_project
+        )
+        receiver_states = {o["unit"]: o["state"] for o in observations}
+        not_suspended = [
+            o["unit"] for o in observations if o["state"] != RECEIVER_SUSPENDED
+        ]
+        if not_suspended:
+            failed.extend(not_suspended)
+            print(
+                "flow_capacity_guard: the receivers "
+                + ", ".join(not_suspended)
+                + " still accept flow data; the suspension is not recorded",
+                file=sys.stderr,
+            )
+
         if failed:
             # The achieved state is deliberately **not** moved to
             # "suspend". The guard records the failure, and the next run
@@ -504,15 +970,20 @@ def main(argv: list[str] | None = None) -> int:
                     "free_bytes": free,
                     "mount_uuid": observed_uuid,
                     "failed_units": failed,
+                    "receivers": observations,
                     "timestamp": int(time.time()),
                 },
             )
             return EXIT_UNREACHABLE
-        achieved = STATE_SUSPEND
+        achieved = ACHIEVED_SUSPEND
 
-    elif decision != STATE_SUSPEND and achieved == STATE_SUSPEND:
-        failed = []
-        for unit in arguments.suspend_unit:
+    elif decision != STATE_SUSPEND and achieved == ACHIEVED_SUSPEND:
+        # The filesystem has recovered, so the receivers are released.
+        # The release is **not** a verification: the guard starts the
+        # units and then probes them, so that a unit that accepts the
+        # start but that never binds its listener is reported as
+        # `starting` and not as a healthy receiver.
+        for unit in suspend_units:
             if not unit_exists(unit):
                 failed.append(unit)
                 print(
@@ -529,6 +1000,10 @@ def main(argv: list[str] | None = None) -> int:
                     f"released: {output}",
                     file=sys.stderr,
                 )
+        observations = probe_all(
+            receivers, arguments.compose_file, arguments.compose_project
+        )
+        receiver_states = {o["unit"]: o["state"] for o in observations}
         if failed:
             # The achieved state stays at "suspend", so the next run tries
             # to release the receivers again.
@@ -537,16 +1012,73 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "version": STATE_VERSION,
                     "decision": decision,
-                    "achieved": STATE_SUSPEND,
+                    "achieved": ACHIEVED_SUSPEND,
                     "percent": percent,
                     "free_bytes": free,
                     "mount_uuid": observed_uuid,
                     "failed_units": failed,
+                    "receivers": observations,
                     "timestamp": int(time.time()),
                 },
             )
             return EXIT_UNREACHABLE
-        achieved = STATE_OK
+        # The receivers have been released. Their real state is decided by
+        # the probe, and not by the exit status of the start.
+        achieved = weakest_state(list(receiver_states.values()))
+
+    elif decision != STATE_SUSPEND:
+        # --- The recovery of a receiver that died on its own -----------------
+        #
+        # The decision is not a suspension, so the ingestion has to run.
+        # A receiver that is suspended is therefore released.
+        #
+        # **A recovery cannot bypass a capacity suspension.** The branch
+        # is only reached when the decision is *not* a suspension, so a
+        # full filesystem never releases a receiver here.
+        for observation in observations:
+            unit = observation["unit"]
+            if observation["state"] == RECEIVER_SUSPENDED:
+                ok, output = start_receiver(unit)
+                if not ok:
+                    failed.append(unit)
+                    print(
+                        f"flow_capacity_guard: the receiver {unit} could not "
+                        f"be recovered: {output}",
+                        file=sys.stderr,
+                    )
+        observations = probe_all(
+            receivers, arguments.compose_file, arguments.compose_project
+        )
+        receiver_states = {o["unit"]: o["state"] for o in observations}
+        achieved = weakest_state(list(receiver_states.values()))
+        if failed:
+            write_state(
+                arguments.state_file,
+                {
+                    "version": STATE_VERSION,
+                    "decision": decision,
+                    "achieved": achieved,
+                    "percent": percent,
+                    "free_bytes": free,
+                    "mount_uuid": observed_uuid,
+                    "failed_units": failed,
+                    "receivers": observations,
+                    "timestamp": int(time.time()),
+                },
+            )
+            return EXIT_UNREACHABLE
+
+    # The state of the guard follows the weakest receiver, and it is
+    # reported for every receiver so that the operator sees **which**
+    # receiver is broken.
+    for observation in observations:
+        if observation["state"] not in (RECEIVER_HEALTHY, RECEIVER_SUSPENDED):
+            print(
+                f"flow_capacity_guard: WARNING: the receiver "
+                f"{observation['unit']} is '{observation['state']}': "
+                f"{observation['detail']}",
+                file=sys.stderr,
+            )
 
     if decision != previous_decision or achieved != state.get("achieved", STATE_OK):
         write_state(
@@ -558,6 +1090,7 @@ def main(argv: list[str] | None = None) -> int:
                 "percent": percent,
                 "free_bytes": free,
                 "mount_uuid": observed_uuid,
+                "receivers": observations,
                 "timestamp": int(time.time()),
             },
         )

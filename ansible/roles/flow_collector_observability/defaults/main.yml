@@ -84,6 +84,52 @@ flow_collector_observability_capacity_suspend_units:
   - nfcapd-flow-archive.service
   - akvorado-stack.service
 
+# The receivers of the laboratory, with the **ingestion listeners** that
+# they own.
+#
+# The guard needs this declaration, and it is the reason why the guard of
+# ACT-NETFLOW-LAB-04 differs from the guard of ACT-NETFLOW-LAB-03: the
+# *unit* of a receiver does not say whether the receiver accepts flow
+# data. The unit of the analytics path is `active (exited)` as soon as
+# `docker compose up` has returned, and it stays `active` when a
+# container of the project dies afterwards.
+#
+# The guard therefore probes the listener of every receiver, and it only
+# records a suspension when the listener is gone, and it only records a
+# recovery when the listener is bound again.
+#
+# The port of the archive path is the NetFlow port of `nfcapd`, and the
+# port of the analytics path is the NetFlow port of the Akvorado inlet.
+flow_collector_observability_capacity_receivers:
+  - unit: nfcapd-flow-archive.service
+    listeners:
+      - 9995
+  - unit: akvorado-stack.service
+    listeners:
+      - 2055
+
+# The Compose project of the analytics path. The guard reads the state of
+# its containers, because a container that is not running is a receiver
+# that does not ingest, whatever the state of its unit is.
+#
+# The project is the *managed* project of the laboratory. A container of
+# another project is never counted, and never stopped by the guard.
+flow_collector_observability_capacity_compose_project: akvorado
+
+# The unit that owns the managed Compose project.
+#
+# The containers of the project belong to that receiver, and to no other.
+# The archive path has no containers at all, and it must never be judged
+# by the state of the containers of the analytics path.
+flow_collector_observability_capacity_compose_owner: akvorado-stack.service
+
+# The Compose files of the managed project. They are the files that the
+# deployment installs, and they are the ones that `docker compose ps`
+# reads the containers from.
+flow_collector_observability_capacity_compose_files:
+  - /srv/flow-data/akvorado/docker-compose.yml
+  - /srv/flow-data/akvorado/docker-compose-lab.yml
+
 # The state file that records the last decision of the watcher and the
 # state that the watcher actually achieved.
 #

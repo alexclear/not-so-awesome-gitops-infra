@@ -3,13 +3,22 @@
 
 The guard is the last line of defence of the data filesystem, and it is
 the component that ACT-NETFLOW-LAB-02 shipped broken. These tests
-exercise the guard against a **fake** `systemctl`, so that the scenarios
-that the review demands -- 70 %, 80 %, 85 %, a missing mount, a failed
-stop, a failed restart and a recovery -- are executed without touching
-the real disk and without stopping the real receivers.
+exercise the guard against a **fake** `systemctl`, a **fake** `docker
+compose` and a **fake** `ss`, so that the scenarios that the review
+demands -- 70 %, 80 %, 85 %, a missing mount, a failed stop, a failed
+restart and a recovery -- are executed without touching the real disk and
+without stopping the real receivers.
 
 The guard is imported as a module, so the tests drive its `main()`
 directly and read the state file that it writes.
+
+**The fake models the three facts that the probe reads.** ACT-
+NETFLOW-LAB-04 showed that the unit state alone is not enough: a
+receiver can be `active (exited)` while it accepts no flow data at all.
+The fake therefore models the containers of the Compose project and the
+ownership of the ingestion listeners, and it lets a test kill a
+container, start a unit without binding its listener, or leave a
+container running behind a stopped unit.
 """
 
 from __future__ import annotations
@@ -59,6 +68,18 @@ class FakeSystemd:
         # A stop that reports success but leaves the unit active: the
         # operation *looks* successful and is not.
         self.stubborn_units: set[str] = set()
+        # A start that leaves the unit in the inactive state: the start
+        # is accepted, but the unit never comes up.
+        self.dead_start_units: set[str] = set()
+        # The containers of the managed Compose project, as
+        # `service -> (state, health)`.
+        self.containers: dict[str, tuple[str, str]] = {}
+        # The containers that survive the stop of their unit.
+        self.surviving_containers: set[str] = set()
+        # The ingestion listeners that are bound, as `port -> owner`.
+        self.bound_listeners: dict[int, str] = {}
+        # The receivers that the fake knows about: `unit -> [ports]`.
+        self.receivers: dict[str, list[int]] = {}
 
     def install(self, case) -> None:
         """Route the systemd calls of the guard into this fake."""
@@ -69,10 +90,23 @@ class FakeSystemd:
             ("unit_exists", self.unit_exists),
             ("unit_is_active", self.unit_is_active),
             ("unit_is_starting", self.unit_is_starting),
+            ("listener_is_bound", self.listener_is_bound),
+            ("compose_containers", self.compose_containers),
         ):
             patcher = unittest.mock.patch.object(guard, name, replacement)
             patcher.start()
             case.addCleanup(patcher.stop)
+
+        # The guard waits for a receiver that accepted a start to leave
+        # the inactive state. The wait is shortened for the tests, so
+        # that a receiver that never comes up is observed in a second
+        # and not in five minutes.
+        patcher = unittest.mock.patch.object(guard, "STARTUP_ATTEMPTS", 2)
+        patcher.start()
+        case.addCleanup(patcher.stop)
+        patcher = unittest.mock.patch.object(guard, "STARTUP_INTERVAL_SECONDS", 0)
+        patcher.start()
+        case.addCleanup(patcher.stop)
 
     def systemctl(self, action: str, *arguments: str) -> tuple[int, str]:
         # The guard calls `systemctl <action> [options...] <unit>`, so the
@@ -86,15 +120,54 @@ class FakeSystemd:
                 return 5, f"Failed to stop {unit}: Unit {unit} not loaded."
             if unit not in self.stubborn_units:
                 self.active_units.discard(unit)
+                self.starting_units.discard(unit)
+                # The stop of a receiver stops its containers and frees
+                # its listeners, exactly like the real `ExecStop` of the
+                # lifecycle unit does.
+                self.stop_receiver_effects(unit)
             return 0, ""
         if action == "start":
             if unit in self.fail_start:
                 return 1, f"Failed to start {unit}: simulated failure"
             if unit not in self.known_units:
                 return 5, f"Failed to start {unit}: Unit {unit} not loaded."
+            if unit in self.dead_start_units:
+                # The start is accepted, but the unit never comes up.
+                return 0, ""
             self.active_units.add(unit)
+            self.starting_units.discard(unit)
+            self.start_receiver_effects(unit)
             return 0, ""
         return 0, ""
+
+    def start_receiver_effects(self, unit: str) -> None:
+        """Bind the listeners of a receiver and start its containers.
+
+        The real lifecycle unit of the analytics path starts the Compose
+        project, and the Compose project binds the listener of the
+        ingestion path. The archive path binds its own listener.
+        """
+        for port in self.receivers.get(unit, []):
+            self.bound_listeners[port] = f"fake:{unit}"
+        if unit == "akvorado-stack.service":
+            for service in list(self.containers):
+                self.containers[service] = ("running", "healthy")
+
+    def stop_receiver_effects(self, unit: str) -> None:
+        """Free the listeners of a receiver and stop its containers.
+
+        A container that is in `surviving_containers` survives the stop
+        of the unit. This is the scenario of control 4: the `systemctl
+        stop` succeeds, the unit is inactive, and the container of the
+        Compose project keeps running and keeps the published port.
+        """
+        for port in self.receivers.get(unit, []):
+            self.bound_listeners.pop(port, None)
+        if unit == "akvorado-stack.service":
+            for service in list(self.containers):
+                if service in self.surviving_containers:
+                    continue
+                self.containers[service] = ("exited", "")
 
     def unit_exists(self, unit: str) -> bool:
         return unit in self.known_units
@@ -107,9 +180,27 @@ class FakeSystemd:
         # active.
         return unit in self.starting_units
 
+    def listener_is_bound(self, port: int) -> bool:
+        return port in self.bound_listeners
+
+    def compose_containers(self, compose_files, project) -> list[dict]:
+        return [
+            {
+                "name": f"{project}-{service}-1",
+                "service": service,
+                "state": state,
+                "health": health,
+            }
+            for service, (state, health) in sorted(self.containers.items())
+        ]
+
 
 class GuardTestCase(unittest.TestCase):
     """The common scaffolding of the guard tests."""
+
+    # The receivers of the laboratory, with their ingestion listeners.
+    ARCHIVE = "nfcapd-flow-archive.service"
+    ANALYTICS = "akvorado-stack.service"
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -118,10 +209,44 @@ class GuardTestCase(unittest.TestCase):
         self.state_file = str(self.directory / "state" / "capacity-state.json")
         self.systemd = FakeSystemd()
         self.systemd.known_units = {
-            "nfcapd-flow-archive.service",
-            "akvorado-stack.service",
+            self.ARCHIVE,
+            self.ANALYTICS,
         }
         self.systemd.active_units = set(self.systemd.known_units)
+        # The receivers and their ingestion listeners.
+        self.systemd.receivers = {
+            self.ARCHIVE: [9995],
+            self.ANALYTICS: [2055],
+        }
+        # The managed Compose project, with eight healthy services.
+        self.systemd.containers = {
+            service: ("running", "healthy")
+            for service in (
+                "akvorado-console",
+                "akvorado-inlet",
+                "akvorado-orchestrator",
+                "akvorado-outlet",
+                "clickhouse",
+                "kafka",
+                "redis",
+                "traefik",
+            )
+        }
+        # The listeners of the two receivers are bound.
+        self.systemd.bound_listeners = {
+            9995: "fake:nfcapd",
+            2055: "fake:docker-proxy",
+        }
+
+    def receiver_arguments(self) -> list[str]:
+        """The arguments that declare the receivers to the guard."""
+        arguments = []
+        for unit, ports in self.systemd.receivers.items():
+            arguments.append("--receiver")
+            arguments.append(":".join([unit, *[str(port) for port in ports]]))
+        arguments.extend(["--compose-project", "akvorado"])
+        arguments.extend(["--compose-owner", self.ANALYTICS])
+        return arguments
 
     def run_guard(self, *extra: str, mount: str | None = None) -> int:
         """Run the guard with the given extra arguments.
@@ -131,6 +256,10 @@ class GuardTestCase(unittest.TestCase):
         with the `--suspend-percent` and the `--minimum-free-bytes`
         arguments, so the tests never depend on how full the disk that
         the tests run on happens to be.
+
+        The receivers are declared on every run, because the probe is
+        what makes the difference between a receiver that accepts flow
+        data and a receiver that only *looks* like it does.
         """
         arguments = [
             "--mount-point",
@@ -146,6 +275,7 @@ class GuardTestCase(unittest.TestCase):
             "--state-file",
             self.state_file,
         ]
+        arguments.extend(self.receiver_arguments())
         arguments.extend(extra)
         return guard.main(arguments)
 
@@ -153,6 +283,27 @@ class GuardTestCase(unittest.TestCase):
         """Read the state file that the guard wrote."""
         with open(self.state_file, "r", encoding="utf-8") as handle:
             return json.load(handle)
+
+    def receiver_state(self, unit: str) -> str:
+        """Return the state that the guard recorded for one receiver."""
+        for observation in self.state().get("receivers", []):
+            if observation["unit"] == unit:
+                return observation["state"]
+        raise AssertionError(f"the guard recorded no state for {unit}")
+
+    def suspend_arguments(self) -> list[str]:
+        """The arguments that declare **every** receiver to be suspended.
+
+        The contract of the guard is two-sided: a suspension is only
+        recorded when **no** receiver accepts flow data any more. A test
+        that suspends one receiver and leaves the other one running
+        therefore never observes a suspension, and that is the correct
+        behaviour of the guard.
+        """
+        arguments = []
+        for unit in self.systemd.receivers:
+            arguments.extend(["--suspend-unit", unit])
+        return arguments
 
 
 class GuardThresholds(GuardTestCase):
@@ -183,20 +334,24 @@ class GuardThresholds(GuardTestCase):
         self.assertEqual(
             self.run_guard("--warning-percent", "0", "--critical-percent", "0",
                            "--suspend-percent", "0",
-                           "--suspend-unit", "nfcapd-flow-archive.service",
-                           "--suspend-unit", "akvorado-stack.service"),
+                           *self.suspend_arguments()),
             0,
         )
         self.assertIn(("stop", "nfcapd-flow-archive.service"), self.systemd.actions)
         self.assertIn(("stop", "akvorado-stack.service"), self.systemd.actions)
         self.assertEqual(self.state()["achieved"], "suspend")
+        # The suspension is only recorded when no receiver accepts flow
+        # data any more.
+        self.assertEqual(self.receiver_state(self.ARCHIVE), "suspended")
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "suspended")
+        self.assertEqual(self.systemd.bound_listeners, {})
 
     def test_the_minimum_free_space_suspends_the_ingestion(self) -> None:
         """The independent free-space guard suspends the ingestion."""
         self.systemd.install(self)
         self.assertEqual(
             self.run_guard("--minimum-free-bytes", "999999999999999999",
-                           "--suspend-unit", "nfcapd-flow-archive.service"),
+                           *self.suspend_arguments()),
             0,
         )
         self.assertIn(("stop", "nfcapd-flow-archive.service"), self.systemd.actions)
@@ -212,12 +367,12 @@ class GuardMissingMount(GuardTestCase):
         absent = str(self.directory / "not-mounted")
         os.makedirs(absent, exist_ok=True)
         self.assertEqual(
-            self.run_guard("--suspend-unit", "nfcapd-flow-archive.service",
-                           mount=absent),
+            self.run_guard(*self.suspend_arguments(), mount=absent),
             3,
         )
         self.assertIn(("stop", "nfcapd-flow-archive.service"), self.systemd.actions)
         self.assertEqual(self.state()["decision"], "missing-mount")
+        self.assertEqual(self.state()["achieved"], "suspend")
 
     def test_a_missing_mount_does_not_record_a_suspension_it_failed_to_achieve(self) -> None:
         """A failed stop is not recorded as a suspension."""
@@ -226,8 +381,7 @@ class GuardMissingMount(GuardTestCase):
         absent = str(self.directory / "not-mounted")
         os.makedirs(absent, exist_ok=True)
         self.assertEqual(
-            self.run_guard("--suspend-unit", "nfcapd-flow-archive.service",
-                           mount=absent),
+            self.run_guard(*self.suspend_arguments(), mount=absent),
             4,
         )
         self.assertNotEqual(self.state()["achieved"], "suspend")
@@ -248,8 +402,7 @@ class GuardFailedOperations(GuardTestCase):
         self.assertEqual(
             self.run_guard("--warning-percent", "0", "--critical-percent", "0",
                            "--suspend-percent", "0",
-                           "--suspend-unit", "nfcapd-flow-archive.service",
-                           "--suspend-unit", "akvorado-stack.service"),
+                           *self.suspend_arguments()),
             4,
         )
         self.assertNotEqual(self.state()["achieved"], "suspend")
@@ -266,8 +419,7 @@ class GuardFailedOperations(GuardTestCase):
         self.systemd.install(self)
         arguments = ("--warning-percent", "0", "--critical-percent", "0",
                      "--suspend-percent", "0",
-                     "--suspend-unit", "nfcapd-flow-archive.service",
-                     "--suspend-unit", "akvorado-stack.service")
+                     *self.suspend_arguments())
         self.assertEqual(self.run_guard(*arguments), 4)
         first = len([a for a in self.systemd.actions if a[0] == "stop"])
 
@@ -290,8 +442,7 @@ class GuardFailedOperations(GuardTestCase):
         self.assertEqual(
             self.run_guard("--warning-percent", "0", "--critical-percent", "0",
                            "--suspend-percent", "0",
-                           "--suspend-unit", "nfcapd-flow-archive.service",
-                           "--suspend-unit", "akvorado-stack.service"),
+                           *self.suspend_arguments()),
             4,
         )
         self.assertNotEqual(self.state()["achieved"], "suspend")
@@ -304,7 +455,7 @@ class GuardFailedOperations(GuardTestCase):
         self.assertEqual(
             self.run_guard("--warning-percent", "0", "--critical-percent", "0",
                            "--suspend-percent", "0",
-                           "--suspend-unit", "akvorado-stack.service"),
+                           *self.suspend_arguments()),
             4,
         )
         self.assertNotEqual(self.state()["achieved"], "suspend")
@@ -314,7 +465,7 @@ class GuardFailedOperations(GuardTestCase):
         self.systemd.install(self)
         arguments = ("--warning-percent", "0", "--critical-percent", "0",
                      "--suspend-percent", "0",
-                     "--suspend-unit", "akvorado-stack.service")
+                     *self.suspend_arguments())
         # The suspension is achieved.
         self.assertEqual(self.run_guard(*arguments), 0)
         self.assertEqual(self.state()["achieved"], "suspend")
@@ -335,8 +486,7 @@ class GuardRecovery(GuardTestCase):
         self.systemd.install(self)
         arguments = ("--warning-percent", "0", "--critical-percent", "0",
                      "--suspend-percent", "0",
-                     "--suspend-unit", "nfcapd-flow-archive.service",
-                     "--suspend-unit", "akvorado-stack.service")
+                     *self.suspend_arguments())
         self.assertEqual(self.run_guard(*arguments), 0)
         self.assertEqual(self.state()["achieved"], "suspend")
 
@@ -346,14 +496,17 @@ class GuardRecovery(GuardTestCase):
         self.assertEqual(self.run_guard(*arguments, "--suspend-percent", "100"), 0)
         self.assertIn(("start", "nfcapd-flow-archive.service"), self.systemd.actions)
         self.assertIn(("start", "akvorado-stack.service"), self.systemd.actions)
-        self.assertEqual(self.state()["achieved"], "ok")
+        # The achieved state names the *healthy* receivers, and not the
+        # bare "ok" of the guard of ACT-NETFLOW-LAB-03: the guard
+        # distinguishes a healthy receiver from a degraded one.
+        self.assertEqual(self.state()["achieved"], "healthy")
 
     def test_a_repeated_suspension_does_not_stop_the_receivers_again(self) -> None:
         """A repeated run in the same state is quiet."""
         self.systemd.install(self)
         arguments = ("--warning-percent", "0", "--critical-percent", "0",
                      "--suspend-percent", "0",
-                     "--suspend-unit", "nfcapd-flow-archive.service")
+                     *self.suspend_arguments())
         self.assertEqual(self.run_guard(*arguments), 0)
         stops = len([a for a in self.systemd.actions if a[0] == "stop"])
         self.assertEqual(self.run_guard(*arguments), 0)
@@ -389,7 +542,7 @@ class GuardStateLocation(GuardTestCase):
             self.assertEqual(
                 self.run_guard("--expected-filesystem-uuid",
                                "bbbbbbbb-1111-2222-3333-444444444444",
-                               "--suspend-unit", "nfcapd-flow-archive.service"),
+                               *self.suspend_arguments()),
                 3,
             )
         finally:
@@ -413,7 +566,7 @@ class GuardLock(GuardTestCase):
         self.addCleanup(handle.close)
 
         # The lock is taken, so this run does nothing at all.
-        self.assertEqual(self.run_guard("--suspend-unit", "nfcapd-flow-archive.service"), 5)
+        self.assertEqual(self.run_guard(*self.suspend_arguments()), 5)
         self.assertEqual(self.systemd.actions, [])
 
 
@@ -429,7 +582,7 @@ class GuardLock(GuardTestCase):
         self.systemd.install(self)
         arguments = ("--warning-percent", "0", "--critical-percent", "0",
                      "--suspend-percent", "0",
-                     "--suspend-unit", "nfcapd-flow-archive.service")
+                     *self.suspend_arguments())
         self.assertEqual(self.run_guard(*arguments), 0)
         self.assertEqual(self.state()["achieved"], "suspend")
         stops = len([a for a in self.systemd.actions if a[0] == "stop"])
@@ -453,13 +606,369 @@ class GuardLock(GuardTestCase):
         self.systemd.active_units.discard("akvorado-stack.service")
         arguments = ("--warning-percent", "0", "--critical-percent", "0",
                      "--suspend-percent", "0",
-                     "--suspend-unit", "akvorado-stack.service")
+                     *self.suspend_arguments())
         self.assertEqual(self.run_guard(*arguments), 0)
         self.assertEqual(self.state()["achieved"], "suspend")
 
         # The filesystem recovers, and the unit is still starting.
         self.assertEqual(self.run_guard(*arguments, "--suspend-percent", "100"), 0)
-        self.assertEqual(self.state()["achieved"], "ok")
+        # The achieved state names the *healthy* receivers, and not the
+        # bare "ok" of the guard of ACT-NETFLOW-LAB-03: the guard
+        # distinguishes a healthy receiver from a degraded one.
+        self.assertEqual(self.state()["achieved"], "healthy")
+
+
+class GuardFalsification(GuardTestCase):
+    """The falsification controls of ACT-NETFLOW-LAB-04.
+
+    Every control here is a scenario that the guard of ACT-NETFLOW-LAB-03
+    got wrong, or that it could not even see. They are executed against
+    the **fake** systemd, the fake Compose project and the fake
+    listeners, so that the destructive ones never touch the real
+    collector.
+    """
+
+    def test_control_1_the_unit_is_active_but_every_container_is_stopped(self) -> None:
+        """Control 1: the unit is active, but no container runs.
+
+        This is the state that the analytics path reaches when the
+        Compose project was stopped by hand and the unit was left
+        behind. The guard of ACT-NETFLOW-LAB-03 saw `active (exited)`
+        and recorded `ok`. The guard of this ACT sees that no container
+        of the project runs, and it reports the receiver as `degraded`.
+        """
+        self.systemd.install(self)
+        for service in self.systemd.containers:
+            self.systemd.containers[service] = ("exited", "")
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        self.assertNotEqual(self.state()["achieved"], "healthy")
+
+    def test_control_2_a_required_container_exits_after_the_start(self) -> None:
+        """Control 2: one required container exits after the start.
+
+        The unit stays `active (exited)`, and the listener of the
+        ingestion path disappears with the container. The guard has to
+        see the missing container and the missing listener.
+        """
+        self.systemd.install(self)
+        # The baseline is healthy.
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.state()["achieved"], "healthy")
+
+        # The inlet container dies. The listener goes with it, because
+        # the container owned the published port.
+        self.systemd.containers["akvorado-inlet"] = ("exited", "")
+        self.systemd.bound_listeners.pop(2055, None)
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+        self.assertNotEqual(self.state()["achieved"], "healthy")
+        analytics = [
+            o for o in self.state()["receivers"] if o["unit"] == self.ANALYTICS
+        ][0]
+        self.assertIn("akvorado-akvorado-inlet-1", analytics["containers_stopped"])
+
+    def test_control_3_the_startup_remains_activating_and_then_fails(self) -> None:
+        """Control 3: the start stays `activating` and then fails.
+
+        The unit accepts the start, it never becomes active, and the
+        guard has to report that the recovery **failed** instead of
+        reporting a healthy receiver.
+        """
+        self.systemd.install(self)
+        arguments = ("--warning-percent", "0", "--critical-percent", "0",
+                     "--suspend-percent", "0", *self.suspend_arguments())
+        # The suspension is achieved.
+        self.assertEqual(self.run_guard(*arguments), 0)
+        self.assertEqual(self.state()["achieved"], "suspend")
+
+        # The filesystem recovers, but the unit never comes up.
+        self.systemd.dead_start_units.add(self.ANALYTICS)
+        self.assertEqual(self.run_guard(*arguments, "--suspend-percent", "100"), 4)
+        # The achieved state stays at the suspension: the receivers were
+        # never released.
+        self.assertEqual(self.state()["achieved"], "suspend")
+        self.assertIn(self.ANALYTICS, self.state()["failed_units"])
+
+    def test_control_4_the_stop_succeeds_but_a_container_stays_running(self) -> None:
+        """Control 4: the stop succeeds, but a container remains running.
+
+        This is the scenario that ACT-NETFLOW-LAB-04 observed on the live
+        collector with the four containers of the Compose project. The
+        `systemctl stop` returns the status 0, and the ingestion is
+        nevertheless still running. The suspension must **not** be
+        recorded.
+        """
+        self.systemd.install(self)
+        arguments = ("--warning-percent", "0", "--critical-percent", "0",
+                     "--suspend-percent", "0", *self.suspend_arguments())
+        # The stop of the analytics unit succeeds, but four containers of
+        # the Compose project survive it.
+        self.systemd.surviving_containers = {
+            "akvorado-console",
+            "akvorado-inlet",
+            "akvorado-orchestrator",
+            "akvorado-outlet",
+        }
+        self.assertEqual(self.run_guard(*arguments), 4)
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertIn(self.ANALYTICS, self.state()["failed_units"])
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "degraded")
+
+    def test_control_5_an_unexpected_failure_while_the_achieved_state_is_ok(self) -> None:
+        """Control 5: a receiver fails while the achieved state is `ok`.
+
+        This is the exact defect that ACT-NETFLOW-LAB-04 found on the
+        live collector: the guard recorded `ok`, the exit status was 0,
+        and the laboratory accepted no flow data at all. The guard has
+        to notice the failure and recover the receiver.
+        """
+        self.systemd.install(self)
+        self.assertEqual(self.run_guard(), 0)
+        self.assertEqual(self.state()["achieved"], "healthy")
+
+        # The analytics path dies completely: the unit is inactive, the
+        # containers are gone and the listener is gone.
+        self.systemd.active_units.discard(self.ANALYTICS)
+        self.systemd.starting_units.discard(self.ANALYTICS)
+        for service in self.systemd.containers:
+            self.systemd.containers[service] = ("exited", "")
+        self.systemd.bound_listeners.pop(2055, None)
+
+        # The guard notices the failure and recovers the receiver.
+        self.assertEqual(self.run_guard(), 0)
+        self.assertIn(("start", self.ANALYTICS), self.systemd.actions)
+        self.assertEqual(self.receiver_state(self.ANALYTICS), "healthy")
+        self.assertEqual(self.state()["achieved"], "healthy")
+
+    def test_control_6_the_guard_fails_with_the_exit_status_2(self) -> None:
+        """Control 6: the guard fails with the exit status 2.
+
+        The status 2 is the status of `argparse` when it refuses the
+        arguments. ACT-NETFLOW-LAB-02 shipped exactly that failure, and
+        the deployment masked it with `failed_when: false`.
+        """
+        with self.assertRaises(SystemExit) as raised:
+            guard.main(
+                [
+                    "--mount-point",
+                    "/",
+                    "--warning-percent",
+                    "70",
+                    "--critical-percent",
+                    "80",
+                    "--suspend-percent",
+                    "85",
+                    "--minimum-free-bytes",
+                    "1",
+                    "--state-file",
+                    self.state_file,
+                    "SuccessExitStatus=0 3",
+                ]
+            )
+        self.assertEqual(raised.exception.code, 2)
+        # The guard wrote no state, because it never started.
+        self.assertFalse(os.path.exists(self.state_file))
+
+    def test_control_7_the_filesystem_uuid_differs_at_the_start(self) -> None:
+        """Control 7: the filesystem carries another UUID.
+
+        The guard refuses the filesystem that it was not told to expect,
+        and it suspends the receivers.
+        """
+        self.systemd.install(self)
+        original = guard.filesystem_uuid
+        try:
+            guard.filesystem_uuid = lambda path: "aaaaaaaa-1111-2222-3333-444444444444"
+            self.assertEqual(
+                self.run_guard("--expected-filesystem-uuid",
+                               "bbbbbbbb-1111-2222-3333-444444444444",
+                               *self.suspend_arguments()),
+                3,
+            )
+        finally:
+            guard.filesystem_uuid = original
+        self.assertEqual(self.state()["decision"], "missing-mount")
+        self.assertEqual(self.state()["achieved"], "suspend")
+        self.assertEqual(self.systemd.bound_listeners, {})
+
+    def test_control_8_repeated_cycles_do_not_drift(self) -> None:
+        """Control 8: repeated suspend and recover cycles do not drift.
+
+        The state file is the memory of the guard. A cycle that leaves a
+        residue in it makes the next cycle behave differently, and the
+        guard would stop converging.
+        """
+        self.systemd.install(self)
+        suspend = ("--warning-percent", "0", "--critical-percent", "0",
+                   "--suspend-percent", "0", *self.suspend_arguments())
+        recover = (*suspend, "--suspend-percent", "100")
+
+        states = []
+        for _ in range(4):
+            self.assertEqual(self.run_guard(*suspend), 0)
+            self.assertEqual(self.state()["achieved"], "suspend")
+            self.assertEqual(self.run_guard(*recover), 0)
+            self.assertEqual(self.state()["achieved"], "healthy")
+            states.append(
+                (
+                    self.state()["decision"],
+                    self.state()["achieved"],
+                    tuple(
+                        sorted(
+                            (o["unit"], o["state"])
+                            for o in self.state()["receivers"]
+                        )
+                    ),
+                )
+            )
+        # Every cycle ended in exactly the same state.
+        self.assertEqual(len(set(states)), 1)
+
+
+class GuardListenerProbe(GuardTestCase):
+    """The reading of the ingestion listeners of the receivers."""
+
+    def test_the_listener_is_read_with_the_process_owner(self) -> None:
+        """`ss` has to be called with `-p`, or the owner is invisible.
+
+        Without `-p`, `ss` prints the socket without its owner, and the
+        check that looks for the owner reports every bound socket as
+        unbound. The guard would then report a healthy receiver as
+        `degraded` on every run. The first deployment of
+        ACT-NETFLOW-LAB-04 did exactly that on the live collector.
+        """
+        import unittest.mock
+
+        recorded = {}
+
+        def fake_run(command, **kwargs):
+            recorded["command"] = command
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                stdout=(
+                    "State  Recv-Q Send-Q Local Address:Port Peer Address:Port\n"
+                    'UNCONN 0      0            0.0.0.0:9995      0.0.0.0:*  '
+                    'users:(("nfcapd",pid=855478,fd=3))\n'
+                ),
+                stderr="",
+            )
+
+        with unittest.mock.patch.object(subprocess, "run", fake_run):
+            self.assertTrue(guard.listener_is_bound(9995))
+        # The owner of the socket is only printed when `ss` runs with the
+        # `-p` option. The option is combined with the other ones, so the
+        # check looks for the combined form and for the separate one.
+        command = recorded["command"]
+        options = [option for option in command if option.startswith("-")]
+        self.assertTrue(
+            "-p" in options
+            or any("p" in option[1:] for option in options if option != "--numeric"),
+            f"the listener is read without the process owner: {command}",
+        )
+
+    def test_a_socket_without_an_owner_is_not_bound(self) -> None:
+        """A socket that no process owns does not accept datagrams."""
+        import unittest.mock
+
+        def fake_run(command, **kwargs):
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                stdout=(
+                    "State  Recv-Q Send-Q Local Address:Port Peer Address:Port\n"
+                    "UNCONN 0      0            0.0.0.0:9995      0.0.0.0:*\n"
+                ),
+                stderr="",
+            )
+
+        with unittest.mock.patch.object(subprocess, "run", fake_run):
+            self.assertFalse(guard.listener_is_bound(9995))
+
+    def test_an_empty_socket_list_is_not_bound(self) -> None:
+        """A port that no socket carries is not bound."""
+        import unittest.mock
+
+        def fake_run(command, **kwargs):
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                stdout="State  Recv-Q Send-Q Local Address:Port Peer Address:Port\n",
+                stderr="",
+            )
+
+        with unittest.mock.patch.object(subprocess, "run", fake_run):
+            self.assertFalse(guard.listener_is_bound(9995))
+
+
+class GuardLifecycleContract(GuardTestCase):
+    """The contract of the lifecycle unit of the analytics path.
+
+    The `ExecStop` of the unit has to **remove** the containers of the
+    Compose project, and it must not only stop them. A stop that leaves
+    the containers on the host lets the next start bring the
+    dependencies of the project back, and an interruption of that start
+    leaves them running behind a stopped unit.
+    """
+
+    def test_the_stop_of_the_analytics_path_removes_the_containers(self) -> None:
+        """The `ExecStop` of the lifecycle unit removes the project."""
+        template = (
+            ROOT
+            / "roles"
+            / "flow_collector_lifecycle"
+            / "templates"
+            / "akvorado-stack.service.j2"
+        ).read_text(encoding="utf-8")
+        stop_lines = [
+            line
+            for line in template.splitlines()
+            if "compose" in line or "ExecStop" in line or "down" in line
+        ]
+        stop_command = " ".join(stop_lines)
+        self.assertIn("ExecStop", stop_command)
+        self.assertIn("down", stop_command)
+        # The volumes of the project carry the data of the laboratory and
+        # have to survive the suspension.
+        self.assertNotIn("--volumes", stop_command)
+
+    def test_the_cleanup_runs_again_after_the_stop(self) -> None:
+        """The cleanup runs after the stop of the unit.
+
+        The `ExecStop` races with an `ExecStart` that is still in
+        flight, and the race is not won by the stop. The `ExecStopPost`
+        runs after the unit has been stopped, and it therefore removes
+        whatever the interrupted start left behind.
+        """
+        template = (
+            ROOT
+            / "roles"
+            / "flow_collector_lifecycle"
+            / "templates"
+            / "akvorado-stack.service.j2"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ExecStopPost=", template)
+        # The `ExecStopPost` has to remove the project as well.
+        after = template.split("ExecStopPost=")[1]
+        self.assertIn("down", after)
+        self.assertNotIn("--volumes", after)
+
+    def test_the_guard_does_not_trust_a_stop_that_leaves_a_container(self) -> None:
+        """A container that survives the stop keeps the suspension unrecorded.
+
+        This is the scenario that ACT-NETFLOW-LAB-04 observed on the live
+        collector: the `systemctl stop` returned the status 0, four
+        containers of the project were still running, and the guard
+        refused to record a suspension that it had not achieved.
+        """
+        self.systemd.install(self)
+        arguments = ("--warning-percent", "0", "--critical-percent", "0",
+                     "--suspend-percent", "0", *self.suspend_arguments())
+        self.systemd.surviving_containers = {"kafka", "clickhouse", "traefik", "redis"}
+        self.assertEqual(self.run_guard(*arguments), 4)
+        self.assertNotEqual(self.state()["achieved"], "suspend")
+        self.assertIn(self.ANALYTICS, self.state()["failed_units"])
 
 
 if __name__ == "__main__":

@@ -69,6 +69,122 @@
     daemon_reload: true
   tags: [observability]
 
+- name: Enable the guard of the capacity guard at boot
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_observability_capacity_service_name }}"
+    enabled: true
+    daemon_reload: true
+  # The guard is enabled, and not only started by its timer, so that the
+  # identity of the data filesystem is checked **at boot** and before the
+  # receivers are permitted to ingest. The `ExecStartPre` of the unit
+  # performs that check.
+  tags: [observability]
+
+# --- The validation of the rendered units ----------------------------------
+#
+# A unit that is written by a template and that is never executed is a
+# unit that has never been tested. The three tasks below close that gap:
+# the unit is verified by `systemd-analyze`, the **effective** command
+# line is read back from the systemd manager, and the unit is executed
+# for real.
+
+- name: Verify the rendered units of the capacity guard
+  ansible.builtin.command:
+    cmd: >-
+      systemd-analyze verify
+      /etc/systemd/system/{{ flow_collector_observability_capacity_service_name }}
+      /etc/systemd/system/{{ flow_collector_observability_capacity_timer_name }}
+  changed_when: false
+  check_mode: false
+  register: flow_collector_observability_capacity_verify
+  # `systemd-analyze verify` reports the problems of a unit on its
+  # standard error and exits with a non-zero status. The task fails on
+  # that status, and the output is in the message of the failure.
+  tags: [observability]
+
+- name: Read the effective command line of the guard of the capacity guard
+  ansible.builtin.command:
+    cmd: >-
+      systemctl show
+      --property=ExecStart
+      --property=ExecCondition
+      {{ flow_collector_observability_capacity_service_name }}
+  changed_when: false
+  check_mode: false
+  register: flow_collector_observability_capacity_execstart
+  tags: [observability]
+
+- name: Assert that the effective command line carries the receivers
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_observability_capacity_execstart.stdout
+        | default('') is search('--receiver')
+      - >-
+        flow_collector_observability_capacity_execstart.stdout
+        | default('') is search('--expected-filesystem-uuid')
+      # The `SuccessExitStatus` directive must never be inside the
+      # argument list of the program. ACT-NETFLOW-LAB-02 shipped that
+      # mistake, and the guard then refused to start with "unrecognized
+      # arguments: SuccessExitStatus=0 3" on **every** run.
+      - >-
+        'SuccessExitStatus' not in
+        (flow_collector_observability_capacity_execstart.stdout | default(''))
+    fail_msg: >-
+      The effective command line of
+      {{ flow_collector_observability_capacity_service_name }} does not carry
+      the receivers and the expected filesystem identity, or it carries a
+      `SuccessExitStatus` inside the argument list of the program. The
+      observed command line:
+      {{ flow_collector_observability_capacity_execstart.stdout | default('') }}.
+      The guard would either not probe its receivers, or it would refuse to
+      start at all.
+  tags: [observability]
+
+- name: Assert that the identity of the data filesystem is checked at startup
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_observability_capacity_execstart.stdout
+        | default('') is search('ExecCondition')
+      # The command substitution has to be inside the shell. A `$(...)`
+      # that is written outside of it is passed to the program as a
+      # literal argument, and the check then compares the literal string
+      # with the UUID and always fails. The check was written that way
+      # first, and it failed on the live collector.
+      - >-
+        '/bin/sh' in
+        (flow_collector_observability_capacity_execstart.stdout | default(''))
+    fail_msg: >-
+      The unit {{ flow_collector_observability_capacity_service_name }} does
+      not check the identity of the data filesystem before it runs, or it
+      performs the check outside of a shell. The observed command line:
+      {{ flow_collector_observability_capacity_execstart.stdout | default('') }}.
+      The ingestion would then be permitted on a filesystem that is not the
+      declared one, until the first invocation of the timer notices it.
+  # The check is only required when the deployment knows the UUID of the
+  # data filesystem. Without it, the guard has nothing to compare against.
+  when: flow_collector_observability_capacity_expected_filesystem_uuid | length > 0
+  tags: [observability]
+
+- name: Execute the guard of the capacity guard through the systemd manager
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_observability_capacity_service_name }}"
+    state: started
+  changed_when: false
+  check_mode: false
+  register: flow_collector_observability_capacity_execute
+  # The unit is executed **through the systemd manager**, and not by hand,
+  # so that the sandbox of the unit is exercised as well. A unit that
+  # fails under its own sandbox does not protect anything, and the failure
+  # has to be visible here.
+  #
+  # The exit status of the guard is a contract of the unit: the statuses
+  # 0, 3 and 5 are successes of the unit, and every other status is a
+  # failure of the unit. The `systemd` module reports a failure of the
+  # unit as a failure of the task, and the task therefore fails here.
+  tags: [observability]
+
 - name: Run the capacity guard once in the dry-run mode
   ansible.builtin.command:
     cmd: >-
@@ -79,6 +195,13 @@
       --suspend-percent {{ flow_collector_observability_capacity_suspend_percent }}
       --minimum-free-bytes {{ flow_collector_observability_capacity_minimum_free_bytes }}
       --state-file {{ flow_collector_observability_capacity_state_file }}
+      {% for receiver in flow_collector_observability_capacity_receivers %}
+      --receiver {{ receiver.unit }}{% for port in receiver.listeners %}:{{ port }}{% endfor %}
+      {% endfor %}
+      {% for file in flow_collector_observability_capacity_compose_files %}
+      --compose-file {{ file }}
+      {% endfor %}
+      --compose-project {{ flow_collector_observability_capacity_compose_project }}
       {% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}
       --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }}
       {% endif %}
@@ -86,11 +209,27 @@
   changed_when: false
   check_mode: false
   register: flow_collector_observability_capacity_dry_run
-  # The dry run reports the decision of the guard. The status 3 is the
-  # status of a missing data filesystem, and it is a *visible* condition
-  # and not a failure of the deployment: the guard has done its job when
-  # it reports that the filesystem is absent.
-  failed_when: false
+  # The dry run reports the decision of the guard, and the deployment
+  # asserts the exit status of that decision **explicitly**.
+  #
+  # ACT-NETFLOW-LAB-02 declared this task with `failed_when: false`, which
+  # hid every failure of the guard behind a green playbook: the guard could
+  # not even start, and the deployment reported success. The exit statuses
+  # of the guard are a contract, and the contract is asserted here:
+  #
+  #   0  the decision was taken and the guard is operational;
+  #   3  the data filesystem is missing or carries the wrong identity. The
+  #      guard has done its job by reporting it, and the receivers are not
+  #      started. This is a *visible condition* and not a failure of the
+  #      deployment.
+  #
+  # Every other status is a failure of the deployment: the guard could not
+  # do its job, and the capacity protection of the laboratory is not in
+  # place.
+  failed_when:
+    - >-
+      flow_collector_observability_capacity_dry_run.rc | default(1) not in
+      [0, 3]
   tags: [observability]
 
 - name: Report the decision of the capacity guard

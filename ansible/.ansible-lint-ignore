@@ -20,6 +20,12 @@ roles/flow_collector_akvorado/tasks/main.yml command-instead-of-module skip
 # running stack into it, and the `systemd` module does not expose the state
 # without changing it.
 roles/flow_collector_lifecycle/tasks/main.yml command-instead-of-module skip
+# The effective command line of the guard of the capacity guard is read
+# with `systemctl show`, because the role has to prove that the unit on
+# the guest carries the receivers and the expected filesystem identity,
+# and the `systemd` module does not expose the effective `ExecStart` and
+# `ExecStartPre` of a unit.
+roles/flow_collector_observability/tasks/main.yml command-instead-of-module skip
 # The decrypted API key is published into the variable that the group scope
 # declares, `polystrata_api_key`. That name is the contract between the
 # role that decrypts the secret and the role that installs the credential

@@ -3,17 +3,55 @@ Description=Capacity guard of the NetFlow laboratory collector
 Documentation=man:nfexpire(1)
 # The guard watches the data filesystem. It runs even when the receivers are
 # suspended, so it must not depend on them.
+#
+# The guard is started **at boot** and not only by its timer. The identity of
+# the data filesystem has to be checked **before** the ingestion is permitted,
+# and the timer alone is too late for that: on a host that boots without the
+# data disk, the receivers are enabled and would start before the first
+# invocation of the timer.
+After=local-fs.target
+Before=multi-user.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/flow-capacity-guard \
+{% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}
+# The identity of the data filesystem is checked **before** the guard runs.
+#
+# The check is an `ExecCondition`, and not a part of the program: a
+# failure of the check has to stop the unit, and it has to stop it
+# *before* the guard has touched a receiver. The guard itself verifies
+# the same UUID on every run, and the two checks are independent on
+# purpose: the `ExecCondition` refuses to let the guard act at all, and
+# the guard refuses to record an achieved state on a filesystem that it
+# was not told to expect.
+#
+# **The check runs through `/bin/sh -c`, and the command substitution is
+# inside the shell.** systemd does not perform a command substitution in
+# an `ExecCondition`: a `$(...)` that is written outside of the shell is
+# passed to the program as a literal argument, and the check then
+# compares the literal string `$(...)` with the UUID and always fails.
+# The check was written that way first, and it failed on the live
+# collector with "Invalid environment variable name evaluates to an
+# empty string" — the same class of defect as the `SuccessExitStatus`
+# that ACT-NETFLOW-LAB-02 shipped inside the argument list of the
+# program.
+#
+# A condition that does not hold **skips** the unit. The guard therefore
+# does not run at all on a filesystem that is not the declared one, and
+# the receivers are not started.
+ExecCondition=/bin/sh -c 'test "$(/usr/bin/findmnt --noheadings --output UUID --target {{ flow_collector_observability_capacity_mount_point }})" = "{{ flow_collector_observability_capacity_expected_filesystem_uuid }}"'
+{% endif %}ExecStart=/usr/local/sbin/flow-capacity-guard \
     --mount-point {{ flow_collector_observability_capacity_mount_point }} \
     --warning-percent {{ flow_collector_observability_capacity_warning_percent }} \
     --critical-percent {{ flow_collector_observability_capacity_critical_percent }} \
     --suspend-percent {{ flow_collector_observability_capacity_suspend_percent }} \
     --minimum-free-bytes {{ flow_collector_observability_capacity_minimum_free_bytes }} \
 {% for unit in flow_collector_observability_capacity_suspend_units %}    --suspend-unit {{ unit }} \
-{% endfor %}{% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}    --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }} \
+{% endfor %}{% for receiver in flow_collector_observability_capacity_receivers %}    --receiver {{ receiver.unit }}{% for port in receiver.listeners %}:{{ port }}{% endfor %} \
+{% endfor %}{% for file in flow_collector_observability_capacity_compose_files %}    --compose-file {{ file }} \
+{% endfor %}{% if flow_collector_observability_capacity_compose_project | length > 0 %}    --compose-project {{ flow_collector_observability_capacity_compose_project }} \
+{% endif %}{% if flow_collector_observability_capacity_compose_owner | length > 0 %}    --compose-owner {{ flow_collector_observability_capacity_compose_owner }} \
+{% endif %}{% if flow_collector_observability_capacity_expected_filesystem_uuid | length > 0 %}    --expected-filesystem-uuid {{ flow_collector_observability_capacity_expected_filesystem_uuid }} \
 {% endif %}    --state-file {{ flow_collector_observability_capacity_state_file }}
 # The guard reports a critical condition through its exit status and through
 # the journal. A critical condition is not a failed unit: the guard has done
@@ -44,4 +82,14 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths={{ flow_collector_observability_capacity_mount_point }} {{ flow_collector_observability_capacity_state_dir }}
+
+[Install]
+# The guard is enabled, so that it runs once at boot and establishes the
+# convergence of the receivers **before** the laboratory is expected to
+# ingest anything. The `ExecCondition` of the unit checks the identity of
+# the data filesystem at that moment, and a host that boots without the
+# data disk therefore never starts the receivers.
+#
+# The timer runs the guard every minute afterwards.
+WantedBy=multi-user.target
 

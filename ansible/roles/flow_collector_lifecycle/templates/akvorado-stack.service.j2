@@ -59,9 +59,43 @@ Environment=COMPOSE_PROJECT_NAME={{ flow_collector_lifecycle_compose_project }}
 ExecStart=/usr/bin/docker compose \
 {% for file in flow_collector_lifecycle_compose_files %}    --file {{ file }} \
 {% endfor %}    up --detach --remove-orphans
+# The stop of the unit **removes** the containers of the project, and it
+# does not only stop them.
+#
+# `docker compose stop` stops the containers, but it leaves them on the
+# host. The next `docker compose up` therefore finds the *dependencies*
+# of the project — the Kafka, the ClickHouse, the Traefik and the Redis
+# — already present, and it starts them again. When the unit is stopped
+# while its `ExecStart` is still running, the interruption of the start
+# leaves those containers **running behind a stopped unit**.
+#
+# ACT-NETFLOW-LAB-04 observed exactly that on the live collector: a
+# second suspension of the analytics path returned the status 4, because
+# five containers of the project were still running and the guard
+# therefore refused to record a suspension that it had not achieved.
+#
+# The `down` removes the containers of the project, so that nothing of
+# it survives the stop. The volumes of the project are **not** removed:
+# the data of the laboratory lives on the dedicated data disk and has to
+# survive the suspension.
 ExecStop=/usr/bin/docker compose \
 {% for file in flow_collector_lifecycle_compose_files %}    --file {{ file }} \
-{% endfor %}    stop --timeout {{ flow_collector_lifecycle_stop_timeout_seconds }}
+{% endfor %}    down --timeout {{ flow_collector_lifecycle_stop_timeout_seconds }} --remove-orphans
+# The cleanup runs **again**, after the stop of the unit.
+#
+# The `ExecStop` above runs while the `ExecStart` may still be in
+# flight: systemd interrupts the `docker compose up` of the start, and
+# the interruption can leave the containers that the start had already
+# created **running**. The `ExecStop` therefore races with the start,
+# and the race is not won by the stop.
+#
+# The `ExecStopPost` runs after the unit has been stopped, so the
+# interruption of the start has already happened. It removes whatever
+# the interrupted start left behind, and the project is therefore
+# **completely** down when the unit is inactive.
+ExecStopPost=/usr/bin/docker compose \
+{% for file in flow_collector_lifecycle_compose_files %}    --file {{ file }} \
+{% endfor %}    down --timeout {{ flow_collector_lifecycle_stop_timeout_seconds }} --remove-orphans
 TimeoutStartSec={{ flow_collector_lifecycle_start_timeout_seconds }}
 TimeoutStopSec={{ flow_collector_lifecycle_stop_timeout_seconds }}
 # The unit is stopped on purpose by the capacity guard, and the stop
