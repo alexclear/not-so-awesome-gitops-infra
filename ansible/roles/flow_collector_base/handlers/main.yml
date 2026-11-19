@@ -1,0 +1,9 @@
+---
+# The guest agent is restarted when the package set changed, because the
+# unit binds to the virtio-port device and a fresh installation is not
+# picked up by a running unit.
+- name: Restart guest agent
+  ansible.builtin.service:
+    name: qemu-guest-agent
+    state: restarted
+  failed_when: false

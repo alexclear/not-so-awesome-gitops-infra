@@ -1,0 +1,99 @@
+---
+# Flow collector group variables (ACT-NETFLOW-LAB-01).
+#
+# The collector is the independent archive path of the NetFlow laboratory.
+# It receives NetFlow v9 on 9995/udp for `nfcapd` and on 2055/udp for
+# Akvorado, and it keeps the seven-day archive, the Kafka log, the
+# ClickHouse data and the Akvorado state on its own dedicated disk.
+#
+# Every value that describes the guest hardware is read from the OpenTofu
+# declaration in `pve-opentofu-ubuntu/collector.tf`, so that the inventory
+# and the infrastructure agree on one source of truth.
+
+# --- Identity of the guest ------------------------------------------------
+#
+# The identity that the guest must prove before any task touches it. The
+# machine ID is the SMBIOS UUID that Proxmox assigned to VM 201; it is
+# the value that `smbios1: uuid=` carries in the VM configuration, and it
+# is what `/etc/machine-id` in the guest contains.
+flow_collector_expected_hostname: ubuntu-flow-collector-01
+flow_collector_expected_machine_id: b9f899878d7348528b23eae821685657
+flow_collector_expected_os: Ubuntu
+flow_collector_expected_os_version: "24.04"
+flow_collector_expected_architecture: x86_64
+
+# The expected size of the guest, read from the OpenTofu declaration.
+#
+# The values are the ones that `pve-opentofu-ubuntu/collector.tf` declares
+# for VM 201. The guest proves them against its own runtime, so a
+# mismatch between the declaration and the running guest is a failure and
+# not a silent difference.
+flow_collector_expected_vcpus: 6
+flow_collector_expected_ram_mib: 16384
+
+# --- The dedicated data disk ----------------------------------------------
+#
+# The disk is declared in `pve-opentofu-ubuntu/collector.tf` as `scsi1`
+# with the stable serial below. The guest discovers the disk by that
+# serial and never by its device name, because the enumeration order of
+# the virtio disks is not stable across reboots.
+flow_collector_storage_disk_serial: flow-collector-data
+flow_collector_storage_disk_size_gb: 128
+flow_collector_storage_disk_size_tolerance_percent: 5
+flow_collector_storage_disk_filesystem: ext4
+flow_collector_storage_disk_mount_point: /srv/flow-data
+# The filesystem UUID is the persistent mount source in /etc/fstab, for
+# the same reason: the device name is not a stable identity.
+flow_collector_storage_disk_mount_by_uuid: true
+
+# --- The data directories of the future stack -----------------------------
+#
+# These directories are created by this ACT so that the storage layout is
+# proven before the application stack of the next ACT is installed into
+# it. The collector application itself is NOT installed here: `softflowd`,
+# `nfdump`, Docker, Kafka, ClickHouse and Akvorado belong to the next
+# stage.
+flow_collector_data_root: /srv/flow-data
+flow_collector_archive_dir: /srv/flow-data/nfcapd
+flow_collector_kafka_dir: /srv/flow-data/kafka
+flow_collector_clickhouse_dir: /srv/flow-data/clickhouse
+flow_collector_akvorado_dir: /srv/flow-data/akvorado
+flow_collector_log_dir: /srv/flow-data/log
+# The permissions of every directory that this role creates on the data
+# disk. They are declared once, so that the storage role and the base
+# role cannot set a different mode on every run and the deployment would
+# never converge.
+flow_collector_data_dir_mode: "0750"
+
+# The service account that will own the flow data in the next stage. It
+# is created by this ACT so that the ownership of the data directories is
+# proven; it does not run any service yet.
+flow_collector_service_user: flow
+flow_collector_service_group: flow
+
+# --- Minimum free space on the data disk ---------------------------------
+#
+# The guest refuses to declare the collector ready when the data disk
+# offers less free space than this. The value is deliberately modest: it
+# is a *sanity* floor that catches a wrongly formatted or wrongly mounted
+# disk, and it is not a substitute for the storage model of the capacity
+# report, which is computed from the measured ingestion rate in the next
+# ACT.
+flow_collector_min_free_bytes: 10737418240
+
+# --- The administration packages ------------------------------------------
+#
+# A minimal set: the tools that an operator needs to read the health of
+# the collector and to inspect the archive. The application stack is
+# deliberately absent.
+flow_collector_base_packages:
+  - ca-certificates
+  - chrony
+  - curl
+  - jq
+  - nftables
+  - qemu-guest-agent
+  - rsync
+  - iproute2
+  - procps
+  - ethtool

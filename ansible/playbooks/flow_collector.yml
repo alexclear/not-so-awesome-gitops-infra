@@ -1,0 +1,33 @@
+---
+# The bootstrap of the NetFlow laboratory collector.
+#
+# The play targets the `flow_collectors` group only. It never connects to
+# a host of the `flow_exporters` group: the exporters are a declaration
+# for the next stage of the laboratory, and `softflowd` is not installed
+# by this ACT.
+#
+# The two roles are ordered so that the storage layer is proven before the
+# directories of the application stack are created inside it:
+#
+#   1. `flow_collector_storage` discovers the data disk by its serial,
+#      refuses a disk that is not blank and not already managed, creates
+#      the filesystem only on a verified blank disk and mounts it
+#      persistently by its filesystem UUID.
+#   2. `flow_collector_base` proves the identity of the guest, installs
+#      the guest agent and the minimal administration tooling, requires a
+#      synchronised clock and creates the directory layout of the future
+#      stack on the mounted data disk.
+#
+# The tags follow the convention of the repository: the `preflight` tag
+# selects the read-only checks only, and the `base` tag selects the
+# installing tasks. No role declares a role-level tag, so an installing
+# task can never inherit `preflight` from its role.
+- name: Bootstrap the NetFlow laboratory collector
+  hosts: flow_collectors
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_collector_storage
+    - role: flow_collector_base

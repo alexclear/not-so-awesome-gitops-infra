@@ -1,0 +1,262 @@
+---
+# The flow collector base role.
+#
+# The role runs on the collector only. It never connects to an exporter:
+# the exporter group of the inventory is a declaration for the next stage
+# of the laboratory, and no play of ACT-NETFLOW-LAB-01 targets it.
+#
+# The order of the tasks is a gate: the identity of the guest is proved
+# before anything is changed, and the guest agent is installed before it
+# is required to be running.
+#
+# The read-only tasks carry `check_mode: false`. They only read the state
+# of the guest, so running them under `--check` is safe, and it is what
+# makes a check-mode run able to prove the identity of the guest instead
+# of skipping the whole verification.
+
+- name: Gather guest preflight facts
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+      - hardware
+      - date_time
+  changed_when: false
+  check_mode: false
+  tags: [always]
+
+- name: Assert SSH and passwordless sudo are available
+  ansible.builtin.command:
+    cmd: sudo -n true
+  changed_when: false
+  check_mode: false
+  register: flow_collector_base_sudo_check
+  tags: [preflight]
+
+- name: Assert the guest is Ubuntu 24.04 on x86_64
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == flow_collector_expected_os
+      - ansible_facts.distribution_version == flow_collector_expected_os_version
+      - ansible_facts.architecture == flow_collector_expected_architecture
+    fail_msg: >-
+      Unsupported guest: {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}/{{ ansible_facts.architecture }}.
+      This playbook supports Ubuntu {{ flow_collector_expected_os_version }}
+      {{ flow_collector_expected_architecture }} only.
+  tags: [preflight]
+
+- name: Assert the guest is the collector that OpenTofu provisioned
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.hostname == flow_collector_expected_hostname
+      - ansible_facts.machine_id == flow_collector_expected_machine_id
+    fail_msg: >-
+      This guest is not the collector that OpenTofu provisioned. The
+      hostname is {{ ansible_facts.hostname | default('') }} and the machine
+      ID is {{ ansible_facts.machine_id | default('') }}, while the
+      collector is {{ flow_collector_expected_hostname }} with the machine
+      ID {{ flow_collector_expected_machine_id }}. The machine ID is the
+      SMBIOS UUID that Proxmox assigned to the VM, so it proves the
+      identity of the guest rather than its name.
+  tags: [preflight]
+
+- name: Assert cloud-init completed successfully
+  ansible.builtin.command:
+    cmd: cloud-init status --long
+  changed_when: false
+  check_mode: false
+  # `cloud-init status --long` exits with 2 when the extended status is
+  # `degraded`, even when the primary status is `done` and the error list
+  # is empty. A degraded status that is caused only by the deprecation
+  # notices of the cloud-init configuration format is not a failure of the
+  # bootstrap, so the exit code is not the criterion here. The criterion is
+  # the status itself and the error list.
+  failed_when: false
+  register: flow_collector_base_cloudinit_status
+  tags: [preflight]
+
+- name: Require successful cloud-init completion
+  ansible.builtin.assert:
+    that:
+      - "'status: done' in flow_collector_base_cloudinit_status.stdout"
+      - "'errors: []' in flow_collector_base_cloudinit_status.stdout"
+    fail_msg: >-
+      cloud-init is not complete or reported errors:
+      {{ flow_collector_base_cloudinit_status.stdout | default('') }}
+  tags: [preflight]
+
+- name: Read the CPU capabilities of the guest
+  ansible.builtin.command:
+    cmd: lscpu
+  changed_when: false
+  check_mode: false
+  register: flow_collector_base_lscpu
+  tags: [preflight]
+
+- name: Require AVX2 support in the guest
+  ansible.builtin.assert:
+    that:
+      - >-
+        'avx2' in (
+          flow_collector_base_lscpu.stdout_lines
+          | select('match', '^Flags:')
+          | first
+          | default('')
+        ).split()
+    fail_msg: >-
+      The guest CPU does not expose AVX2. The OpenTofu configuration
+      declares `cpu { type = "host" }` for the collector, so the physical
+      CPU model of the node is passed through. A guest without AVX2 means
+      that the virtual CPU configuration does not expose the capability
+      that the flow-processing path needs, and the collector must not be
+      declared ready.
+  tags: [preflight]
+
+- name: Read the number of online CPUs
+  ansible.builtin.command:
+    cmd: nproc
+  changed_when: false
+  check_mode: false
+  register: flow_collector_base_nproc
+  tags: [preflight]
+
+- name: Require the expected number of vCPU
+  ansible.builtin.assert:
+    that:
+      - flow_collector_base_nproc.stdout | int == flow_collector_expected_vcpus
+    fail_msg: >-
+      The guest exposes {{ flow_collector_base_nproc.stdout | int }} online
+      CPUs, while the collector is declared with
+      {{ flow_collector_expected_vcpus }} vCPU.
+  tags: [preflight]
+
+- name: Read the total guest memory
+  ansible.builtin.command:
+    cmd: grep -E '^MemTotal:' /proc/meminfo
+  changed_when: false
+  check_mode: false
+  register: flow_collector_base_meminfo
+  tags: [preflight]
+
+# --- The guest agent -----------------------------------------------------
+#
+# The agent is installed inside the guest and started here. The unit is
+# `static`, so `systemctl enable` is not used: the unit is pulled in by
+# the virtio-port device unit and starts automatically on every boot once
+# the device is present.
+
+- name: Require the expected guest memory
+  ansible.builtin.assert:
+    that:
+      - flow_collector_base_memtotal_kib | int >= flow_collector_expected_ram_mib | int * 1024 * 0.95
+    fail_msg: >-
+      The guest exposes {{ flow_collector_base_memtotal_kib | int }} kB of
+      total memory, while the collector is declared with
+      {{ flow_collector_expected_ram_mib }} MiB.
+  vars:
+    # The value of `MemTotal` in kB. The line is split on whitespace, so
+    # the number is the second field of the line.
+    flow_collector_base_memtotal_kib: >-
+      {{ flow_collector_base_meminfo.stdout_lines[0].split()[1] }}
+  tags: [preflight]
+- name: Update apt package cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [base]
+
+- name: Install the administration packages of the collector
+  ansible.builtin.apt:
+    name: "{{ flow_collector_base_packages }}"
+    state: present
+    install_recommends: true
+  notify: Restart guest agent
+  tags: [base]
+
+- name: Start the QEMU guest agent
+  ansible.builtin.service:
+    name: qemu-guest-agent
+    state: started
+  register: flow_collector_base_agent_start
+  tags: [base]
+
+- name: Read the state of the QEMU guest agent
+  ansible.builtin.service_facts:
+  changed_when: false
+  check_mode: false
+  register: flow_collector_base_service_facts
+  tags: [base]
+
+- name: Require the QEMU guest agent to be running
+  ansible.builtin.assert:
+    that:
+      - flow_collector_base_service_facts.ansible_facts.services['qemu-guest-agent.service'] | default({}) | guest_agent_accepted
+    fail_msg: >-
+      The QEMU guest agent is not running. The Proxmox API reads the guest
+      address and the guest interfaces through it, so the collector cannot
+      be managed without it. Facts:
+      {{ flow_collector_base_service_facts.ansible_facts.services['qemu-guest-agent.service'] | default({}) }}
+  tags: [base]
+
+# --- Time synchronisation -------------------------------------------------
+
+- name: Read the state of the time synchronisation
+  ansible.builtin.command:
+    cmd: timedatectl show --property=NTPSynchronized --property=NTP --property=Timezone
+  changed_when: false
+  check_mode: false
+  register: flow_collector_base_timesync
+  tags: [base]
+
+- name: Require a synchronised clock
+  ansible.builtin.assert:
+    that:
+      - "'NTPSynchronized=yes' in flow_collector_base_timesync.stdout"
+    fail_msg: >-
+      The clock of the collector is not synchronised:
+      {{ flow_collector_base_timesync.stdout | default('') }}. The flow
+      records carry the timestamps of the observed communications, so an
+      unsynchronised clock would make the seven-day archive unusable for
+      correlation.
+  tags: [base]
+
+# --- The service account and the directory layout -------------------------
+
+- name: Create the flow service group
+  ansible.builtin.group:
+    name: "{{ flow_collector_service_group }}"
+    system: true
+  tags: [base]
+
+- name: Create the flow service account
+  ansible.builtin.user:
+    name: "{{ flow_collector_service_user }}"
+    group: "{{ flow_collector_service_group }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+  tags: [base]
+
+- name: Create the data directories of the future stack
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ flow_collector_service_user }}"
+    group: "{{ flow_collector_service_group }}"
+    mode: "{{ flow_collector_data_dir_mode }}"
+  loop: "{{ [flow_collector_data_root] + flow_collector_base_data_directories }}"
+  tags: [base]
+
+- name: Record the verified identity of the collector
+  ansible.builtin.set_fact:
+    flow_collector_base_verified: >-
+      {{ {
+           'hostname': ansible_facts.hostname,
+           'machine_id': ansible_facts.machine_id,
+           'os': ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version,
+           'vcpus': flow_collector_base_nproc.stdout | int,
+           'avx2': true,
+           'agent': 'qemu-guest-agent.service'
+         } }}
+  check_mode: false
+  tags: [base]

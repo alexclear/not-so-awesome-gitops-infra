@@ -2005,9 +2005,17 @@ class VariableResolutionTests(unittest.TestCase):
         return names
 
     def test_no_undefined_variable_reference_in_a_role(self) -> None:
-        group_vars = set(
-            yaml.safe_load(GROUP_VARS_PATH.read_text(encoding="utf-8")) or {}
-        )
+        # The group scope of a role is the group variables of the group
+        # that the role belongs to, plus the defaults of the role itself.
+        #
+        # The repository manages more than one group, so every file of
+        # `inventory/group_vars` is part of the scope. The scope is the
+        # union of them, because the test resolves the references of
+        # every role against the same set of names, and a name that is
+        # declared in the group scope of its own group is defined.
+        group_vars: set[str] = set()
+        for path in sorted((ROOT / "inventory" / "group_vars").glob("*.yml")):
+            group_vars |= set(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
         filter_names = set(FilterCallSyntaxTests.CUSTOM_FILTERS)
         unresolved: dict[str, set[str]] = {}
 

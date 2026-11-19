@@ -1,8 +1,70 @@
-# PolyStrata inference server (Ansible)
+# PolyStrata inference server and NetFlow laboratory collector (Ansible)
 
-This directory manages only the Ubuntu guest at `192.168.50.239` (OpenTofu VM
-200). The Proxmox host, VM definition and PCI mapping remain OpenTofu-managed and
-are not modified by this playbook.
+This directory manages two guests:
+
+* the **PolyStrata inference server** at `192.168.50.239` (OpenTofu VM 200),
+  and
+* the **NetFlow laboratory collector** at `192.168.50.69` (OpenTofu VM 201).
+
+The Proxmox host, the VM definitions and the PCI mapping remain
+OpenTofu-managed and are not modified by these playbooks.
+
+The two lifecycles are kept apart on purpose: no play of this directory
+ever targets both groups, and no play targets the `flow_exporters` group
+at all. The exporter group is a *declaration* of the hosts that will
+export flows in the next stage of the laboratory; `softflowd` is not
+installed by this repository.
+
+## The flow collector (ACT-NETFLOW-LAB-01)
+
+`playbooks/flow_collector.yml` bootstraps the collector. It runs two
+roles:
+
+| Role | What it does |
+| --- | --- |
+| `flow_collector_storage` | discovers the dedicated data disk by the serial `flow-collector-data`, refuses a disk that is neither blank nor already managed, creates the ext4 filesystem **only** on a verified blank disk, and mounts it persistently by its **filesystem UUID** at `/srv/flow-data` |
+| `flow_collector_base` | proves the identity of the guest (the hostname **and** the machine ID), installs the QEMU guest agent and the minimal administration tooling, requires a synchronised clock, and creates the directory layout of the future stack |
+
+The role is **fail-closed** by construction. The formatting task runs
+only when the disk is classified as `blank`:
+
+```yaml
+- name: Create the ext4 filesystem on the verified blank data disk
+  community.general.filesystem:
+    fstype: "{{ flow_collector_storage_disk_filesystem }}"
+    dev: "{{ flow_collector_storage_identity.device.path }}"
+    force: false
+    state: present
+  when: flow_collector_storage_disk_state.format_required
+```
+
+There is no unconditional `mkfs`, no partition deletion and no disk
+wiping anywhere in the role, and `force: false` makes the module refuse
+to overwrite a filesystem that it did not create.
+
+The data directories of the future stack are created and owned by the
+`flow` service account, but **no application is installed**:
+`softflowd`, `nfcapd`/`nfdump`, Kafka, ClickHouse, Docker and Akvorado
+belong to the next stage.
+
+The read-only tasks carry `check_mode: false`, so a `--check` run still
+proves the identity of the guest, the AVX2 capability, the identity and
+the state of the disk, the mount and the capacity. The one task that
+`--check` cannot execute is the formatting itself; that path is proven
+by the real first run.
+
+Run it:
+
+```sh
+export SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.d79HgW0fyF/Listeners
+ansible -i inventory/homelab.ini flow_collectors -m ansible.builtin.ping
+ansible-playbook -i inventory/homelab.ini playbooks/flow_collector.yml
+ansible-playbook -i inventory/homelab.ini playbooks/flow_collector.yml --check --diff
+ansible-lint playbooks/flow_collector.yml roles/flow_collector_base roles/flow_collector_storage
+```
+
+The capacity report, the storage model and the execution record are in
+[`../docs/operations/`](../docs/operations/).
 
 ## Requirements
 

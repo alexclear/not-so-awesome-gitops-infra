@@ -1,0 +1,29 @@
+---
+# The dedicated data disk of the flow collector.
+#
+# The serial is the stable identifier that OpenTofu sets on the disk in
+# `pve-opentofu-ubuntu/collector.tf` and that the guest exposes through
+# lsblk. The device name inside the guest is a function of the
+# enumeration order and is never assumed.
+#
+# The values are declared in the group scope of the inventory, so that the
+# declaration of the infrastructure and the role that manages the guest
+# read one source of truth. The role prefixes them, so that a name that
+# the role declares can never collide with a name that another role
+# declares.
+flow_collector_storage_disk_serial: flow-collector-data
+# The declared capacity of the disk in gigabytes, as declared in the
+# OpenTofu definition (flow_collector_data_disk_gb). The role
+# corroborates the serial with the measured size and refuses a disk that
+# does not match.
+flow_collector_storage_disk_size_gb: 128
+# The tolerance for the measured size. A virtio disk of the declared size
+# reports a slightly smaller number of bytes than the nominal capacity, so
+# a narrow band around the nominal size is accepted and everything else is
+# refused.
+flow_collector_storage_disk_size_tolerance_percent: 5
+flow_collector_storage_disk_filesystem: ext4
+flow_collector_storage_disk_mount_point: /srv/flow-data
+# The filesystem UUID is used as the persistent mount source, because the
+# device name of the disk is not stable across reboots.
+flow_collector_storage_disk_mount_by_uuid: true

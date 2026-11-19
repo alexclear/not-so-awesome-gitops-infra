@@ -1,0 +1,47 @@
+---
+# The defaults of the flow collector base role.
+#
+# The role establishes that the guest is the collector that OpenTofu
+# provisioned, installs the minimal administration tooling, keeps the time
+# synchronised and creates the directory layout of the future application
+# stack. It installs none of the application stack itself.
+
+# The packages that the collector needs for administration and diagnostics.
+#
+# `qemu-guest-agent` is in the list because the OpenTofu configuration
+# declares `agent { enabled = true }`: the provider needs the agent to
+# read the guest address and the guest interfaces from the Proxmox API.
+# The unit is `BindsTo` the virtio-port device, so it is started on every
+# boot once both the device and the package exist.
+flow_collector_base_packages:
+  - ca-certificates
+  - chrony
+  - curl
+  - jq
+  - nftables
+  - qemu-guest-agent
+  - rsync
+  - iproute2
+  - procps
+  - ethtool
+
+# The directories of the future stack, relative to the data root.
+#
+# The paths are relative so that the data root itself is declared exactly
+# once, in the group variables. The role creates the data root itself.
+flow_collector_base_relative_directories:
+  - nfcapd
+  - kafka
+  - clickhouse
+  - akvorado
+  - log
+
+# The absolute paths of the data directories, derived from the data root.
+#
+# The derivation happens here, in the defaults of the role, so that the
+# group variables declare the data root and the role derives every other
+# path from it. The result is one source of truth for the layout.
+flow_collector_base_data_directories: >-
+  {{ flow_collector_base_relative_directories
+     | map('regex_replace', '^', flow_collector_data_root ~ '/')
+     | list }}

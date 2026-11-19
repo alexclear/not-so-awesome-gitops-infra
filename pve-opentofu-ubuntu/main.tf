@@ -15,6 +15,29 @@ provider "proxmox" {}
 
 # Proxmox 'local' storage must have Import content enabled.
 # The published .img is a qcow2 image; rename it for the import API.
+#
+# The image is *not* re-downloaded and the resource is deliberately left
+# without a `checksum` attribute: adding one to this shared resource
+# forces its replacement (`ForceNew` in the provider), and the replacement
+# cascades into a change of `import_from` on `proxmox_virtual_environment_vm.inference`
+# — a forbidden modification of VM 200 in ACT-NETFLOW-LAB-01.
+#
+# The integrity of the image is instead pinned at the point of use, in
+# `collector.tf`, through the read-only `proxmox_file` data source and
+# the precondition of `terraform_data`, which touches nothing that VM
+# 200 depends on.
+#
+# The digest of the image that is staged on the node and that this resource
+# refers to is Canonical's published entry for
+# `ubuntu-24.04-server-cloudimg-amd64.img` in the current 24.04 release
+# (SHA256SUMS, release 20261017):
+#
+#   04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
+#
+# It was verified against the staged file on 2026-11-19:
+#
+#   sha256sum /var/lib/vz/import/ubuntu-24.04-server-cloudimg-amd64.qcow2
+#   04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
 resource "proxmox_download_file" "ubuntu_noble" {
   content_type = "import"
   datastore_id = "local"
@@ -23,6 +46,7 @@ resource "proxmox_download_file" "ubuntu_noble" {
   url          = "https://cloud-images.ubuntu.com/releases/server/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
   overwrite    = false
 }
+
 
 # PCI hardware mapping for the NVIDIA Tesla P40 (GP102GL) on node `pve`.
 #

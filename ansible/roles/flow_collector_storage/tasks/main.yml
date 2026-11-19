@@ -1,0 +1,351 @@
+---
+# The dedicated data disk of the flow collector.
+#
+# The disk is discovered by the serial that OpenTofu sets on it in
+# `pve-opentofu-ubuntu/collector.tf`. The device name inside the guest is
+# never assumed: the enumeration order of the virtio disks is not a stable
+# identity across reboots.
+#
+# The role is fail-closed by construction:
+#
+#   * exactly one disk must carry the configured serial, and the disk must
+#     be the declared size;
+#   * the disk must not be the root disk and must not be mounted
+#     anywhere but at the managed mount point;
+#   * the disk must be either *blank* (no partition table, no signature,
+#     no filesystem) or *managed* (it already holds exactly the filesystem
+#     that this role creates, with the UUID that /etc/fstab declares);
+#   * the formatting step runs only on a blank disk and never on a disk
+#     that holds data.
+#
+# A disk in any other state is refused, and the role fails instead of
+# repairing it.
+#
+# The read-only tasks carry `check_mode: false`. They only read the state
+# of the guest, so running them under `--check` is safe, and it is what
+# makes a check-mode run able to verify the identity and the state of the
+# disk instead of skipping the verification. The formatting task is the
+# one task that is *not* executed in check mode: `community.general.filesystem`
+# reports what it would do without touching the disk.
+
+- name: Read the block devices of the guest
+  ansible.builtin.command:
+    cmd: >-
+      lsblk --pairs --bytes --output NAME,PATH,SIZE,TYPE,FSTYPE,UUID,SERIAL,MOUNTPOINTS
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_lsblk
+  tags: [storage]
+
+- name: Read the root device of the guest
+  ansible.builtin.command:
+    cmd: findmnt --noheadings --output SOURCE --target /
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_root_source
+  tags: [storage]
+
+- name: Read the mounted filesystems of the guest
+  ansible.builtin.command:
+    cmd: findmnt --noheadings --output SOURCE,TARGET --list
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_mounts
+  tags: [storage]
+
+- name: Read the persistent mount configuration of the data filesystem
+  ansible.builtin.command:
+    cmd: "grep -F ' {{ flow_collector_storage_disk_mount_point }} ' /etc/fstab"
+  changed_when: false
+  check_mode: false
+  # A disk that is not provisioned yet has no entry in /etc/fstab.
+  failed_when: false
+  register: flow_collector_storage_fstab
+  tags: [storage]
+
+- name: Parse the block devices of the guest
+  ansible.builtin.set_fact:
+    flow_collector_storage_devices: >-
+      {{ flow_collector_storage_lsblk.stdout_lines
+         | parse_lsblk_disk(
+             columns=['NAME', 'PATH', 'SIZE', 'TYPE', 'FSTYPE', 'UUID',
+                      'SERIAL', 'MOUNTPOINTS']) }}
+  check_mode: false
+  tags: [storage]
+
+- name: Select the data disk by its configured serial
+  ansible.builtin.set_fact:
+    flow_collector_storage_candidates: >-
+      {{ flow_collector_storage_devices
+         | model_disk_candidates(
+             flow_collector_storage_disk_serial,
+             minimum_bytes=flow_collector_storage_minimum_bytes,
+             maximum_bytes=flow_collector_storage_maximum_bytes) }}
+  vars:
+    flow_collector_storage_nominal_bytes: >-
+      {{ flow_collector_storage_disk_size_gb | int * 1024 * 1024 * 1024 }}
+    flow_collector_storage_tolerance_bytes: >-
+      {{ ((flow_collector_storage_disk_size_gb | int * 1024 * 1024 * 1024)
+          * (flow_collector_storage_disk_size_tolerance_percent | int) / 100) | int }}
+    flow_collector_storage_minimum_bytes: >-
+      {{ (flow_collector_storage_nominal_bytes | int
+          - flow_collector_storage_tolerance_bytes | int) }}
+    flow_collector_storage_maximum_bytes: >-
+      {{ (flow_collector_storage_nominal_bytes | int
+          + flow_collector_storage_tolerance_bytes | int) }}
+  check_mode: false
+  tags: [storage]
+
+- name: Determine the declared UUID of the data filesystem
+  ansible.builtin.set_fact:
+    flow_collector_storage_declared_uuid: "{{ flow_collector_storage_fstab_result }}"
+  vars:
+    flow_collector_storage_fstab_result: >-
+      {{ flow_collector_storage_fstab.stdout
+         | regex_findall('UUID=(?P<uuid>[0-9a-fA-F-]+)')
+         | first
+         | default('', true) }}
+  check_mode: false
+  tags: [storage]
+
+# The observations of the identity check are collected in a mapping, so that
+# the filter receives them as one object. Ansible binds a mapping that is
+# passed to a filter to the first positional parameter, so the mapping is
+# built here and passed first.
+- name: Determine the mount targets of the guest
+  ansible.builtin.set_fact:
+    flow_collector_storage_mount_targets: >-
+      {{ flow_collector_storage_mounts.stdout_lines
+         | map('regex_replace', '^\S+\s+(?P<target>.*)$', '\g<target>')
+         | list }}
+  check_mode: false
+  tags: [storage]
+- name: Collect the observations of the data disk identity
+  ansible.builtin.set_fact:
+    flow_collector_storage_identity_options:
+      root_device: "{{ flow_collector_storage_root_source.stdout | trim }}"
+      mounted_paths: "{{ flow_collector_storage_mount_targets }}"
+      mounted_sources: "{{ flow_collector_storage_mounts.stdout_lines }}"
+      expected_mount_point: "{{ flow_collector_storage_disk_mount_point }}"
+      expected_uuid: "{{ flow_collector_storage_declared_uuid }}"
+  check_mode: false
+  tags: [storage]
+
+- name: Assess the identity of the data disk
+  ansible.builtin.set_fact:
+    flow_collector_storage_identity: >-
+      {{ flow_collector_storage_candidates
+         | model_disk_identity(flow_collector_storage_identity_options) }}
+  check_mode: false
+  tags: [storage]
+
+- name: Require exactly one unambiguous data disk
+  ansible.builtin.assert:
+    that:
+      - flow_collector_storage_identity.ok
+    fail_msg: >-
+      The data disk could not be identified unambiguously. The disk that
+      carries the serial {{ flow_collector_storage_disk_serial }} is the
+      only accepted identity; the device name is never assumed. Reasons:
+      {{ flow_collector_storage_identity.reasons | join('; ') }}. Candidates:
+      {{ flow_collector_storage_candidates | to_json }}. Every block device:
+      {{ flow_collector_storage_devices | to_json }}.
+  tags: [storage]
+
+- name: Read the partition table of the data disk
+  ansible.builtin.command:
+    cmd: "lsblk --noheadings --output PARTTYPE {{ flow_collector_storage_device_path }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_parttype
+  failed_when: false
+  vars:
+    flow_collector_storage_device_path: "{{ flow_collector_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Read the filesystem signatures of the data disk
+  ansible.builtin.command:
+    cmd: "wipefs --noheadings --output TYPE {{ flow_collector_storage_device_path }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_signatures
+  failed_when: false
+  vars:
+    flow_collector_storage_device_path: "{{ flow_collector_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Assess the state of the data disk
+  ansible.builtin.set_fact:
+    flow_collector_storage_disk_state: "{{ flow_collector_storage_state_result }}"
+  vars:
+    flow_collector_storage_state_result: >-
+      {{ flow_collector_storage_blank_result
+         | model_storage_state(
+             expected_fstype=flow_collector_storage_disk_filesystem) }}
+    flow_collector_storage_blank_result: >-
+      {{ flow_collector_storage_has_partitions
+         | model_disk_blank_state(
+             signatures=flow_collector_storage_signatures.stdout_lines,
+             fstype=flow_collector_storage_identity.device.fstype,
+             uuid=flow_collector_storage_identity.device.uuid) }}
+    flow_collector_storage_has_partitions: >-
+      {{ flow_collector_storage_parttype.stdout | trim | length > 0 }}
+  check_mode: false
+  tags: [storage]
+
+- name: Require a blank or already managed data disk
+  ansible.builtin.assert:
+    that:
+      - flow_collector_storage_disk_state.ok
+      - flow_collector_storage_disk_state.state in ['blank', 'managed']
+    fail_msg: >-
+      The data disk {{ flow_collector_storage_identity.device.path }} is
+      neither blank nor already managed by this role, so it must not be
+      formatted and must not be reused. Formatting it would destroy
+      existing data. State:
+      {{ flow_collector_storage_disk_state.state }}. Reasons:
+      {{ flow_collector_storage_disk_state.reasons | join('; ') }}. Partition
+      table: {{ flow_collector_storage_parttype.stdout | trim | default('') }}.
+      Signatures:
+      {{ flow_collector_storage_signatures.stdout_lines | join(', ') }}.
+      Filesystem:
+      {{ flow_collector_storage_identity.device.fstype | default('') }}.
+  tags: [storage]
+
+- name: Create the ext4 filesystem on the verified blank data disk
+  community.general.filesystem:
+    fstype: "{{ flow_collector_storage_disk_filesystem }}"
+    dev: "{{ flow_collector_storage_identity.device.path }}"
+    force: false
+    state: present
+  register: flow_collector_storage_filesystem
+  when: flow_collector_storage_disk_state.format_required
+  tags: [storage]
+
+
+- name: Read the filesystem type of the formatted data disk
+  ansible.builtin.command:
+    cmd: "blkid -o value -s TYPE {{ flow_collector_storage_device_path }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_fstype_after
+  vars:
+    flow_collector_storage_device_path: "{{ flow_collector_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Read the filesystem UUID of the formatted data disk
+  ansible.builtin.command:
+    cmd: "blkid -o value -s UUID {{ flow_collector_storage_device_path }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_uuid_after
+  vars:
+    flow_collector_storage_device_path: "{{ flow_collector_storage_identity.device.path }}"
+  tags: [storage]
+
+- name: Determine the persistent mount source of the data filesystem
+  ansible.builtin.set_fact:
+    flow_collector_storage_mount_source: "{{ flow_collector_storage_mount_source_result }}"
+  vars:
+    flow_collector_storage_mount_source_result: >-
+      {{ flow_collector_storage_fstype_after.stdout | trim
+         | model_disk_mount_source(
+             uuid=flow_collector_storage_uuid_after.stdout | trim,
+             device=flow_collector_storage_identity.device.path) }}
+  check_mode: false
+  tags: [storage]
+
+- name: Require a usable filesystem identity on the data disk
+  ansible.builtin.assert:
+    that:
+      - flow_collector_storage_fstype_after.stdout | trim == flow_collector_storage_disk_filesystem
+      - flow_collector_storage_uuid_after.stdout | trim | length > 0
+      - flow_collector_storage_mount_source | length > 0
+    fail_msg: >-
+      The data disk {{ flow_collector_storage_identity.device.path }} does
+      not expose a usable {{ flow_collector_storage_disk_filesystem }}
+      filesystem identity. Type:
+      {{ flow_collector_storage_fstype_after.stdout | trim | default('') }},
+      UUID:
+      {{ flow_collector_storage_uuid_after.stdout | trim | default('') }}. The
+      mount source is persisted by filesystem UUID, so a UUID is required.
+  tags: [storage]
+
+- name: Create the data mount point
+  ansible.builtin.file:
+    path: "{{ flow_collector_storage_disk_mount_point }}"
+    state: directory
+    mode: "{{ flow_collector_data_dir_mode }}"
+  tags: [storage]
+
+- name: Mount the data filesystem persistently by its filesystem UUID
+  ansible.posix.mount:
+    path: "{{ flow_collector_storage_disk_mount_point }}"
+    src: "{{ flow_collector_storage_mount_source }}"
+    fstype: "{{ flow_collector_storage_disk_filesystem }}"
+    state: mounted
+    dump: "0"
+    opts: "defaults,nofail"
+  register: flow_collector_storage_mount
+  tags: [storage]
+
+- name: Read the mounted data filesystem
+  ansible.builtin.command:
+    cmd: "findmnt --noheadings --output SOURCE,FSTYPE,TARGET {{ flow_collector_storage_disk_mount_point }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_mount_state
+  tags: [storage]
+
+- name: Read the free space of the mounted data filesystem
+  ansible.builtin.command:
+    cmd: "df -B1 --output=avail {{ flow_collector_storage_disk_mount_point }}"
+  changed_when: false
+  check_mode: false
+  register: flow_collector_storage_capacity
+  tags: [storage]
+
+- name: Require the data filesystem to be mounted
+  ansible.builtin.assert:
+    that:
+      - flow_collector_storage_mount_state.rc == 0
+      - flow_collector_storage_mount_state.stdout | trim | length > 0
+      - flow_collector_storage_disk_mount_point in flow_collector_storage_mount_state.stdout
+      - flow_collector_storage_capacity.stdout_lines | length > 1
+      - flow_collector_storage_capacity.stdout_lines[1].split()[0] | int > 0
+    fail_msg: >-
+      The data filesystem is not mounted at
+      {{ flow_collector_storage_disk_mount_point }}. The collector requires
+      its dedicated filesystem to be present. Mount state:
+      {{ flow_collector_storage_mount_state.stdout | trim | default('') }}.
+      Capacity: {{ flow_collector_storage_capacity.stdout | default('') }}.
+  tags: [storage]
+
+- name: Require the data filesystem to offer the declared minimum of free space
+  ansible.builtin.assert:
+    that:
+      - flow_collector_storage_capacity.stdout_lines[1].split()[0] | int >= flow_collector_min_free_bytes
+    fail_msg: >-
+      The data filesystem offers
+      {{ flow_collector_storage_capacity.stdout_lines[1].split()[0] | int }}
+      bytes of free space, while the collector requires at least
+      {{ flow_collector_min_free_bytes }} bytes. A disk with less free space
+      is either not the declared disk or was not mounted by its own
+      filesystem UUID; the collector is not declared ready.
+  tags: [storage]
+
+- name: Record the verified data filesystem
+  ansible.builtin.set_fact:
+    flow_collector_storage_verified: >-
+      {{ {
+           'path': flow_collector_storage_identity.device.path,
+           'serial': flow_collector_storage_identity.device.serial,
+           'size_bytes': flow_collector_storage_identity.device.size_bytes,
+           'fstype': flow_collector_storage_fstype_after.stdout | trim,
+           'uuid': flow_collector_storage_uuid_after.stdout | trim,
+           'mount_source': flow_collector_storage_mount_source,
+           'mount_point': flow_collector_storage_disk_mount_point,
+           'available_bytes': flow_collector_storage_capacity.stdout_lines[1].split()[0] | int
+         } }}
+  check_mode: false
+  tags: [storage]

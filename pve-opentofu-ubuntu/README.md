@@ -452,6 +452,91 @@ packages for Turing+ do not cover it, so the supported branch and the
 CUDA runtime version need to be selected deliberately.
 
 
+## The flow collector VM (ACT-NETFLOW-LAB-01)
+
+The project manages a second guest beside the inference VM: the
+**flow collector** of the NetFlow laboratory. It is a separate resource
+in the same project and the same state file, and it never touches VM
+200.
+
+| Item | Value |
+| --- | --- |
+| Resource | `proxmox_virtual_environment_vm.flow_collector` |
+| VM ID | 201 |
+| Name | `ubuntu-flow-collector-01` |
+| Node | `pve` |
+| Address | `192.168.50.69`, over DHCP, exactly like VM 200 |
+| OS | Ubuntu Server 24.04.5 LTS, from the same pinned cloud image |
+| CPU | 6 vCPU, `type = "host"` (the host exposes AVX2 on all 88 cores) |
+| RAM | 16 GiB |
+| OS disk | `scsi0`, 32 GiB, `tank` |
+| Data disk | `scsi1`, 128 GiB, `tank`, `serial = "flow-collector-data"` |
+| GPU | none |
+| Cloud-init drive | `tank` (explicitly; `local-lvm` does not exist on this node) |
+| Guest agent | enabled |
+
+The capacity report and the storage model that justify the sizing are
+in [`docs/operations/netflow-lab-01-capacity-audit.md`](../docs/operations/netflow-lab-01-capacity-audit.md).
+The design of the laboratory is in
+[`docs/operations/netflow-lab-01-architecture.md`](../docs/operations/netflow-lab-01-architecture.md).
+The execution record is in
+[`docs/operations/netflow-lab-01-execution-report.md`](../docs/operations/netflow-lab-01-execution-report.md).
+
+### The cloud image is pinned at the point of use
+
+`proxmox_download_file.ubuntu_noble` is **shared** between the two
+guests, and it is deliberately left without a `checksum` attribute:
+adding one forces the replacement of that resource, and the replacement
+cascades into a change of `import_from` on
+`proxmox_virtual_environment_vm.inference` — a modification of VM 200.
+
+The integrity of the image is therefore pinned where the collector uses
+it, by a read-only data source and a precondition:
+
+```hcl
+data "proxmox_file" "ubuntu_noble_cloud_image" { … }
+
+resource "terraform_data" "flow_collector_cloud_image_provenance" {
+  lifecycle {
+    precondition {
+      condition     = data.proxmox_file.ubuntu_noble_cloud_image.file_size == var.flow_collector_cloud_image_size_bytes
+      error_message = "The staged cloud image is not the pinned Canonical release …"
+    }
+  }
+}
+```
+
+The size that the precondition checks is the `Content-Length` that
+Canonical publishes for
+`ubuntu-24.04-server-cloudimg-amd64.img` of the 24.04 release
+`20261017` (621 284 352 bytes). The full SHA-256 of the same file was
+verified against Canonical's published `SHA256SUMS`:
+
+```
+04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
+```
+
+### The plan gate
+
+`plan_gate.sh` inspects a **saved** plan and refuses it when the plan
+contains an action that the ACT forbids. It refuses a plan that
+destroys or replaces a resource, that modifies
+`proxmox_virtual_environment_vm.inference`, that modifies a VM resource
+outside the allowed set, or whose text contains something that looks
+like a credential.
+
+```sh
+tofu fmt -check -recursive
+tofu validate
+tofu plan -out=collector.tfplan -detailed-exitcode
+bash plan_gate.sh collector.tfplan --allow-vm flow_collector
+tofu apply collector.tfplan
+```
+
+The gate is a separate, executable script rather than a condition
+inside the configuration, so that the decision is reproducible and can
+be exercised by a negative control.
+
 ## Follow-up hardening items
 
 1. **Cloud image is not pinned or checksum-verified.** `proxmox_download_file`
@@ -465,6 +550,12 @@ CUDA runtime version need to be selected deliberately.
    `checksum` / `checksum_algorithm` explicitly, or use a versioned
    `.../release-<date>/` URL.** The already-imported image is deliberately
    left in place.
+   **Partially addressed by ACT-NETFLOW-LAB-01:** the *collector* pins the
+   provenance of the image through a read-only data source and a
+   precondition (see "The flow collector VM" above), because a `checksum`
+   on the *shared* download resource would force its replacement and would
+   therefore modify VM 200. The shared resource itself still carries no
+   `checksum`, and that remains open.
 2. **State is local.** `terraform.tfstate` lives only on the operator's
    workstation. Migrating to a remote backend (with its own credentials and
    locking) is a separate task.
