@@ -194,16 +194,6 @@
   failed_when: false
   tags: [survey]
 
-- name: Read the process table of the guest
-  ansible.builtin.command:
-    cmd: "ps -eo pid,ppid,user,etime,rss,args --forest"
-  changed_when: false
-  register: p40_host_survey_ps
-  tags: [survey]
-
-# The main PID of the service comes from the unit's own state, and the PID
-# of the engine comes from the process table, because the process table is
-# the only place where the process that actually runs is named.
 # The main PID of the service comes from the unit's own state. The unit's
 # output is a set of `Key=Value` lines, so the line that carries the key is
 # selected and the value is taken off it. The selection is done with the
@@ -217,11 +207,42 @@
           | map('regex_replace', '^MainPID=', '') | first | default('0')) }}
   tags: [survey]
 
-- name: Extract the PID of the engine process
+# The PID of the engine comes from the list of the processes that hold GPU
+# memory, and not from the process table. The process table of the guest is
+# not read as a whole: it carries the command lines of every process, and
+# a command line is an argument that a future service might pass a secret
+# in. The engine is the process that holds the VRAM, and `nvidia-smi`
+# names it without reading anything that is not the card's own state.
+- name: Extract the PID of the engine process from the GPU process list
   ansible.builtin.set_fact:
     p40_host_survey_engine_pid: >-
+      {{ (p40_host_survey_gpu_processes.stdout_lines
+          | select('search', p40_host_survey_engine_dir ~ '/strata')
+          | map('regex_replace', '^\s*(\d+).*$', '\1')
+          | select('match', '^\d+$') | first | default('0')) }}
+  tags: [survey]
+
+# The process listing is read for the two PIDs that the survey cares about
+# and for nothing else.
+- name: Read the process entries of the service and of the engine
+  ansible.builtin.command:
+    cmd: >-
+      ps -o pid=,ppid=,user=,etime=,rss=,args= -p
+      {{ p40_host_survey_server_pid }},{{ p40_host_survey_engine_pid }}
+  changed_when: false
+  register: p40_host_survey_ps
+  failed_when: false
+  tags: [survey]
+
+# The engine is the child of the server. The relationship is what proves
+# that the process that holds the VRAM is the one that the unit started,
+# so it is recorded as a fact and not left to be inferred.
+- name: Record the parent of the engine process
+  ansible.builtin.set_fact:
+    p40_host_survey_engine_parent_pid: >-
       {{ (p40_host_survey_ps.stdout_lines
-          | map('regex_replace', '^\s*(\d+).*' ~ p40_host_survey_engine_dir ~ '/strata .*$', '\1')
+          | select('search', p40_host_survey_engine_dir ~ '/strata ')
+          | map('regex_replace', '^\s*(\d+)\s+(\d+).*$', '\2')
           | select('match', '^\d+$') | first | default('0')) }}
   tags: [survey]
 
@@ -278,6 +299,22 @@
          if p40_host_survey_run_config_raw.content is defined else {} }}
   tags: [survey]
 
+# The run configuration is sanitized before it is written to the
+# evidence. Its `env` block is the one place where a deployment can carry
+# a secret, so only the *names* of the environment keys are recorded and
+# their values are dropped. The other keys of the configuration are the
+# paths and the arguments of the engine, and they are the crosswalk that
+# the survey exists for.
+- name: Compute the sanitized run configuration
+  ansible.builtin.set_fact:
+    p40_host_survey_sanitized_run_config: >-
+      {{ p40_host_survey_run_config | combine({
+           'env': (p40_host_survey_run_config.env | default({}) | dict2items
+                   | map(attribute='key') | list)
+         }) }}
+  no_log: true
+  tags: [survey]
+
 - name: Read the commit of the PolyStrata checkout
   ansible.builtin.command:
     cmd: git rev-parse HEAD
@@ -330,22 +367,45 @@
       {{ (p40_host_survey_run_config.log | default('')).split('/') | last }}
   tags: [survey]
 
-# The environment of the engine process. Only the *keys* are read: the
-# values of the secret-bearing keys never leave the guest, and the survey
-# never reads them in the first place.
-- name: Read the environment keys of the engine process
-  ansible.builtin.command:
-    cmd: "cat /proc/{{ p40_host_survey_engine_pid }}/environ"
+# The presence of the environment keys of the engine and of the server.
+#
+# The environment of a process lives in `/proc/<pid>/environ`, and every
+# entry is `NAME=VALUE`. Reading that file on the controller returns the
+# *whole* environment, the value of the API key included. The survey
+# therefore never reads the file itself: it installs a helper on the guest
+# that reads the file **on the guest**, keeps only the names of the
+# allowlisted keys, and prints the presence of each one. The value of a
+# key never crosses the boundary between the guest and the controller.
+#
+# `no_log: true` is the second line of defence: even the presence of the
+# allowlist is not printed, so that a future key that turns out to be
+# secret-bearing cannot leak through the task's own output.
+# The helper is *piped* to the interpreter and it is not written to the
+# guest: the survey installs nothing, and a file on the guest would be a
+# change that a read-only survey may not make. The helper reads the
+# environment file on the guest and prints only the presence of the
+# allowlisted keys.
+- name: Read the presence of the environment keys of the engine process
+  ansible.builtin.shell:
+    cmd: |
+      python3 - {{ p40_host_survey_engine_pid }} {{ p40_host_survey_env_keys | join(' ') }} <<'P40_ENV_KEY_PRESENCE_EOF'
+      {{ p40_host_survey_env_helper_source }}
+      P40_ENV_KEY_PRESENCE_EOF
   changed_when: false
-  register: p40_host_survey_engine_environ
+  register: p40_host_survey_engine_env_presence
+  no_log: true
   failed_when: false
   tags: [survey]
 
-- name: Read the environment keys of the server process
-  ansible.builtin.command:
-    cmd: "cat /proc/{{ p40_host_survey_server_pid }}/environ"
+- name: Read the presence of the environment keys of the server process
+  ansible.builtin.shell:
+    cmd: |
+      python3 - {{ p40_host_survey_server_pid }} {{ p40_host_survey_env_keys | join(' ') }} <<'P40_ENV_KEY_PRESENCE_EOF'
+      {{ p40_host_survey_env_helper_source }}
+      P40_ENV_KEY_PRESENCE_EOF
   changed_when: false
-  register: p40_host_survey_server_environ
+  register: p40_host_survey_server_env_presence
+  no_log: true
   failed_when: false
   tags: [survey]
 
@@ -446,11 +506,16 @@
       - "'ActiveState=active' in p40_host_survey_unit_show.stdout"
       - "'polystrata.service' in p40_host_survey_unit_show.stdout"
       - p40_host_survey_engine_pid | int > 0
+      # The engine is the child of the server. The relationship is what
+      # makes the crosswalk unambiguous: the process that holds the port
+      # is the parent of the process that holds the VRAM.
+      - p40_host_survey_engine_parent_pid | int == p40_host_survey_server_pid | int
     fail_msg: >-
       The service ownership could not be established. The unit
       {{ p40_host_survey_service_unit }} did not report a running main PID,
       or no engine process was found under it. A survey that cannot name
       the process that serves the port cannot report on the deployment.
+  tags: [survey]
 
 # ---------------------------------------------------------------------
 # 9. The presence of the environment keys
@@ -460,17 +525,17 @@
 # cannot reach the evidence even if a future key were added to the list.
 # ---------------------------------------------------------------------
 
-- name: Record the environment keys of the engine process
+- name: Record the presence of the environment keys of the engine process
   ansible.builtin.set_fact:
     p40_host_survey_engine_env_keys: >-
-      {{ p40_host_survey_engine_environ.stdout | default('', true)
+      {{ p40_host_survey_engine_env_presence.stdout | default('', true)
          | environment_key_names }}
   tags: [survey]
 
-- name: Record the environment keys of the server process
+- name: Record the presence of the environment keys of the server process
   ansible.builtin.set_fact:
     p40_host_survey_server_env_keys: >-
-      {{ p40_host_survey_server_environ.stdout | default('', true)
+      {{ p40_host_survey_server_env_presence.stdout | default('', true)
          | environment_key_names }}
   tags: [survey]
 
@@ -509,7 +574,7 @@
 - name: Write the sanitised survey evidence
   ansible.builtin.copy:
     dest: "{{ p40_host_survey_evidence_dir }}/survey.json"
-    mode: "0644"
+    mode: "0600"
     content: |
       {
         "host": {
@@ -547,7 +612,7 @@
                             if p40_host_survey_poly_build_raw.content is defined else {}) | to_json }},
           "checkout_commit": {{ p40_host_survey_checkout_commit.stdout | default('') | trim | to_json }}
         },
-        "run_config": {{ p40_host_survey_run_config | to_json }},
+        "run_config": {{ p40_host_survey_sanitized_run_config | to_json }},
         "log": {
           "path": {{ p40_host_survey_run_config.log | default('') | to_json }},
           "stat": {{ p40_host_survey_log_stat.stat | default({}) | to_json }},
