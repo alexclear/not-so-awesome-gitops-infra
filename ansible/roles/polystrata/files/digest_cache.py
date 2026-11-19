@@ -8,15 +8,51 @@ model, and nothing about the model changes between two runs of the
 deployment.
 
 This helper therefore computes the digest of a file **once** and records
-it *beside* the file, in a JSON document that carries the digest, the
-size and the modification time of the file that the digest was computed
-from. A later run reads that record instead of the file.
+it *beside* the file, in a JSON document that carries the digest and the
+identity of the file that the digest was computed from. A later run reads
+that record instead of the file.
 
 The record is a cache, and it is never trusted blindly. It is used only
-when it describes the file that is actually in place: the size has to
-match, and the modification time has to match as well. A file whose size
-or whose modification time moved is hashed again, because those are the
-only ways in which the bytes of a file can have changed.
+when it describes the file that is actually in place, and the identity is
+the full metadata of the file: the device and the inode it lives on, its
+size, its modification time and its status-change time, both with
+nanosecond resolution, and its canonical path.
+
+The size and the modification time alone are **not** an identity. They
+were the identity of the first version of this helper, and they are not
+enough:
+
+* the modification time was truncated to whole seconds, so a file that
+  was rewritten inside the same second kept the time of the record;
+* a file that is rewritten with the same length and whose modification
+  time is restored afterwards is indistinguishable from the file that
+  was recorded, and its bytes can be anything at all.
+
+Both together produce a cache that certifies modified bytes as valid: the
+helper reads the digest of the old file out of the record, compares it
+with the pinned digest and reports a match, while the file on the disk is
+a different one. The status-change time cannot be restored with
+``os.utime``, and the inode cannot be restored at all, so the identity
+above tells the two apart.
+
+The metadata is read **before** the file is hashed and **after** it was
+hashed. A file that changed while it was being read is not described by
+the digest that was computed from it, and the helper refuses it instead
+of recording a digest that belongs to no state of the file.
+
+The identity that the digest was computed from is the one that is
+recorded. The helper does not read the metadata again when it writes the
+record, and it refuses to write it when the file moved between the
+hashing and the writing. A record therefore always describes the bytes
+that were hashed, and a file that was replaced in between is never
+described by the digest of its predecessor.
+
+The metadata of a file is not a cryptographic proof of its content. It
+is enough to detect an ordinary local modification, an interrupted
+download or a replaced file, and it is what makes the cache worth
+having. A guarantee against an arbitrary mutation of the bytes needs
+either an independently protected immutable artifact or a fresh content
+hash, and neither is a cache.
 
 The command is:
 
@@ -24,14 +60,15 @@ The command is:
     python digest_cache.py verify --cache-dir DIR --expected FILE=JSON FILE [FILE ...]
 
 ``digest`` prints one JSON object per file on the standard output, with
-the keys ``file``, ``sha256``, ``size``, ``mtime`` and ``cached``, and
-writes the record beside the file. A file that already carries a valid
-record is not hashed again.
+the keys ``file``, ``sha256``, ``size``, ``mtime``, ``mtime_ns`` and
+``cached``, and writes the record beside the file. A file that already
+carries a valid record is not hashed again.
 
 ``verify`` reads the records and prints one JSON object per file, with
-the keys ``file``, ``sha256``, ``size``, ``mtime``, ``cached``, ``valid``
-and ``expected``. The ``valid`` key says whether the digest that the
-record carries is the digest that the deployment expects.
+the keys ``file``, ``sha256``, ``size``, ``mtime``, ``mtime_ns``,
+``cached``, ``valid`` and ``expected``. The ``valid`` key says whether
+the digest that the record carries is the digest that the deployment
+expects.
 
 The exit status is 0 when every file was handled and 1 when a file could
 not be hashed or read.
@@ -47,6 +84,16 @@ from pathlib import Path
 from typing import Any
 
 CHUNK = 1024 * 1024
+
+
+class UnstableFile(OSError):
+    """Raised when a file changed while it was being hashed.
+
+    The digest of such a file describes no state of it: the bytes that
+    were read belong to one version of the file and the metadata that
+    was read belongs to another one. Recording it would let the cache
+    certify a file that never existed.
+    """
 
 
 def digest_of(path: Path) -> str:
@@ -76,9 +123,44 @@ def record_path(cache_dir: Path, path: Path) -> Path:
 
 
 def file_state(path: Path) -> dict[str, Any]:
-    """Return the size and the modification time of a file."""
+    """Return the identity of a file.
+
+    The identity is the metadata that says *which* file is in place: the
+    device and the inode it lives on, its size, its modification time and
+    its status-change time, both with nanosecond resolution, and its
+    canonical path.
+
+    The times are read in nanoseconds. The whole-second truncation of
+    ``st_mtime`` is what let a file that was rewritten inside the same
+    second keep the time of the record. The status-change time cannot be
+    set by ``os.utime``, and the inode is a new one for every file that is
+    created, so neither of them can be forged by restoring the
+    modification time of another file.
+    """
     info = path.stat()
-    return {"size": int(info.st_size), "mtime": int(info.st_mtime)}
+    return {
+        "path": str(path.resolve()),
+        "dev": int(info.st_dev),
+        "ino": int(info.st_ino),
+        "size": int(info.st_size),
+        "mtime": int(info.st_mtime),
+        "mtime_ns": int(info.st_mtime_ns),
+        "ctime_ns": int(info.st_ctime_ns),
+    }
+
+
+def identity_matches(record: dict[str, Any], state: dict[str, Any]) -> bool:
+    """Say whether a record describes the file whose state is given.
+
+    Every field of the identity has to match. A record that carries an
+    older identity, or one that was written by a version of this helper
+    that only knew the size and the second-resolution modification time,
+    describes no file that is in place, so it is never used.
+    """
+    return all(
+        record.get(key) == state[key]
+        for key in ("path", "dev", "ino", "size", "mtime", "mtime_ns", "ctime_ns")
+    )
 
 
 def read_record(cache_dir: Path, path: Path) -> dict[str, Any] | None:
@@ -100,9 +182,13 @@ def read_record(cache_dir: Path, path: Path) -> dict[str, Any] | None:
 def record_matches(record: dict[str, Any] | None, path: Path) -> bool:
     """Say whether a record describes the file that is in place.
 
-    The size and the modification time have to match. The size alone is
-    not enough, because a file can be replaced by another one of the
-    same size, and the modification time is what distinguishes the two.
+    The size and the modification time are not enough on their own: a
+    file can be replaced by another one of the same size whose
+    modification time was restored afterwards, and the cache would then
+    certify the bytes of the old file for the new one. The identity of
+    the file is compared instead, and it carries the inode, the device
+    and the two timestamps of the file that the digest was computed
+    from.
     """
     if not record:
         return False
@@ -113,24 +199,71 @@ def record_matches(record: dict[str, Any] | None, path: Path) -> bool:
         state = file_state(path)
     except OSError:
         return False
-    return record.get("size") == state["size"] and record.get("mtime") == state["mtime"]
+    return identity_matches(record, state)
 
 
-def write_record(cache_dir: Path, path: Path, digest: str) -> dict[str, Any]:
-    """Write the record of a file and return it."""
+def write_record(
+    cache_dir: Path, path: Path, digest: str, state: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Write the record of a file and return it.
+
+    The state is the identity that the digest was computed from, and the
+    caller passes the identity that it verified itself. The record
+    therefore describes the bytes that were hashed, and not a later state
+    of the file: a file that is replaced between the hashing and the
+    writing of the record would otherwise be described by the digest of
+    its predecessor.
+
+    The identity is read again before the record is written, and the
+    writing is refused when it moved. A record that describes a file that
+    is no longer in place is the evidence of a race, and it must not be
+    written.
+    """
+    if state is None:
+        state = file_state(path)
+    current = file_state(path)
+    if current != state:
+        raise UnstableFile(
+            f"the file {path} changed before its digest could be recorded"
+        )
     cache_dir.mkdir(parents=True, exist_ok=True)
-    state = file_state(path)
     document = {
         "file": path.name,
         "sha256": digest,
-        "size": state["size"],
-        "mtime": state["mtime"],
+        **state,
     }
     target = record_path(cache_dir, path)
     temporary = target.with_suffix(".tmp")
     temporary.write_text(json.dumps(document, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(temporary, target)
     return document
+
+
+def digest_of_stable_file(path: Path) -> tuple[str, dict[str, Any]]:
+    """Return the SHA-256 of a file that did not change while it was read.
+
+    The metadata of the file is read before the digest is computed and
+    again after it. A file that moved between the two reads describes no
+    single state, so the digest that was computed from it belongs to
+    neither of them and must not be recorded.
+
+    The file is read in chunks, so that a 37 GB shard does not have to be
+    held in memory.
+    """
+    before = file_state(path)
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(CHUNK)
+            if not chunk:
+                break
+            digest.update(chunk)
+    after = file_state(path)
+    if before != after:
+        raise UnstableFile(
+            f"the file {path} changed while it was being hashed"
+        )
+    return digest.hexdigest(), before
 
 
 def command_digest(cache_dir: Path, files: list[Path]) -> int:
@@ -151,10 +284,34 @@ def command_digest(cache_dir: Path, files: list[Path]) -> int:
                 "sha256": record["sha256"],
                 "size": record["size"],
                 "mtime": record["mtime"],
+                "mtime_ns": record["mtime_ns"],
                 "cached": True,
             }
         else:
-            written = write_record(cache_dir, path, digest_of(path))
+            try:
+                digest, state = digest_of_stable_file(path)
+            except UnstableFile as error:
+                json.dump(
+                    {"file": path.name, "error": "unstable"},
+                    sys.stdout,
+                    sort_keys=True,
+                )
+                sys.stdout.write("\n")
+                print(f"digest_cache: {error}", file=sys.stderr)
+                status = 1
+                continue
+            try:
+                written = write_record(cache_dir, path, digest, state)
+            except UnstableFile as error:
+                json.dump(
+                    {"file": path.name, "error": "unstable"},
+                    sys.stdout,
+                    sort_keys=True,
+                )
+                sys.stdout.write("\n")
+                print(f"digest_cache: {error}", file=sys.stderr)
+                status = 1
+                continue
             document = dict(written)
             document["cached"] = False
         json.dump(document, sys.stdout, sort_keys=True)
@@ -181,7 +338,30 @@ def command_verify(
                 sys.stdout.write("\n")
                 status = 1
                 continue
-            record = write_record(cache_dir, path, digest_of(path))
+            try:
+                digest, state = digest_of_stable_file(path)
+            except UnstableFile as error:
+                json.dump(
+                    {"file": path.name, "error": "unstable", "valid": False},
+                    sys.stdout,
+                    sort_keys=True,
+                )
+                sys.stdout.write("\n")
+                print(f"digest_cache: {error}", file=sys.stderr)
+                status = 1
+                continue
+            try:
+                record = write_record(cache_dir, path, digest, state)
+            except UnstableFile as error:
+                json.dump(
+                    {"file": path.name, "error": "unstable", "valid": False},
+                    sys.stdout,
+                    sort_keys=True,
+                )
+                sys.stdout.write("\n")
+                print(f"digest_cache: {error}", file=sys.stderr)
+                status = 1
+                continue
         digest = record.get("sha256", "")
         wanted = expected.get(path.name, "")
         valid = bool(wanted) and digest == wanted
@@ -193,6 +373,7 @@ def command_verify(
                 "sha256": digest,
                 "size": record.get("size"),
                 "mtime": record.get("mtime"),
+                "mtime_ns": record.get("mtime_ns"),
                 "cached": True,
                 "valid": valid,
                 "expected": wanted,

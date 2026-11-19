@@ -3688,8 +3688,14 @@ class DigestCacheHelperTests(unittest.TestCase):
     on every run of the deployment costs several minutes of reading of
     the whole model, and nothing about the model changes between two
     runs. The helper therefore records the digest of a file beside the
-    file, together with the size and the modification time of the file
-    that the digest was computed from.
+    file, together with the identity of the file that the digest was
+    computed from.
+
+    The identity is the metadata of the file: the device and the inode,
+    the size, the modification time and the status-change time, both with
+    nanosecond resolution, and the canonical path. The size and the
+    modification time alone are not an identity, and the tests below
+    carry the counterexample that proves it.
     """
 
     HELPER = ROOT / "roles" / "polystrata" / "files" / "digest_cache.py"
@@ -3805,6 +3811,204 @@ class DigestCacheHelperTests(unittest.TestCase):
             self.module.parse_expected(["shard.gguf=not-json"])
         with self.assertRaises(ValueError):
             self.module.parse_expected(['shard.gguf={"size": 1}'])
+
+    def test_the_record_carries_the_identity_of_the_file(self) -> None:
+        """The record names the file that the digest was computed from.
+
+        The identity is what makes a cache hit an evidence about the file
+        that is in place. The size and the modification time are not
+        enough, so the record carries the device, the inode, the two
+        timestamps with nanosecond resolution and the canonical path.
+        """
+        self.module.command_digest(self.cache, [self.artifact])
+        record = self.module.read_record(self.cache, self.artifact)
+        assert record is not None
+        info = self.artifact.stat()
+        self.assertEqual(record["size"], info.st_size)
+        self.assertEqual(record["dev"], info.st_dev)
+        self.assertEqual(record["ino"], info.st_ino)
+        self.assertEqual(record["mtime_ns"], info.st_mtime_ns)
+        self.assertEqual(record["ctime_ns"], info.st_ctime_ns)
+        self.assertEqual(record["path"], str(self.artifact.resolve()))
+
+    def test_a_rewritten_file_with_a_restored_time_is_not_the_recorded_file(
+        self,
+    ) -> None:
+        """The counterexample: same size, restored time, different bytes.
+
+        This is the defect that the first version of the helper had. The
+        file is hashed and cached, its content is replaced by another
+        content of the same length, and its modification time is restored
+        to the time of the record. The size and the second-resolution
+        modification time are then identical to the ones of the record,
+        so a cache keyed on them certifies the modified bytes as valid.
+
+        The helper has to notice the change and hash the file again.
+        """
+        original = b"A" * 4096
+        replacement = b"B" * 4096
+        self.artifact.write_bytes(original)
+        expected = hashlib.sha256(original).hexdigest()
+        self.module.command_digest(self.cache, [self.artifact])
+        record = self.module.read_record(self.cache, self.artifact)
+        assert record is not None
+
+        # The bytes are replaced and the modification time is restored to
+        # the time that the record carries.
+        info = self.artifact.stat()
+        self.artifact.write_bytes(replacement)
+        os.utime(self.artifact, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+        # The old identity is not the identity of the file any more.
+        self.assertFalse(
+            self.module.record_matches(record, self.artifact),
+            "the record of the old file must not describe the modified file",
+        )
+
+        # The verification therefore hashes the file again and refuses the
+        # digest that the deployment expects.
+        status = self.module.command_verify(
+            self.cache, {"shard.gguf": expected}, [self.artifact]
+        )
+        self.assertEqual(status, 1, "the modified file must not verify")
+
+    def test_the_verification_of_a_restored_file_reports_the_new_digest(
+        self,
+    ) -> None:
+        """The digest of the modified file is reported, not the old one."""
+        original = b"A" * 4096
+        replacement = b"B" * 4096
+        self.artifact.write_bytes(original)
+        expected = hashlib.sha256(original).hexdigest()
+        self.module.command_digest(self.cache, [self.artifact])
+
+        info = self.artifact.stat()
+        self.artifact.write_bytes(replacement)
+        os.utime(self.artifact, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+        self.module.command_verify(
+            self.cache, {"shard.gguf": expected}, [self.artifact]
+        )
+        record = self.module.read_record(self.cache, self.artifact)
+        assert record is not None
+        self.assertEqual(
+            record["sha256"],
+            hashlib.sha256(replacement).hexdigest(),
+            "the record must carry the digest of the bytes that are in place",
+        )
+
+    def test_a_replaced_file_with_the_same_size_is_not_the_recorded_file(
+        self,
+    ) -> None:
+        """A file that is replaced by another one is another file.
+
+        The inode of a file that is replaced by a new one is a new one,
+        and the status-change time of the new file is the time of the
+        replacement. Neither of them can be restored, so the record of
+        the old file never describes the new one.
+        """
+        self.module.command_digest(self.cache, [self.artifact])
+        record = self.module.read_record(self.cache, self.artifact)
+        assert record is not None
+
+        replacement = Path(self.directory.name) / "replacement.gguf"
+        replacement.write_bytes(self.artifact.read_bytes())
+        # The replacement has the same size and the same modification time
+        # as the recorded file.
+        info = self.artifact.stat()
+        os.utime(replacement, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.artifact.unlink()
+        replacement.rename(self.artifact)
+
+        self.assertFalse(
+            self.module.record_matches(record, self.artifact),
+            "the record of the old file must not describe the new one",
+        )
+
+    def test_a_record_of_the_old_format_describes_no_file(self) -> None:
+        """A record that only knows the size and the time is never used.
+
+        The first version of the helper wrote a record with the size and
+        the whole-second modification time only. Such a record is the
+        evidence of an identity that cannot tell a modified file from
+        the recorded one, so it must not be trusted.
+        """
+        self.module.command_digest(self.cache, [self.artifact])
+        record = self.module.read_record(self.cache, self.artifact)
+        assert record is not None
+        legacy = {
+            "file": "shard.gguf",
+            "sha256": record["sha256"],
+            "size": record["size"],
+            "mtime": record["mtime"],
+        }
+        self.assertFalse(
+            self.module.record_matches(legacy, self.artifact),
+            "a record of the old format must not describe the file",
+        )
+
+    def test_the_record_carries_the_identity_that_was_hashed(self) -> None:
+        """The recorded identity is the one that the digest came from.
+
+        The helper must not read the metadata again when it writes the
+        record. A file that is replaced between the hashing and the
+        writing would otherwise be described by the digest of its
+        predecessor, and the record would be a false statement about the
+        file that is in place.
+        """
+        self.artifact.write_bytes(b"qwen3.8 flash next")
+        digest, state = self.module.digest_of_stable_file(self.artifact)
+        written = self.module.write_record(self.cache, self.artifact, digest, state)
+        for key in ("path", "dev", "ino", "size", "mtime", "mtime_ns", "ctime_ns"):
+            self.assertEqual(written[key], state[key], key)
+
+    def test_a_file_that_moves_before_the_record_is_refused(self) -> None:
+        """A file that moved between the hashing and the writing is refused.
+
+        The record of such a file would describe the bytes of the old
+        file and the identity of the new one, which is a statement about
+        a file that never existed. The helper refuses to write it.
+        """
+        self.artifact.write_bytes(b"qwen3.8 flash next")
+        digest, state = self.module.digest_of_stable_file(self.artifact)
+        # The file is replaced after it was hashed.
+        replacement = Path(self.directory.name) / "replacement.gguf"
+        replacement.write_bytes(b"a different content")
+        self.artifact.unlink()
+        replacement.rename(self.artifact)
+        with self.assertRaises(self.module.UnstableFile):
+            self.module.write_record(self.cache, self.artifact, digest, state)
+        # No record was written, so nothing certifies the old digest.
+        self.assertIsNone(self.module.read_record(self.cache, self.artifact))
+
+    def test_the_digest_command_refuses_a_file_that_moves(self) -> None:
+        """The command reports an unstable file and writes no record.
+
+        The file is replaced between the hashing and the writing of the
+        record, and the command has to refuse it instead of recording a
+        digest that belongs to the file that was replaced.
+        """
+        self.artifact.write_bytes(b"qwen3.8 flash next")
+        original = self.module.digest_of_stable_file
+        state = self.module.file_state(self.artifact)
+
+        def hashing(path: Path) -> tuple[str, dict[str, object]]:
+            # The file is replaced right after it was hashed.
+            result = original(path)
+            replacement = Path(self.directory.name) / "replacement.gguf"
+            replacement.write_bytes(b"a different content")
+            path.unlink()
+            replacement.rename(path)
+            return result
+
+        self.module.digest_of_stable_file = hashing
+        try:
+            status = self.module.command_digest(self.cache, [self.artifact])
+        finally:
+            self.module.digest_of_stable_file = original
+        self.assertEqual(status, 1, "an unstable file must be refused")
+        self.assertIsNone(self.module.read_record(self.cache, self.artifact))
+        self.assertNotEqual(state, self.module.file_state(self.artifact))
 
 
 class DigestRecordsFilterTests(unittest.TestCase):
@@ -4095,6 +4299,32 @@ class ModelSelectionDeploymentTests(unittest.TestCase):
         q2 = self.models["qwen38q2"]
         self.assertEqual(q2["mtp_artifact"], "rt")
         self.assertGreater(q2["mtp_size_bytes"], 0)
+
+    def test_the_qwen38_q2_0_tail_skip_is_declared(self) -> None:
+        """The tail skip of the Q2_0 model is an explicit value.
+
+        The upstream `setup.py` of the pinned revision registers no
+        `tail_skip` for the `qwen` family, so it writes no `--tail-skip`
+        argument and no `env` block for this model. The engine then
+        applies its own default, which `src/program/generate.cpp` of the
+        pinned revision states as "ON BY DEFAULT on CUDA builds" and
+        applies with `set_tail_skip_rank(7)`.
+
+        The registry therefore has to carry the effective value, so that
+        the run configuration names it instead of depending on a default
+        that the upstream can change.
+        """
+        q2 = self.models["qwen38q2"]
+        self.assertEqual(q2["tail_skip"], 7)
+
+    def test_the_qwen36_tail_skip_is_still_its_own(self) -> None:
+        """The Qwen3.6 deployment keeps the tail skip that it had.
+
+        The Qwen3.6 model asks for `--tail-skip 6` on a model whose
+        expert arena fits on the card, and the value is unchanged by the
+        correction of the Q2_0 model.
+        """
+        self.assertEqual(self.models["qwen36"]["tail_skip"], 6)
 
     def test_the_qwen36_mapping_is_exact(self) -> None:
         """The family, the quantization, the engine and the context."""
@@ -4560,6 +4790,33 @@ class Qwen38Q2DeploymentTests(unittest.TestCase):
         """The key belongs in the systemd credential only."""
         tasks = self.TASKS.read_text(encoding="utf-8")
         self.assertIn("'api_key' not in qwen38q2_config", tasks)
+
+    def test_the_run_configuration_names_the_tail_skip(self) -> None:
+        """The tail skip is the environment variable of the run configuration.
+
+        The `strata` engine, which runs the `qwen4exp` architecture of this
+        model, has **no** `--tail-skip` flag: its argument parser treats
+        an unknown flag as an error and exits with status 2, so the flag
+        would keep the engine from starting. The `--tail-skip` argument
+        belongs to the `strata-poly` engine.
+
+        The `strata` engine reads the environment variable
+        `STRATA_ROUTE_TAIL_SKIP`, and the upstream server copies the
+        `env` block of the run configuration into the environment of the
+        engine process. The configuration therefore has to carry the
+        `env` block, and the assertion has to refuse the argument that
+        the other engine uses.
+        """
+        tasks = self.TASKS.read_text(encoding="utf-8")
+        self.assertIn('"STRATA_ROUTE_TAIL_SKIP"', tasks)
+        self.assertIn(
+            "'STRATA_ROUTE_TAIL_SKIP' in qwen38q2_config.env", tasks
+        )
+        self.assertIn(
+            "'--tail-skip' not in qwen38q2_config.args", tasks
+        )
+        # The flag of the other engine must not be in the argument list.
+        self.assertNotIn('"--tail-skip",', tasks)
 
     def test_the_role_never_touches_the_rollback_targets(self) -> None:
         """The role writes only into its own model and pack paths.

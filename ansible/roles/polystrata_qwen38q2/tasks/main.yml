@@ -418,6 +418,25 @@
 # decoding parameters, the draft layer and the context. The API key is
 # deliberately absent: it is delivered through the systemd credential,
 # never through this file.
+#
+# The tail skip is **not** an argument of this list. The `strata` engine
+# and the `strata-poly` engine have two different interfaces for it:
+#
+# * `strata-poly` parses `--tail-skip N` on its command line
+#   (`src/poly/main.cpp` of the pinned revision);
+# * the `strata` engine, which is the one that runs the `qwen4exp`
+#   architecture of this model, has **no** such flag. Its argument
+#   parser treats an unknown flag as an error and exits with status 2
+#   (`src/program/generate.cpp`: "An unknown flag is an ERROR and not a
+#   warning"), so `--tail-skip` would keep the engine from starting.
+#
+# The `strata` engine reads the tail skip from the environment
+# variable `STRATA_ROUTE_TAIL_SKIP` instead (`src/core/expert_source.cpp`
+# of the pinned revision), and the upstream server copies the `env` block
+# of the run configuration into the environment of the engine process
+# (`serve/server.py`, the function `child_env`). The `env` block below is
+# therefore the interface that this engine has, and the value it carries
+# is the value that the engine runs with.
 - name: Install the Qwen3.8 Q2_0 run configuration
   ansible.builtin.copy:
     dest: "{{ polystrata_install_dir }}/{{ polystrata_model_config }}"
@@ -463,7 +482,10 @@
         "port": {{ polystrata_api_port }},
         "cuda": 12,
         "gpu": 0,
-        "gpus_asked": true
+        "gpus_asked": true,
+        "env": {
+          "STRATA_ROUTE_TAIL_SKIP": "{{ polystrata_model_tail_skip | string }}"
+        }
       }
   register: polystrata_qwen38q2_config
   tags: [qwen38q2]
@@ -491,11 +513,33 @@
       # the upstream names it for the `qwen4exp` architecture. The
       # `strata-poly` engine does not carry that architecture.
       - "'engine-poly' not in qwen38q2_config.exe"
+      # The tail skip has to be an explicit setting of the run
+      # configuration. The upstream registers no `tail_skip` for the
+      # `qwen` family, so a setting that is left out falls back to the
+      # engine's own default, which is 7 on CUDA and which the upstream
+      # can change. The configuration has to name the value that the
+      # engine actually runs with, because the optimisation leaves the
+      # experts that do not fit in the VRAM out of the answer and the
+      # answers therefore differ from the ones of a run without it.
+      #
+      # The setting is the environment variable, and not a command-line
+      # argument: the `strata` engine has no `--tail-skip` flag and
+      # refuses to start on an unknown one. The assertion therefore also
+      # refuses the argument, so that the interface cannot drift into the
+      # one of the `strata-poly` engine by accident.
+      - "'STRATA_ROUTE_TAIL_SKIP' in qwen38q2_config.env"
+      - >-
+        qwen38q2_config.env['STRATA_ROUTE_TAIL_SKIP']
+        == polystrata_model_tail_skip | string
+      - "'--tail-skip' not in qwen38q2_config.args"
     fail_msg: >-
       The Qwen3.8 Q2_0 run configuration does not name the `strata` engine,
-      the CUDA 12 toolkit, the managed address and port, or it carries an
-      API key. The API key belongs in the systemd credential, never in the
-      run configuration.
+      the CUDA 12 toolkit, the managed address and port, it carries an API
+      key, or it does not name the tail skip that the engine runs with. The
+      API key belongs in the systemd credential, never in the run
+      configuration, and the tail skip has to be the environment variable
+      `STRATA_ROUTE_TAIL_SKIP`, because the `strata` engine has no
+      `--tail-skip` flag and refuses to start on an unknown argument.
     quiet: true
   vars:
     qwen38q2_config: "{{ polystrata_qwen38q2_config_raw.content | b64decode | from_json }}"

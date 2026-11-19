@@ -399,6 +399,38 @@ The `strata-poly` engine is the engine of the Qwen3.6 deployment, and it
 is the engine that the service runs when the `polystrata_model_select`
 is switched back to `qwen36`.
 
+### What was not executed
+
+The rollback artifacts are **verified present**. The **live rollback
+recovery was NOT_EXECUTED**: the previous service was not actually
+restored on the guest during this run.
+
+What was tested is the rollback **rescue** of the deployment framework,
+in the simulated acceptance suites:
+
+* `tests/acceptance/run_engine_transaction.py` injects the faults of the
+  engine transaction and asserts that the preserved engine comes back;
+* `tests/acceptance/run_lifecycle_transaction.py` runs the two roles
+  sequentially against one guest and asserts the same for the lifecycle.
+
+Those suites exercise the *code path* of the rollback against a
+simulated guest. They do not prove that the **live** VM 200 restores the
+Qwen3.6 service, because the restore was never performed on it.
+
+The three states of this ACT are therefore:
+
+| Item | State |
+| --- | --- |
+| Qwen3.8 Q2_0 deployment | **GO** |
+| Rollback artifacts present and verified | **PASS** |
+| Live rollback recovery on the VM | **NOT_EXECUTED** |
+
+The live rollback is a bounded, reversible operation: it points the
+startup wrapper at the Qwen3.6 run configuration and restarts the
+service. It has not been performed, and it should be performed, and
+recorded, before this deployment is treated as reversible in practice
+rather than only in theory.
+
 ## The measurements
 
 The measurements were taken on the guest with the deployed engine and
@@ -481,17 +513,115 @@ two hours.
 
 ### The tail skip
 
-The run configuration of the Q2_0 model asks for `--tail-skip 0`, and
-the deployment therefore reports the state of the optimisation as
-`unknown`, because the engine log carries no new counter line for the
-measured requests. The cumulative counter of the engine shows 38,647
-skipped entries since the start of the process, and the optimisation is
-therefore **active** on this card: the experts that do not fit in the
-VRAM are left out of the answer.
+The run configuration of the Q2_0 model names the tail skip explicitly,
+through the environment variable `STRATA_ROUTE_TAIL_SKIP`:
 
-That is the intended behaviour of this configuration and it is not a
-defect: the Qwen3.6 deployment asked for `--tail-skip 6` on a model of
-12.3 GB that fitted on the card, and the Q2_0 model does not.
+```json
+"env": {
+  "STRATA_ROUTE_TAIL_SKIP": "7"
+}
+```
+
+**This corrects an earlier statement in this document.** The
+configuration that was measured did **not** name the tail skip at all,
+and the claim that it "asks for `--tail-skip 0`" was wrong on two
+counts: there was no such setting, and the value was not 0.
+
+The upstream `setup.py` of the pinned revision registers no `tail_skip`
+key for the `qwen` family:
+
+```python
+"qwen": {"title": "Qwen3.8-Flash-Next", "by": "Qwen; GSQ-RCO quants by ISTA-DASLab",
+         "hf": hf("ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF") + "{q}/",
+         "file": "Qwen3.8-Flash-Next-GSQ-RCO-{q}-0000{i}-of-00002.gguf", "tag": "",
+         "mmproj_hf": hf("ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"),
+         "mmproj": "mmproj-Qwen3.8-Flash-Next-BF16.gguf", "name": "qwen3.8-flash-next"},
+```
+
+so it writes neither a setting for the tail skip nor an `env` block for
+this model. The engine then applies **its own** default, which
+`src/program/generate.cpp` of the pinned revision states as follows:
+
+```
+// STRATA_ROUTE_TAIL_SKIP: ON BY DEFAULT on CUDA builds (owner decision, 0.1.42) ...
+// a missed expert that every token of a verify window routes at rank 7 or lower is
+// neither copied nor computed (answers differ slightly from 0.1.41, KL ~0.003-0.006).
+```
+
+and it applies it with `set_tail_skip_rank(7)`. The effective value was
+therefore **7**, which is consistent with the 38,647 cumulative skipped
+entries that the engine log carries.
+
+The deployment now writes `STRATA_ROUTE_TAIL_SKIP=7` into the `env` block
+of the run configuration and asserts on it. A setting that is left out is
+not a configuration, it is a dependency on a default that the upstream can
+change, and the value decides whether the routed experts that do not fit
+in the VRAM are left out of the answer.
+
+### The interface is the environment variable, not the flag
+
+The two engines of the upstream have **two different interfaces** for
+the tail skip, and using the wrong one keeps the engine from starting.
+
+| Engine | Interface |
+| --- | --- |
+| `strata` (the `qwen4exp` architecture, this model) | the environment variable `STRATA_ROUTE_TAIL_SKIP` |
+| `strata-poly` (the other architectures) | the command-line argument `--tail-skip N` |
+
+The `--tail-skip` argument is parsed by `src/poly/main.cpp` of the pinned
+revision, which is the `strata-poly` engine. The `strata` engine that
+runs this model has **no** such flag, and its argument parser treats an
+unknown flag as an error:
+
+```cpp
+// An unknown flag is an ERROR and not a warning: a typo'd `--max-neww` that silently generated 16
+// tokens would look like a working run.
+std::fprintf(stderr, "unknown argument: %s\n", a.c_str());
+usage();
+return 2;
+```
+
+A `--tail-skip 7` in the argument list of `strata-q2_0.json` would
+therefore have made the engine exit with status 2 and the service fail to
+start. The environment variable is the only interface this engine has:
+`src/core/expert_source.cpp` of the pinned revision reads it in the
+function `tail_skip_rank()`:
+
+```cpp
+const char* v = std::getenv("STRATA_ROUTE_TAIL_SKIP");
+r = v != nullptr ? std::atoi(v) : 0;
+r = r > 0 && r < 10 ? r : 0;
+```
+
+and the upstream server copies the `env` block of the run configuration
+into the environment of the engine process (`serve/server.py`, the
+function `child_env`):
+
+```python
+for k, v in (cfg.get("env") or {}).items():      # engine settings the config carries
+    env[str(k)] = str(v)
+```
+
+The deployment asserts on the `env` block, and the assertion also
+**refuses** the `--tail-skip` argument, so that the interface cannot
+drift into the one of the other engine by accident.
+
+**The measured speed is therefore the speed of the effective
+configuration with the expert skipping.** The upstream is explicit that
+the optimisation "changes the output": the answers differ from the ones of
+a run without it, by a KL of about 0.003 to 0.006.
+
+The optimisation is **not** switched off by this change. The deployment
+keeps the behaviour that was measured, and it now records it. What is
+still missing is the measurement of its effect on the answers: a
+controlled comparison of the same weights, the same prompts and the same
+sampling with the tail skip at 0 and at 7, with the answers compared.
+That is a separate measurement, not a deployment change, and it is the
+one that tells whether the 30.8-51.8 tok/s is the speed of a usable
+model.
+
+The Qwen3.6 deployment asked for `--tail-skip 6` on a model of 12.3 GB
+that fitted on the card, and the Q2_0 model does not fit.
 
 ### The comparison with Qwen3.6
 
@@ -527,11 +657,61 @@ in the shared role and once in the model role.
 
 The digests are now computed by the helper
 `roles/polystrata/files/digest_cache.py`, which records the digest of a
-file *beside* the file, together with the size and the modification
-time of the file that the digest was computed from. A later run reads
-that record instead of the file, and it re-hashes the file only when the
-size or the modification time moved, which is the only way in which the
-bytes of a file can have changed.
+file *beside* the file, together with the **identity** of the file that
+the digest was computed from: the device and the inode it lives on, its
+size, its modification time and its status-change time, both with
+nanosecond resolution, and its canonical path. A later run reads that
+record instead of the file, and it re-hashes the file only when that
+identity moved.
+
+### The identity of a file, not its size and its time
+
+The first version of the helper keyed its cache on the size and the
+modification time alone, and this document claimed that they "are the
+only ways in which the bytes of a file can have changed". **That claim
+was wrong, and the cache could certify modified bytes as valid.**
+
+The counterexample is short:
+
+1. a file of 4 KiB is created and its digest is computed and cached;
+2. its content is replaced by another content of the same length;
+3. its modification time is restored to the time of the record;
+4. the verification is run against the pinned digest.
+
+The size and the whole-second modification time are then identical to
+the ones of the record, so the helper reads the digest of the **old**
+file out of the record, compares it with the pinned digest and reports a
+match, while the file on the disk is a different one. The command
+exited with status `0` and printed `"valid": true`.
+
+The helper now compares the whole identity. The status-change time
+cannot be set by `os.utime` and the inode is a new one for every file
+that is created, so neither of them can be restored by the counterexample,
+and the record of the old file no longer describes the new one. The
+helper therefore hashes the file again and refuses the pinned digest.
+
+The metadata is also read **before** the file is hashed and **after** it
+was hashed. A file that changed while it was being read describes no
+single state, so the digest that was computed from it belongs to neither
+of them, and the helper refuses the file instead of recording it.
+
+The identity that the digest was computed from is the one that is
+**recorded**. The helper does not read the metadata again when it writes
+the record, and it refuses to write it when the file moved between the
+hashing and the writing. A record therefore always describes the bytes
+that were hashed, and a file that was replaced in between is never
+described by the digest of its predecessor.
+
+**What the cache still is.** The metadata of a file is not a
+cryptographic proof of its content. It detects an ordinary local
+modification, an interrupted download and a replaced file, and that is
+what makes the cache worth having. A guarantee against an arbitrary
+mutation of the bytes needs either an independently protected immutable
+artifact or a fresh content hash, and neither is a cache.
+
+The digests that were computed from the complete files are **not**
+affected by this defect: they were computed by reading the whole file,
+and they are the digests of the files that were read.
 
 The records live in `/srv/polystrata-data/.digests/`, on the model
 filesystem, next to the shards that they describe:

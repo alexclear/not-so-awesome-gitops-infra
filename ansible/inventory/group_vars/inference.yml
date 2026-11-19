@@ -175,6 +175,43 @@ polystrata_models:
     display_name: Qwen3.8-Flash-Next GSQ-RCO Q2_0
     config: strata-q2_0.json
     pack: q2_0
+    # The tail skip of the `strata` engine. The engine leaves the experts
+    # that do not fit in the VRAM out of the answer when a routed expert
+    # ranks at this place or lower among the experts of a verify window.
+    #
+    # The upstream `setup.py` of the pinned revision registers no
+    # `tail_skip` for the `qwen` family, so it writes no setting for this
+    # model. The engine then applies **its own** default, which
+    # `src/program/generate.cpp` of the pinned revision states as follows:
+    #
+    #   STRATA_ROUTE_TAIL_SKIP: ON BY DEFAULT on CUDA builds (owner
+    #   decision, 0.1.42) ... a missed expert that every token of a verify
+    #   window routes at rank 7 or lower is neither copied nor computed
+    #   (answers differ slightly from 0.1.41, KL ~0.003-0.006).
+    #
+    # and it applies it with `set_tail_skip_rank(7)`. The default is
+    # therefore **7**, and the run configuration of this model has to say
+    # so: a setting that is left out is not a configuration, it is a
+    # dependency on a default that the upstream can change.
+    #
+    # The interface is the environment variable and not a command-line
+    # argument. The `strata` engine, which runs the `qwen4exp`
+    # architecture of this model, has no `--tail-skip` flag; its argument
+    # parser treats an unknown flag as an error and exits with status 2,
+    # so the flag would keep the engine from starting. The `--tail-skip`
+    # argument belongs to the `strata-poly` engine, which runs the other
+    # architectures. The `strata` engine reads the environment variable
+    # `STRATA_ROUTE_TAIL_SKIP`, and the upstream server copies the `env`
+    # block of the run configuration into the environment of the engine
+    # process.
+    #
+    # The value is the one that was measured on this card: the engine log
+    # carries the cumulative counter of the skipped entries, and the
+    # deployment reports it beside every measurement. The optimisation
+    # changes the answers, so a measurement of this model is a
+    # measurement of the model **with** the tail skip. The comparison
+    # against a run without it is a separate measurement.
+    tail_skip: 7
     dir: "{{ polystrata_data_dir }}/models/Q2_0"
     files:
       - Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf
