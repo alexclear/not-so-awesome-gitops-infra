@@ -19,8 +19,24 @@ the **control host**.
 **No secret is in this document.** The API key, the SOPS material and the
 values of the service's environment variables are not reproduced anywhere
 below. The survey reports the *presence* of the environment keys and never
-their values, and the survey play does not include the `sops_secret` role,
-so the secret never leaves the controller.
+their values, and the survey play does not include the `sops_secret` role.
+
+> **Correction (Gate 2.0).** The first version of this survey collected
+> the environment of the engine and of the server with
+> `cat /proc/<pid>/environ` and reduced it to its key names *afterwards*.
+> The reduction happened on the controller, so the whole environment, the
+> value of the API key included, had already crossed the boundary between
+> the guest and the controller. The claim that the survey never reads
+> secret values was therefore **incorrect** for that version.
+>
+> The collection now happens **on the guest**: the helper
+> `ansible/roles/p40_host_survey/files/env_key_presence.py` reads the
+> environment file there, keeps only the names of the allowlisted keys
+> and prints the presence of each one, so the value of a key never
+> crosses the boundary. The defect and its correction are reproduced
+> with a synthetic sentinel in
+> `docs/forensics/kurchatov-cuda-build-02.md`. The key-presence facts
+> below are unchanged by the correction.
 
 ## 1. The executed commands and their return codes
 
@@ -74,6 +90,11 @@ there is **no** logrotate policy for the engine's log. It is not an error.
 
 ### 1.2 The Ansible runs
 
+The survey was executed twice: once for the first version of this document,
+and once more after the correction of section 0, so that the facts below are
+the facts of the **corrected** collection. The second run is the one that
+wrote the evidence file that this document quotes.
+
 ```
 $ ansible inference -m ping
 ubuntu-inference-01 | SUCCESS => {"ping": "pong"}
@@ -85,25 +106,54 @@ rc=0
 
 $ ansible-playbook playbooks/p40_host_survey.yml
 ...
+TASK [p40_host_survey : Require the survey target to be the expected guest] ****
+ok: [ubuntu-inference-01] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [p40_host_survey : Require the survey target to carry the Tesla P40] **
+ok: [ubuntu-inference-01] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [p40_host_survey : Require the service ownership to be established] ***
+ok: [ubuntu-inference-01] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [p40_host_survey : Report the presence of the observed environment keys] ***
+ok: [ubuntu-inference-01] => {
+    "msg": "engine environment key presence: [['STRATA_API_KEY', 'present'], ['STRATA_CACHE_DIAG', 'absent'], ['STRATA_ROUTE_TAIL_SKIP', 'present']]"
+}
+
 PLAY RECAP *********************************************************************
-ubuntu-inference-01        : ok=48   changed=2    unreachable=0   failed=0   skipped=0   rescued=0   ignored=0
+ubuntu-inference-01        : ok=50   changed=1    unreachable=0   failed=0   skipped=0   rescued=0   ignored=0
 rc=0
 ```
 
-The two `changed` tasks are the two controller-side tasks that create the
-evidence directory and write the evidence file. Both are delegated to
-`localhost`; nothing on the guest changed.
+The single `changed` task is the controller-side task that writes the
+evidence file. It is delegated to `localhost`; nothing on the guest
+changed. The `Create the evidence directory` task is idempotent and was
+already `ok` on the second run, which is why the count is one and not two.
 
 The local contract tests of the repository pass with the survey in place:
 
 ```
 $ python3 -m unittest tests.test_polystrata_filters
-Ran 541 tests in 25.884s
+Ran 553 tests in 26.770s
 OK
 
 $ python3 -m unittest tests.test_flow_capacity_guard
-Ran 77 tests in 1.644s
+Ran 77 tests in 1.585s
 OK
+
+$ ansible-lint playbooks/p40_host_survey.yml roles/p40_host_survey/ \
+      playbooks/kurchatov_cuda_build.yml roles/kurchatov_cuda_build/
+Passed: 0 failure(s), 0 warning(s) on 12 files.
+Last profile that met the validation criteria was 'production'.
 ```
 
 The survey's own contract tests (`P40HostSurveyTests` and
@@ -123,7 +173,7 @@ write is delegated to the controller.
 | Kernel | `6.8.0-149-generic` | |
 | Architecture | `x86_64` (`amd64`) | |
 | CPU | Intel Xeon E5-2696 v4 @ 2.20 GHz, 8 vCPU, 1 thread per core, 1 socket | `cpu: host` |
-| RAM | 49 263 096 kB total (46 GiB), 11 183 864 kB available at survey time | the 48 GiB of the OpenTofu definition |
+| RAM | 50 445 414 kB total (46 GiB), 2 053 112 kB available at survey time | the 48 GiB of the OpenTofu definition |
 | Swap | 0 B | |
 | Huge pages | `vm.nr_hugepages = 0` | the engine reports that it does without them |
 | `ulimit -l` | 6 157 884 kB | the pinned memory of the arena |
@@ -133,8 +183,8 @@ write is delegated to the controller.
 
 | Filesystem | Type | Size | Used | Available | Mount point |
 | --- | --- | --- | --- | --- | --- |
-| `/dev/sda1` | ext4 | 96 G | 19 G | **78 G** | `/` |
-| `/dev/sdb` | ext4 | 295 G | 152 G | **129 G** | `/srv/polystrata-data` |
+| `/dev/sda1` | ext4 | 96 G | 19.6 G | **76.2 G** | `/` |
+| `/dev/sdb` | ext4 | 294 G | 151 G | **128 G** | `/srv/polystrata-data` |
 | `/dev/sda16` | ext4 | 881 M | 117 M | 703 M | `/boot` |
 | `/dev/sda15` | vfat | 105 M | 6.2 M | 99 M | `/boot/efi` |
 
@@ -154,10 +204,10 @@ one that `model_storage_disk_serial` declares. The unit asserts
 `AssertPathIsMountPoint=/srv/polystrata-data`, so the mount is a real mount
 and not an ordinary directory on the root filesystem.
 
-**The headroom is sufficient for a build.** The root filesystem has 78 G
-free and the model filesystem 129 G free. The repository's own capacity
+**The headroom is sufficient for a build.** The root filesystem has 76 G
+free and the model filesystem 128 G free. The repository's own capacity
 policy (`polystrata_build_overhead_bytes` = 15 GB plus a 4 GB safety margin
-and a 2 GB transient download) is comfortably inside the 78 G of `/`.
+and a 2 GB transient download) is comfortably inside the 76 G of `/`.
 `/opt/polystrata` itself occupies 1.2 G, of which `build-cuda12` is 214 M
 and `build-poly-cuda12` is 206 M.
 
@@ -176,8 +226,8 @@ and `build-poly-cuda12` is 206 M.
 | NVRM module | `NVIDIA UNIX x86_64 Kernel Module 580.178.04` |
 | Compute capability | **6.1** |
 | VRAM total | **23 040 MiB** (the card's 24 GB) |
-| VRAM used | 22 347 MiB |
-| VRAM free | 560 MiB |
+| VRAM used | 22 473 MiB |
+| VRAM free | 434 MiB |
 | Persistence mode | Disabled (`nvidia-persistenced.service` is `active`, `static`) |
 | Compute mode | Default |
 
@@ -192,8 +242,16 @@ engine of the deployment:
 
 The card is therefore fully occupied by the running service. This is the
 fact that the later gates have to respect: a gate that runs an engine on
-this host is a gate that competes with the running service for the 560 MiB
-that are left.
+this host is a gate that competes with the running service for the few
+hundred MiB that are left.
+
+**The free VRAM is not a constant.** It was 560 MiB at the first execution
+of the survey and 434 MiB at the second, with the *same* process (PID 1113)
+holding 22 276 MiB in both readings: the difference is the card's own
+allocator and the driver's reserve, which move with the traffic of the
+service. The number that matters for the later gates is therefore not a
+figure but a **range**: the card has **under 1 GiB free** while the service
+runs, and it never has room for a second engine.
 
 ### 3.2 The NVIDIA package set
 
@@ -402,7 +460,7 @@ parent of the process that holds the VRAM.
 
 The engine's resident set is 36 598 952 kB (about 34.9 GiB): the expert
 arena of the model is held in the host's RAM and is partly locked for the
-card. This is why the RAM line of the survey reports only 11 183 864 kB
+card. This is why the RAM line of the survey reports only 2 053 112 kB
 available while the service is running.
 
 ## 6. The engine
@@ -575,8 +633,10 @@ Nov 19 21:36:46 polystrata-start[940]: ready: http://127.0.0.1:8080/v1
    context 131072 tokens, API key required)
 ```
 
-The 559 MiB of free VRAM that the engine reports matches the 560 MiB that
-`nvidia-smi` reports.
+The engine's own log line and `nvidia-smi` agree on the same fact: the card
+has well under a gigabyte free while the model is loaded. The exact figure
+moves with the traffic of the service (section 3.1), and the two readings
+of this survey — 559 MiB and 434 MiB — are two samples of the same state.
 
 ## 7. The cache diagnostics
 
@@ -617,15 +677,15 @@ of them names the engine's log, and the log has no rotated sibling.
 
 The log is therefore **unbounded**: it grows with the traffic of the
 service and nothing on the guest ever rotates or truncates it. It is
-written into the root filesystem, which has 78 G free, so the risk is not
+written into the root filesystem, which has 76 G free, so the risk is not
 immediate — but a long-lived Kurchatov deployment should add a policy, and
 that is a change that belongs to a later gate, not to this survey.
 
 ### 7.3 The environment keys
 
-The survey reads the environment of the engine process and reduces it to
-its **key names** before anything is recorded. The presence is reported;
-the values are not.
+The survey reads the environment of the engine process **on the guest**
+and reduces it to the **key names** there. The presence is reported; the
+values are not, and they never leave the guest.
 
 | Key | In the engine (PID 1113) | In the server (PID 940) | Note |
 | --- | --- | --- | --- |
@@ -851,7 +911,7 @@ run configuration, its own model and its own window:
   recognises `strata-poly` by the *name of the binary* that the run
   configuration names, not by the `--engine` argument);
 * the model would have to be **unloaded** first, because the card has only
-  560 MiB free and the running `qwen4exp` engine holds 22 276 MiB of VRAM.
+  under 1 GiB free and the running `qwen4exp` engine holds 22 276 MiB of VRAM.
 
 **A `strata-poly` test is therefore not a test that can be run beside the
 running service.** It needs an exclusive window and a stop of the service.
@@ -947,7 +1007,7 @@ Every prerequisite that the branch's build needs is **already present**:
 | The NVIDIA driver | a CUDA 12 capable driver | **580.178.04** | satisfied |
 | The card's compute capability | 6.1 | **6.1** | satisfied |
 | `sm_61` device code runs | required | the smoke test: `device=Tesla P40 sm_61 CUDA runtime=12090`, rc 0 | satisfied |
-| Free disk on `/` | the build's output | **78 G** free | satisfied |
+| Free disk on `/` | the build's output | **76 G** free | satisfied |
 | The authenticated CUDA repository | the managed packages | `Candidate: 12.9.2-1` | satisfied |
 
 **Nothing has to be installed for a Gate 2 build.** The `cuda_toolkit` role
@@ -968,6 +1028,12 @@ before it acts on the plan.
 
 ### Gate 2 — the source delivery and the CUDA 12 build
 
+> **Status.** The plan below was written by the Gate 0 survey. It has since
+> been **executed**, and the execution is recorded in
+> `docs/forensics/kurchatov-cuda-build-02.md`. The plan is kept here as the
+> reasoning that the execution followed, and the two findings that the
+> execution produced are stated at the end of this section.
+
 **Gate 2, step 1: the source.** The checkout at `/opt/polystrata` is
 currently the pinned `f66f19b9`. The Kurchatov commit `f351f893` is
 fetchable (proved in section 9.4), but the repository's `polystrata` role
@@ -984,6 +1050,14 @@ first**: the upstream URL and the pinned commit have to become the Kurchatov
 fork's URL and `f351f89312032144c0a32efc52fff6e457378c53`. That is a
 change to `inventory/group_vars/inference.yml` and it belongs to Gate 2's
 own review, not to this survey.
+
+> **What the execution did.** It did **not** change the deployed checkout's
+> upstream. The candidate is built in an isolated workspace,
+> `/opt/.kurchatov-build`, whose own `origin` is the Kurchatov fork and
+> whose `HEAD` is the pinned commit — both verified on the guest. The
+> deployed checkout at `/opt/polystrata` therefore keeps its upstream URL
+> and its pinned commit, and the deployment's source delivery is still an
+> open item for the gate that publishes the candidate.
 
 **Gate 2, step 2: the build, in a separate directory.** The build must not
 overwrite the engine that runs. The `polystrata` role's
@@ -1028,10 +1102,33 @@ satisfies all three, so the check is calibrated.
 on a host without CUDA; on this host they pass *with* the CUDA build, which
 is the combination that was never executed.
 
+**The two findings that the execution produced.** The plan above assumed
+that the branch's sources compile for the card. They did not, and the
+failure is a real defect of the branch that only a CUDA build of the
+*production* source can find:
+
+1. **The branch's diagnostic header declares the prompt as `int32_t`, and
+   the engine's prompt is `std::vector<int64_t>`.** The production source
+   `src/program/generate.cpp` therefore does not compile with `nvcc`:
+   `no matching function for call to 'analyse(...)'` and `cannot convert
+   'long int*' to 'const int32_t*'`. The branch's own tests do not find it,
+   because they compile the header on its own against an `int32_t` prompt.
+   The correction widens the *prompt* side of the header's API to a
+   template and leaves the *candidate* side at `int32_t`; it changes no
+   logic.
+2. **The build needs the header correction before it can produce anything.**
+   A build that applies it is a build of the branch *plus a patch*, and the
+   patch is part of the candidate's provenance and has to be reviewed as
+   such before the candidate is published.
+
+Both findings, and the whole execution, are recorded in
+`docs/forensics/kurchatov-cuda-build-02.md`.
+
 ### Gate 3 — the P40 runtime window
 
 **The card is full.** 22 276 MiB of the 23 040 MiB are held by the running
-engine and only 560 MiB are free. The running engine holds 34.9 GiB of the
+engine and under 1 GiB is free (434 MiB at the second execution of this
+survey). The running engine holds 34.9 GiB of the
 host's RAM as its expert arena. **Gate 3 therefore needs an exclusive
 window:** the service has to be stopped, the engine has to be unloaded and
 the card has to be free before a new engine can be started on it.
@@ -1145,20 +1242,40 @@ depend on is established:
    amended.
 3. **The engine's log has no rotation.** `/opt/polystrata/strata-q2_0.log`
    grows without bound into the root filesystem.
-4. **The card is full.** 560 MiB of free VRAM while the service runs.
+4. **The card is full.** Under 1 GiB of free VRAM while the service runs.
    Gate 3 needs an exclusive window, and the service has to be *stopped*,
    not crashed, because `Restart=on-failure` brings it back in 10 s.
 5. **The upstream URL and the pinned commit are still the upstream's.**
    The Kurchatov fork and `f351f893` have to be delivered before Gate 2's
-   build, and that is a repository change that Gate 2 owns.
+   build, and that is a repository change that Gate 2 owns. The Gate 2
+   execution did **not** change the deployed checkout's upstream: the
+   candidate is built in an isolated workspace with the Kurchatov fork as
+   its own origin, so the deployment's source delivery is still open.
+6. **The branch's diagnostic header does not compile with the production
+   source.** The prompt side of `cache_diag.hpp` is `int32_t` and the
+   engine's prompt is `std::vector<int64_t>`. A candidate needs the
+   header correction, and the correction is part of the candidate's
+   provenance.
 
 ### The scope of this run
 
-This run executed **Gate 0 only**. It did **not** install the CUDA
-toolkit, did **not** build an engine, did **not** deliver the Kurchatov
-source, did **not** deploy anything and did **not** stop, restart or
-unload the running service. The service has been serving the same model on
-the same engine since 2026-11-19 21:35:19 UTC, with `NRestarts = 0`.
+This run executed **Gate 0 only**, and it executed it **twice**: the
+first execution produced the first version of this document, and the
+second one — after the correction of the sensitive-data handling that
+section 0 records — produced the evidence that this document quotes.
+
+The run did **not** install the CUDA toolkit, did **not** build an
+engine, did **not** deliver the Kurchatov source into the deployment, did
+**not** deploy anything and did **not** stop, restart or unload the
+running service. The service has been serving the same model on the same
+engine since 2026-11-19 21:35:19 UTC, with `NRestarts = 0`, and it was
+still serving it with `MainPID = 940` when the survey finished.
+
+The Gate 2 build that is recorded in
+`docs/forensics/kurchatov-cuda-build-02.md` was a **separate** run with
+its own review. The candidate that it produced lives in its own workspace
+on the guest, `/opt/.kurchatov-build`, and it was **not** published, **not**
+activated and **not** substituted for the engine that runs.
 
 ### The evidence
 
