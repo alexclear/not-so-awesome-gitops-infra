@@ -1947,6 +1947,7 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "model_storage_state",
         "environment_key_names",
         "environment_key_presence",
+        "sha256_map",
     )
 
     def _yaml_sources(self) -> list[tuple[Path, str]]:
@@ -9254,6 +9255,76 @@ class EnvironmentKeyTests(unittest.TestCase):
         self.assertEqual(
             filters.environment_key_presence(["A"], []),
             [["A", "absent"]],
+        )
+
+
+class Sha256MapTests(unittest.TestCase):
+    """The `sha256_map` filter turns `sha256sum` output into a map.
+
+    The filter exists so that a build's artifact metadata can carry the
+    digest of the file that is *really* on the disk, taken out of the
+    `sha256sum` output instead of being typed in by the operator. The map
+    is keyed by the base name of the path, because that is the name that
+    the metadata uses for the artifact's files.
+    """
+
+    def test_the_digest_of_each_file_is_mapped_to_its_base_name(self) -> None:
+        output = (
+            "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+            "  /opt/.kurchatov-build/artifact/strata\n"
+            "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+            "  /opt/.kurchatov-build/artifact/libstrata_kq.so\n"
+        )
+        self.assertEqual(
+            filters.sha256_map(output),
+            {
+                "strata": (
+                    "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+                ),
+                "libstrata_kq.so": (
+                    "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+                ),
+            },
+        )
+
+    def test_a_line_without_a_digest_is_not_a_fixture(self) -> None:
+        """A line that carries no digest is not a file's digest.
+
+        A digest that is not there must not become a fixture, and a line
+        that `sha256sum` did not produce (an error message, an empty line)
+        must not become one either.
+        """
+        output = (
+            "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+            "  /opt/.kurchatov-build/artifact/strata\n"
+            "sha256sum: /opt/.kurchatov-build/artifact/missing: No such file\n"
+            "\n"
+        )
+        self.assertEqual(
+            filters.sha256_map(output),
+            {
+                "strata": (
+                    "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+                ),
+            },
+        )
+
+    def test_an_empty_output_yields_no_map(self) -> None:
+        self.assertEqual(filters.sha256_map(""), {})
+        self.assertEqual(filters.sha256_map(None), {})
+
+    def test_a_list_of_lines_is_accepted(self) -> None:
+        output = [
+            "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+            "  /opt/.kurchatov-build/artifact/strata",
+        ]
+        self.assertEqual(
+            filters.sha256_map(output),
+            {
+                "strata": (
+                    "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+                ),
+            },
         )
 
 

@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  role_name: kurchatov_cuda_build
+  author: Alex Chistyakov
+  description: >-
+    The isolated CUDA build of the Kurchatov engine for the Tesla P40. The
+    role builds a candidate in its own workspace, outside the installation
+    directory of the deployment, and it proves the candidate with the
+    branch's own tests and with the device code that the executable
+    carries. It does not publish the candidate, does not activate it and
+    does not replace the engine that runs.
+  license: MIT
+  min_ansible_version: "2.15"
+  galaxy_tags:
+    - build
+    - cuda
+    - inference

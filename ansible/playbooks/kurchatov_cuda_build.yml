@@ -1,0 +1,88 @@
+---
+# The isolated CUDA build of the Kurchatov engine (Gate 2).
+#
+# ACT-KURCHATOV-P40-ANSIBLE-01, Gate 2. The play compiles the exact
+# Kurchatov source for the Tesla P40 and produces a *candidate* artifact.
+#
+# The play does not publish the candidate, does not activate it and does
+# not replace the engine that runs. It does not stop the service, does
+# not unload the model and does not touch the engine's preservation
+# transaction. The candidate lives in its own workspace, outside the
+# installation directory of the deployment.
+#
+# The play does not install a package. The CUDA 12.9 toolkit is already
+# on the host, and the role verifies it before it configures anything.
+#
+# The play does not need the API key and does not decrypt the secret:
+# the `sops_secret` role is deliberately *not* part of it.
+- name: Build the Kurchatov engine for the Tesla P40 (isolated)
+  hosts: inference
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+
+  # The identity of the running deployment is read *before* the build and
+  # compared with the identity after it. The comparison is the
+  # non-interference proof of Gate 2.4.
+  pre_tasks:
+    - name: Read the identity of the running service before the build
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - polystrata.service
+          - --no-pager
+          - -p
+          - MainPID
+          - -p
+          - ActiveState
+          - -p
+          - SubState
+          - -p
+          - NRestarts
+          - -p
+          - ExecMainStartTimestamp
+      changed_when: false
+      check_mode: false
+      register: kurchatov_cuda_build_service_before
+
+    - name: Read the digests of the running engine before the build
+      ansible.builtin.command:
+        cmd: >-
+          sha256sum {{ polystrata_engine_executable }}
+          {{ polystrata_poly_engine_executable }}
+          {{ polystrata_install_dir }}/strata-q2_0.json
+      become: true
+      become_user: "{{ polystrata_service_user }}"
+      changed_when: false
+      register: kurchatov_cuda_build_running_digests_before
+
+    - name: Read the transaction record before the build
+      ansible.builtin.command:
+        cmd: "cat {{ kurchatov_cuda_build_preserve_dir }}/transaction.json"
+      changed_when: false
+      register: kurchatov_cuda_build_transaction_before
+      failed_when: false
+
+    - name: Record the baseline of the non-interference proof
+      ansible.builtin.set_fact:
+        kurchatov_cuda_build_baseline_service: >-
+          {{ kurchatov_cuda_build_service_before.stdout_lines
+             | reject('equalto', '') | sort | join('\n')
+             | hash('sha256') }}
+        kurchatov_cuda_build_baseline_digests: >-
+          {{ kurchatov_cuda_build_running_digests_before.stdout }}
+        kurchatov_cuda_build_baseline_transaction: >-
+          {{ kurchatov_cuda_build_transaction_before.stdout | default('') | hash('sha256') }}
+
+    - name: Show the baseline that the role will compare against
+      ansible.builtin.debug:
+        msg: >-
+          baseline_service={{ kurchatov_cuda_build_baseline_service | default('MISSING') }}
+          recomputed={{ (kurchatov_cuda_build_service_before.stdout_lines
+                        | reject('equalto', '') | sort | join('\n') | hash('sha256')) }}
+
+  roles:
+    - role: kurchatov_cuda_build
+      tags: [build]

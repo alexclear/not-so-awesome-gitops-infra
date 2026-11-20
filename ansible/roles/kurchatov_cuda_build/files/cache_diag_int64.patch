@@ -1,0 +1,25 @@
+diff --git a/include/strata/program/cache_diag.hpp b/include/strata/program/cache_diag.hpp
+index c4d9cdac..33328b97 100644
+--- a/include/strata/program/cache_diag.hpp
++++ b/include/strata/program/cache_diag.hpp
+@@ -184,7 +184,8 @@ inline uint64_t next_seq() {
+ /// The ACTUAL number of leading tokens the two sequences share, and where they first differ.  `mismatch` is the
+ /// position of the first differing token, or -1 when one is a prefix of the other and they agree throughout.
+ /// This is the measurement the event reports: it is the common PREFIX, never a checkpoint's length.
+-inline int64_t common_prefix(const int32_t* a, size_t na, const int32_t* b, size_t nb, int64_t* mismatch) {
++template<class B>
++inline int64_t common_prefix(const int32_t* a, size_t na, const B* b, size_t nb, int64_t* mismatch) {
+     const size_t n = na < nb ? na : nb;
+     int64_t k = 0;
+     while (k < (int64_t) n && a[k] == b[k]) ++k;
+@@ -225,8 +226,8 @@ struct CandidateAnalysis {
+ /// `imgs_below` gives the request's pictures below a length (the engine's imgs_below) and `images_equal` compares
+ /// that with the candidate's own pictures.  Both are callables, because the picture key's type belongs to the
+ /// engine's core and this header must not depend on it.
+-template<class ImgsBelow, class ImagesEqual>
+-inline CandidateAnalysis analyse(const Candidate& c, const std::vector<int32_t>& prompt, ImgsBelow imgs_below,
++template<class PromptIds, class ImgsBelow, class ImagesEqual>
++inline CandidateAnalysis analyse(const Candidate& c, const PromptIds& prompt, ImgsBelow imgs_below,
+                                   ImagesEqual images_equal) {
+     CandidateAnalysis a;
+     // The engine's starts_with: a candidate of L tokens matches when L >= 1, L <= n - 1 (the last prompt token

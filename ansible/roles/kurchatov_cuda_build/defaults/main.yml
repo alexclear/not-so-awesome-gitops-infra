@@ -1,0 +1,105 @@
+---
+# The isolated CUDA build of the Kurchatov engine (Gate 2).
+#
+# The role builds a *candidate*. It does not publish it, it does not
+# activate it and it does not replace the engine that runs. The
+# candidate lives in its own workspace, outside the installation
+# directory of the deployment, so that the deployment's checkout, its
+# untracked helpers and the model files are never touched by a build.
+#
+# The role never installs a package. The CUDA 12.9 toolkit that the
+# `cuda_toolkit` role manages is already on the host, and the role
+# verifies that it is there and that it can compile for the card's
+# architecture before it configures anything.
+
+# The workspace of the candidate build. It is a sibling of the
+# installation directory and not a child of it, so that a build cannot
+# write into the directory that the deployment owns.
+kurchatov_cuda_build_workspace: /opt/.kurchatov-build
+
+# The directory that the candidate's source is checked out into.
+kurchatov_cuda_build_source_dir: "{{ kurchatov_cuda_build_workspace }}/source"
+
+# The directory that the candidate is compiled in. It is inside the
+# workspace and not inside the source, so that a re-configure starts
+# from a clean build directory.
+kurchatov_cuda_build_dir: "{{ kurchatov_cuda_build_workspace }}/build-cuda12-kurchatov"
+
+# The directory that the candidate artifact is assembled in.
+kurchatov_cuda_build_artifact_dir: "{{ kurchatov_cuda_build_workspace }}/artifact"
+
+# The Kurchatov fork and the commit that the candidate is built from.
+#
+# The commit is pinned by its immutable SHA and never by a branch name:
+# the tip of a branch moves, and a build that follows a branch is not a
+# build of a known source.
+kurchatov_cuda_build_repo_url: https://github.com/s1onique/Kurchatov.git
+kurchatov_cuda_build_commit: f351f89312032144c0a32efc52fff6e457378c53
+
+# The toolkit and the architecture of the build. They are the ones that
+# the `cuda_toolkit` role manages and the ones that the card needs.
+kurchatov_cuda_build_cuda_home: "{{ polystrata_cuda_home }}"
+kurchatov_cuda_build_cuda_version: "{{ polystrata_cuda_version }}"
+kurchatov_cuda_build_cuda_architecture: "{{ polystrata_compute_capability }}"
+
+# The number of parallel build jobs.
+#
+# The guest has 8 vCPUs and 46 GiB of RAM, of which the running engine
+# already holds about 35 GiB in its expert arena. A CUDA compilation of
+# the engine is memory-hungry, and the build must not push the guest
+# into the OOM killer while the service is serving. Two jobs is the
+# bounded parallelism that the mission asks for.
+kurchatov_cuda_build_jobs: 2
+
+# The timeout of the compilation. The upstream's own record of a CUDA
+# configure on a host with a network fetch took about eight minutes for
+# the configure alone, and the build of the engine takes longer.
+kurchatov_cuda_build_timeout: 21600
+
+# The diagnostic tests that the branch registers. They are built and run
+# under ctest, and they are the branch's own proof that the diagnostic
+# behaves as the upstream recorded.
+kurchatov_cuda_build_ctest_pattern: "cache_diag|conversation_cache_test|conv_cache"
+
+# The account that owns the workspace and that builds. The build writes
+# into the workspace and reads the toolkit; it needs no privilege beyond
+# its own directory.
+kurchatov_cuda_build_user: polystrata
+kurchatov_cuda_build_group: polystrata
+
+# The preservation directory of the engine that runs, and the helper that
+# owns its lifecycle.
+#
+# The two values are declared here and not read from the
+# `polystrata_service` role, because that role's defaults are not loaded
+# when the build play does not include it. The values are the ones that
+# the deployment itself uses, and the build only *reads* them: it proves
+# that the transaction was not touched.
+kurchatov_cuda_build_preserve_dir: /opt/.polystrata-engine-preserve
+kurchatov_cuda_build_preserve_helper: "{{ polystrata_install_dir }}/engine_preserve.py"
+kurchatov_cuda_build_preserved_name: engine
+
+# The identity of the running deployment, as it was *before* the build.
+#
+# The play reads it in its pre-tasks and passes it to the role, which
+# compares it with the identity after the build. The declarations are here
+# so that the role's own scope resolves the names: a role default is only
+# visible inside its own role, so a name that the play publishes with
+# `set_fact` and that the role then reads is an undefined variable in the
+# role's own scope unless it is declared here.
+#
+# The defaults are the *empty* values, and the play's `set_fact` overrides
+# them with the identity that the play actually read. A build that runs
+# without the play therefore compares against an empty baseline and fails
+# the non-interference proof, which is the honest outcome: the proof needs
+# a baseline, and a build without one has none.
+kurchatov_cuda_build_baseline: {}
+
+# The fingerprint of the unit's effective properties before the build.
+kurchatov_cuda_build_baseline_service: ""
+
+# The digests of the engine that runs and of the run configuration.
+kurchatov_cuda_build_baseline_digests: ""
+
+# The fingerprint of the engine's preservation transaction record.
+kurchatov_cuda_build_baseline_transaction: ""

@@ -896,6 +896,31 @@ def json_object(text: str) -> dict[str, Any]:
     return value
 
 
+def sha256_map(lines: Any) -> dict[str, str]:
+    """Map the base name of each file to its SHA-256, from `sha256sum` output.
+
+    The output of `sha256sum` is one line per file, of the form
+    ``<digest>  <path>``. The map is keyed by the **base name** of the
+    path, because that is the name that the deployment's metadata uses
+    for the artifact's files.
+
+    A line that does not carry a digest is skipped: it is not a file's
+    digest, and a digest that is not there must not become a fixture.
+    """
+    if not lines:
+        return {}
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    digests: dict[str, str] = {}
+    for line in lines:
+        match = re.match(r"^([0-9a-f]{64})\s+(.*)$", str(line).strip())
+        if not match:
+            continue
+        digest, path = match.group(1), match.group(2)
+        digests[os.path.basename(path)] = digest
+    return digests
+
+
 def environment_key_names(environ: Any) -> list[str]:
     """Return the names of the environment variables that are *set*.
 
@@ -1415,6 +1440,7 @@ class FilterModule:
             "evidence_change_required": evidence_change_required,
             "split_evidence": split_evidence,
             "json_object": json_object,
+            "sha256_map": sha256_map,
             "environment_key_names": environment_key_names,
             "environment_key_presence": environment_key_presence,
             "polystrata_environment_path": environment_path,
