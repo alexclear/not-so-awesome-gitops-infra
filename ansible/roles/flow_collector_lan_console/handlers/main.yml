@@ -1,0 +1,31 @@
+---
+# The handlers of the LAN console.
+#
+# A changed credential, a changed static configuration or a changed dynamic
+# configuration of the reverse proxy requires the **container** of the proxy
+# to be recreated: Traefik reads the file of the credentials and the file of
+# the dynamic configuration when it starts.
+#
+# The restart goes through the **lifecycle unit** of the stack, so that the
+# unit stays the authoritative owner of the analytics path. A handler that
+# ran `docker compose up` on its own would leave the stack running without
+# its owner, which is the arrangement that ACT-NETFLOW-LAB-02 corrected.
+
+- name: Restart the analytics path
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lan_console_lifecycle_unit_name }}"
+    state: restarted
+    daemon_reload: true
+  register: flow_collector_lan_console_restart
+  changed_when: true
+
+# The unit that restores the rules of the published ports is restarted when
+# its definition changes, so that the rules of the chain `DOCKER-USER`
+# match the definition of the laboratory at once.
+- name: Restart the unit of the published ports
+  ansible.builtin.systemd:
+    name: flow-collector-docker-user.service
+    state: restarted
+    daemon_reload: true
+  register: flow_collector_lan_console_docker_user_restart
+  changed_when: true

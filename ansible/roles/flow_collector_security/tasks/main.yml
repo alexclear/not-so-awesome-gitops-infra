@@ -16,6 +16,13 @@
   ansible.builtin.apt:
     name: ufw
     state: present
+    # The cache of the package manager is **not** refreshed by this task.
+    # The refresh is the work of the role that installs the packages of
+    # the guest, and a task that refreshes the cache reports a change on
+    # every run, because the moment of the refresh is always newer than
+    # the moment of the previous one.
+    update_cache: false
+    cache_valid_time: 86400
   tags: [security]
 
 - name: Set the default deny policy of the incoming traffic
@@ -44,6 +51,46 @@
       ufw allow from {{ flow_collector_security_trusted_cidr }}
       to any port {{ item }} proto udp
   loop: "{{ flow_collector_security_collection_ports }}"
+  changed_when: false
+  tags: [security]
+
+# The console of the laboratory is published on the trusted LAN by the role
+# `flow_collector_lan_console`, and that role manages the restriction of the
+# port. The rule below is the ordinary rule of UFW, and the restriction of
+# the **published** port lives in the `DOCKER-USER` chain, because a
+# Docker-published port bypasses the ordinary rules of UFW.
+- name: Remove the obsolete rules of the console from the firewall
+  ansible.builtin.command:
+    # The rule that named the **address** of the collector is removed.
+    #
+    # Docker publishes the port with a translation of the address, and the
+    # translation happens **before** the chain of the firewall reads the
+    # packet. A rule that names the address of the collector therefore
+    # never matches, and it refuses every request of the trusted network.
+    #
+    # The command of the firewall **adds** a rule and never removes one,
+    # and the rule therefore has to be removed explicitly.
+    cmd: >-
+      ufw --force delete allow from {{ flow_collector_security_trusted_cidr }}
+      to {{ flow_collector_security_lan_console_address }}
+      port {{ flow_collector_security_lan_console_port }} proto tcp
+  changed_when: false
+  failed_when: false
+  tags: [security]
+
+- name: Allow the LAN console of the laboratory
+  ansible.builtin.command:
+    # The rule does **not** name the destination address.
+    #
+    # Docker publishes the port with a translation of the address, and the
+    # translation happens **before** the chain of the firewall reads the
+    # packet. A rule that names the address of the collector would
+    # therefore never match, because the packet carries the address of the
+    # container of the reverse proxy by then, and the rule would refuse
+    # every request of the trusted network.
+    cmd: >-
+      ufw allow from {{ flow_collector_security_trusted_cidr }}
+      to any port {{ flow_collector_security_lan_console_port }} proto tcp
   changed_when: false
   tags: [security]
 
@@ -86,4 +133,47 @@
       {{ flow_collector_security_trusted_cidr }}. The observed policy:
       {{ flow_collector_security_status.stdout | default('') }}.
   loop: "{{ flow_collector_security_collection_ports }}"
+  tags: [security]
+
+# The published ports of Docker bypass the ordinary rules of UFW. The
+# restriction of the published port of the console therefore lives in the
+# `DOCKER-USER` chain, and the assertion below proves that the chain
+# carries the rule.
+#
+# The rule is written by the role `flow_collector_lan_console`, and the
+# assertion **fails closed**: a chain without the rule means that the
+# console is reachable from the whole network, and the deployment stops.
+- name: Read the rules of the DOCKER-USER chain
+  ansible.builtin.command:
+    cmd: iptables -S DOCKER-USER
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_security_docker_user
+  tags: [security]
+
+- name: Assert that the published console is restricted to the trusted network
+  ansible.builtin.assert:
+    that:
+      # The specification of the rules is the one that `iptables -S`
+      # prints: the negation of the source comes **before** the protocol
+      # and the port, and not after them.
+      - >-
+        flow_collector_security_docker_user.stdout is search(
+          '! -s ' ~ flow_collector_security_trusted_cidr
+          ~ ' -p tcp -m tcp --dport ' ~ flow_collector_security_lan_console_port
+          ~ ' -j DROP')
+      - >-
+        flow_collector_security_docker_user.stdout is search(
+          '-s ' ~ flow_collector_security_trusted_cidr
+          ~ ' -p tcp -m tcp --dport ' ~ flow_collector_security_lan_console_port
+          ~ ' -j ACCEPT')
+    fail_msg: >-
+      The DOCKER-USER chain does not restrict the published console to the
+      trusted network {{ flow_collector_security_trusted_cidr }}. A
+      Docker-published port bypasses the ordinary rules of UFW, and the
+      chain of Docker is the only place where the source of a published
+      port is filtered. The observed chain:
+      {{ flow_collector_security_docker_user.stdout | default('') }}.
+    quiet: true
   tags: [security]

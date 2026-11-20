@@ -21,6 +21,16 @@ flow_collector_security_collection_ports:
 # The management path of the laboratory: SSH from the trusted network.
 flow_collector_security_ssh_port: 22
 
+# The LAN console of the laboratory.
+#
+# The role `flow_collector_lan_console` publishes the console and restricts
+# the **published** port in the `DOCKER-USER` chain of Docker. The role
+# `flow_collector_security` declares the ordinary rule of UFW, and it names
+# the address and the port of the console so that the two roles agree on
+# one declaration.
+flow_collector_security_lan_console_address: "{{ flow_collector_lan_console_expected_address }}"
+flow_collector_security_lan_console_port: "{{ flow_collector_lan_console_port }}"
+
 # The ports that the management path of the *private* interfaces uses. The
 # ClickHouse HTTP interface, the Kafka listener, the console and the private
 # Traefik entry point are bound to the loopback by the Compose override of

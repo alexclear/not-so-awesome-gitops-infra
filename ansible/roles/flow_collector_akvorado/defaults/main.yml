@@ -55,6 +55,11 @@ flow_collector_akvorado_images:
 # archive path on port 9995.
 flow_collector_akvorado_netflow_port: 2055
 
+# The SSH port of the guest. It is the management path of the laboratory,
+# and it is the only TCP port of the collector that the network reaches
+# besides the LAN console.
+flow_collector_akvorado_ssh_port: 22
+
 # The additional listeners of the upstream inlet. They are bound to the
 # loopback only, because this laboratory does not collect IPFIX or sFlow.
 flow_collector_akvorado_ipfix_port: 4739
@@ -70,6 +75,35 @@ flow_collector_akvorado_orchestrator_port: 8080
 # must not be reachable from an untrusted host.
 flow_collector_akvorado_console_bind_address: 127.0.0.1
 flow_collector_akvorado_console_port: 18081
+
+# The identity that the role uses to read the **effective** console
+# configuration back from the running console.
+#
+# The probe runs against the **loopback** copy of the console, which is the
+# private management path of the laboratory. It is not a credential: the
+# console of the loopback copy has no default user, and the role only reads
+# the configuration of the interface, which carries no flow data.
+flow_collector_akvorado_console_probe_identity: "ansible-probe"
+
+# --- The LAN console --------------------------------------------------------
+#
+# ACT-NETFLOW-LAB-05 publishes the console to the trusted LAN. The role
+# `flow_collector_lan_console` owns the publication, and the variables below
+# are the **contract** between the two roles: the role that deploys the
+# analytics path publishes the port, and the role that owns the LAN console
+# verifies the address, the transport and the authentication of it.
+#
+# The address is assigned over DHCP, so the role that owns the LAN console
+# verifies it before the binding is written. A changed address is a
+# fail-closed condition.
+flow_collector_akvorado_lan_console_bind_address: "{{ flow_collector_lan_console_expected_address }}"
+flow_collector_akvorado_lan_console_port: "{{ flow_collector_lan_console_port }}"
+flow_collector_akvorado_lan_console_container_port: "{{ flow_collector_lan_console_container_port }}"
+flow_collector_akvorado_lan_console_tls_dir: "{{ flow_collector_lan_console_tls_dir }}"
+flow_collector_akvorado_lan_console_container_tls_dir: "{{ flow_collector_lan_console_container_tls_dir }}"
+flow_collector_akvorado_lan_console_container_dynamic_file: "{{ flow_collector_lan_console_container_dynamic_file }}"
+flow_collector_akvorado_lan_console_realm: "{{ flow_collector_lan_console_realm }}"
+flow_collector_akvorado_lan_console_tls_domain: "{{ flow_collector_lan_console_tls_domain }}"
 
 # The port of the private Traefik entry point. It is bound to the loopback
 # only, because it exposes the ClickHouse interface and the configuration.
@@ -140,6 +174,37 @@ flow_collector_akvorado_console_filters:
     content: "ExporterName = 'ubuntu-flow-collector-01'"
   - description: "Hypervisor observation"
     content: "ExporterName = 'pve'"
+
+# --- The user interface of the console ---------------------------------------
+#
+# ACT-NETFLOW-LAB-05 customises the console of the laboratory for the
+# **internal** traffic of the homelab. The five values below are the
+# laboratory defaults, and every one of them is a variable, so that the
+# interface can be changed without editing a template.
+#
+# The widget names are the names that the console of the release
+# {{ flow_collector_akvorado_release }} accepts: `exporter`, `protocol` and
+# `src-port` are three of the nine widgets of the home page.
+flow_collector_akvorado_console_homepage_top_widgets:
+  - exporter
+  - protocol
+  - src-port
+
+# The filter of the widgets of the home page. The laboratory is an
+# internal network, so the home page shows the traffic that stays inside it
+# and not the traffic that crosses the boundary.
+flow_collector_akvorado_console_homepage_top_widgets_filter: "InIfBoundary = internal"
+
+# The filter of the graph of the home page.
+flow_collector_akvorado_console_homepage_graph_filter: "InIfBoundary = internal"
+
+# The default options of the "Visualize" tab. The filter is the internal
+# traffic of the laboratory, and the dimension is the exporter, so that the
+# tab separates the three exporters of the laboratory from the first
+# request.
+flow_collector_akvorado_console_default_visualize_filter: "InIfBoundary = internal"
+flow_collector_akvorado_console_default_visualize_dimensions:
+  - ExporterName
 
 # --- The service identity and the resources ---------------------------------
 #
@@ -214,6 +279,20 @@ flow_collector_akvorado_valkey_gid: 0
 # network and every volume of the deployment.
 flow_collector_akvorado_compose_project: akvorado
 
+# The name of the container of the orchestrator.
+#
+# The container mounts the configuration of the analytics path, and it is
+# the container that **parses** that configuration. The role therefore asks
+# the pinned image of the release to parse the rendered configuration before
+# the stack is recreated, and it does so inside this container.
+flow_collector_akvorado_orchestrator_container: "{{ flow_collector_akvorado_compose_project }}-akvorado-orchestrator-1"
+
+# The path of the configuration **inside** the container of the
+# orchestrator. The container mounts the configuration directory of the
+# analytics path there, and the validation of the configuration runs inside
+# the container.
+flow_collector_akvorado_container_config_dir: /etc/akvorado
+
 # The unit that owns the lifecycle of the analytics path.
 #
 # The unit is installed by the role `flow_collector_lifecycle`, and the
@@ -235,7 +314,13 @@ flow_collector_akvorado_lifecycle_unit_name: akvorado-stack.service
 # The IPFIX and the sFlow listeners of the upstream configuration are not
 # collected by this laboratory, and the console of the upstream configuration
 # is published on every interface.
+#
+# The **dashboard** of Traefik is published by the upstream configuration on
+# the port 10179 of the outlet, on every interface. ACT-NETFLOW-LAB-05
+# removes it: the administrative dashboard of the reverse proxy is not a
+# service of the laboratory, and it must not be reachable from the network.
 flow_collector_akvorado_removed_published_ports:
   - 4739
   - 6343
   - 8081
+  - 10179

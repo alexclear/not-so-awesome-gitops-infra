@@ -7,3 +7,11 @@
 # identity lives elsewhere; the default is the documented location.
 sops_secret_age_identity_file: "{{ lookup('env', 'SOPS_AGE_KEY_FILE') | default(omit, true) }}"
 sops_secret_api_key_file: "{{ playbook_dir }}/../secrets/polystrata-api-key.sops.yaml"
+
+# The encrypted credentials of the LAN console of the NetFlow laboratory.
+#
+# The file carries the htpasswd entry of the operator account of the
+# console. It is a **hash**, and not a password: the deployment installs
+# the hash, and the clear text of the password never enters the repository,
+# never enters the guest and never enters a log.
+sops_secret_lan_console_file: "{{ playbook_dir }}/../secrets/lan-console-credentials.sops.yaml"

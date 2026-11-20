@@ -1,0 +1,186 @@
+---
+# The defaults of the LAN console of the NetFlow laboratory collector.
+#
+# ACT-NETFLOW-LAB-05 publishes the console of the analytics path to the
+# trusted LAN. The role owns four things, and each of them is a boundary
+# that has to hold on its own:
+#
+#   1. the **address** of the collector, which is verified before it is
+#      written into a host-specific binding;
+#   2. the **transport**, which is TLS with a certificate of the local
+#      certificate authority of the laboratory;
+#   3. the **authentication**, which is the BasicAuth middleware of the
+#      reverse proxy, and whose credentials are stored encrypted;
+#   4. the **reachability**, which the firewall of the collector restricts
+#      to the trusted LAN.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+# The address of the collector on the trusted LAN. The address is assigned
+# over DHCP, and the role verifies it before it writes a binding that names
+# it. A changed address is a fail-closed condition.
+flow_collector_lan_console_expected_address: 192.168.50.69
+
+# The interface that carries the address. The role verifies the identity of
+# the interface as well, so that a binding is never written for an address
+# that another interface carries.
+flow_collector_lan_console_expected_interface: eth0
+
+# The hardware address of the interface that carries the address. The role
+# verifies it, so that a binding is never written for an address that
+# another machine carries.
+flow_collector_lan_console_expected_hardware_address: "bc:24:11:91:c5:8a"
+
+# The network that may reach the console. The firewall of the collector and
+# the allowlist of the reverse proxy both name it.
+flow_collector_lan_console_allowed_cidr: 192.168.50.0/24
+flow_collector_lan_console_allowed_cidr_list:
+  - 192.168.50.0/24
+
+# The header that carries the identity of the request.
+#
+# The console of Akvorado reads the identity of the request from the
+# `Remote-User` header, and the BasicAuth middleware of the proxy writes the
+# **authenticated username** into it. The value is therefore the name that
+# the operator authenticated with, and not a placeholder.
+flow_collector_lan_console_identity_header: "Remote-User"
+
+# The path of the TLS material **inside** the container of the reverse proxy.
+# The directory of the host is mounted there, and the configuration of the
+# proxy names the files by their path inside the container.
+flow_collector_lan_console_container_tls_dir: /etc/traefik/lan
+flow_collector_lan_console_container_users_file: /etc/traefik/lan/users.htpasswd
+flow_collector_lan_console_container_dynamic_file: /etc/traefik/lan/traefik-lan-dynamic.yml
+
+# The host port of the console on the LAN. The upstream configuration of the
+# laboratory publishes the console on the loopback, and the LAN entry point
+# is therefore a **separate** port.
+flow_collector_lan_console_port: 18443
+
+# The port of the console **inside** the Traefik container. The entry point
+# of the LAN terminates TLS and forwards the request to the loopback of the
+# container.
+flow_collector_lan_console_container_port: 8443
+
+# The bridge of the Compose network of the project. Docker writes the rule
+# of the `DNAT` chain of a published port with the negation of that
+# interface, so that the traffic of the project itself does not loop
+# through the translation of the address.
+flow_collector_lan_console_bridge: br-akvorado
+
+# The domain of the certificate of the console. The certificate is issued by
+# the local certificate authority of the laboratory, and it carries the
+# address of the collector as a subject alternative name, so that a client
+# that reaches the console by its address validates the certificate too.
+flow_collector_lan_console_tls_domain: "flow-collector.lab.local"
+
+# The realm of the BasicAuth middleware. It is the name that the browser
+# shows in the credential prompt.
+flow_collector_lan_console_realm: "NetFlow laboratory"
+
+# The directory of the TLS material of the console. The material lives on
+# the dedicated data disk of the laboratory.
+flow_collector_lan_console_tls_dir: /srv/flow-data/akvorado/tls
+
+# The lifetime of the certificate of the console, in days.
+flow_collector_lan_console_tls_validity_days: 825
+
+# The lifetime of the certificate authority of the laboratory, in days.
+flow_collector_lan_console_ca_validity_days: 3650
+
+# The configuration of the reverse proxy. The **dynamic** configuration of
+# the file provider carries the router of the console and its chain of
+# middlewares.
+#
+# The file lives in the directory that is mounted into the container of the
+# reverse proxy, and the provider of the container reads it by its path
+# **inside** the container.
+flow_collector_lan_console_dynamic_file: /srv/flow-data/akvorado/tls/traefik-lan-dynamic.yml
+
+# The file of the credentials of the BasicAuth middleware. It is an htpasswd
+# file that the deployment decrypts from the SOPS-managed secret.
+flow_collector_lan_console_users_file: /srv/flow-data/akvorado/tls/users.htpasswd
+
+# The firewall stack that the role manages for the LAN console.
+#
+# Docker publishes the port of the console with a `docker-proxy` process, and
+# the rules of UFW do not see the traffic that a published port carries:
+# Docker inserts its own rules into the `FORWARD` chain, and they are
+# evaluated **before** the rules of UFW. A UFW allowlist alone therefore
+# does **not** restrict a published port.
+#
+# The role therefore also manages the `DOCKER-USER` chain, which Docker
+# consults for every packet of a published port and which is under the
+# control of the operator.
+flow_collector_lan_console_firewall_backend: ufw
+
+# The account that owns the credentials of the console. The container of the
+# reverse proxy runs under this account, and it reads the htpasswd file from
+# its volume.
+flow_collector_lan_console_service_user: flow
+flow_collector_lan_console_service_group: flow
+
+# The unit that owns the lifecycle of the analytics path. The handler of the
+# role restarts the stack **through** the unit, so that the unit stays the
+# authoritative owner of the stack.
+flow_collector_lan_console_lifecycle_unit_name: akvorado-stack.service
+
+# The SSH port of the guest. It is the management path of the laboratory,
+# and it is the only TCP port of the collector that the network reaches
+# besides the LAN console.
+flow_collector_lan_console_ssh_port: 22
+
+# The loopback copy of the console, which the role reads the **effective**
+# configuration from.
+#
+# The copy on the loopback is the private management path of the laboratory,
+# and it is not the path that the LAN clients use.
+flow_collector_lan_console_console_bind_address: 127.0.0.1
+flow_collector_lan_console_console_port: 18081
+
+# The identity that the role uses to read the effective configuration back
+# from the running console.
+#
+# The probe runs against the loopback copy of the console. It is not a
+# credential: the console has no default user, and the role only reads the
+# configuration of the interface, which carries no flow data.
+flow_collector_lan_console_probe_identity: "ansible-probe"
+
+# The interface of the console that the ACT requires. The values are the
+# defaults of the role that deploys the analytics path, so that the two
+# roles agree on one declaration.
+flow_collector_lan_console_homepage_top_widgets: >-
+  {{ flow_collector_akvorado_console_homepage_top_widgets }}
+flow_collector_lan_console_default_visualize_filter: >-
+  {{ flow_collector_akvorado_console_default_visualize_filter }}
+flow_collector_lan_console_default_visualize_dimensions: >-
+  {{ flow_collector_akvorado_console_default_visualize_dimensions }}
+
+# The Compose project of the analytics path. The role reads the **merged**
+# configuration of the project before it declares the console published, so
+# that a configuration that does not parse is never deployed.
+flow_collector_lan_console_compose_project: akvorado
+flow_collector_lan_console_compose_root: /srv/flow-data/akvorado
+flow_collector_lan_console_compose_files:
+  - /srv/flow-data/akvorado/docker-compose.yml
+  - /srv/flow-data/akvorado/docker-compose-lab.yml
+
+# The command that renders the merged configuration of the project. It is
+# declared here, so that the tasks that read the merged configuration do
+# not have to repeat the name of the files and the name of the project.
+flow_collector_lan_console_compose_command: >-
+  docker compose
+  --file {{ flow_collector_lan_console_compose_files[0] }}
+  --file {{ flow_collector_lan_console_compose_files[1] }}
+
+# The ports of the laboratory that must stay on the loopback. The
+# verification reads the listening sockets of the collector and proves that
+# none of these ports is published on an address that the network reaches.
+flow_collector_lan_console_loopback_only_ports:
+  - 8080
+  - 8123
+  - 9000
+  - 9092
+  - 18080
+  - 18081

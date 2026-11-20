@@ -83,3 +83,86 @@
     quiet: true
   no_log: true
   tags: [secrets]
+
+# --- The credentials of the LAN console --------------------------------------
+#
+# ACT-NETFLOW-LAB-05 publishes the console of the NetFlow laboratory to the
+# trusted LAN, and the console is protected by the BasicAuth middleware of
+# the reverse proxy. The credentials of that middleware live in an htpasswd
+# file, and the file is encrypted with SOPS in the repository.
+#
+# The same discipline as the API key applies: the secret is decrypted on the
+# control host, the plaintext never enters a file of the guest in clear
+# text, and it never enters the log.
+- name: Decrypt the SOPS-managed credentials of the LAN console
+  community.sops.load_vars:
+    file: "{{ sops_secret_lan_console_file }}"
+    age_keyfile: "{{ sops_secret_age_identity_file }}"
+    return_method: facts-only
+  register: sops_secret_lan_console_decryption
+  no_log: true
+  tags: [secrets]
+
+- name: Validate the decrypted credentials of the LAN console
+  ansible.builtin.assert:
+    that:
+      - sops_secret_lan_console_decryption.ansible_facts.lan_console is defined
+      - sops_secret_lan_console_decryption.ansible_facts.lan_console.username is defined
+      - sops_secret_lan_console_decryption.ansible_facts.lan_console.htpasswd is defined
+      - sops_secret_lan_console_decryption.ansible_facts.lan_console.username
+        | trim | length > 0
+      - sops_secret_lan_console_decryption.ansible_facts.lan_console.htpasswd
+        | trim | length > 0
+      - sops_secret_lan_console_decryption.ansible_facts.lan_console.password
+        | trim | length > 0
+      # The value is the **hash** of the entry, and not the whole entry.
+      # The hash of the entry that this repository uses is a **bcrypt** hash,
+      # because the BasicAuth middleware of Traefik v3 accepts bcrypt and
+      # does not accept the SHA-512 crypt hashes of the `htpasswd` command.
+      # The check proves that the value is a real hash and not a clear text
+      # password.
+      #
+      # The expression is written on **one line**, because the folded scalar
+      # `>-` would otherwise turn the line break of the expression into a
+      # space, and the `match` filter would receive a different expression.
+      - "sops_secret_lan_console_decryption.ansible_facts.lan_console.htpasswd is match('^\\$2[ay]\\$[^\\s]+$')"
+    fail_msg: >-
+      The SOPS-managed credentials of the LAN console are absent, empty or
+      malformed. The deployment fails closed: it never publishes the console
+      without a usable authentication. Check
+      {{ sops_secret_lan_console_file }} against the age identity
+      {{ sops_secret_age_identity_file }}.
+    quiet: true
+  no_log: true
+  tags: [secrets]
+
+- name: Publish the decrypted credentials of the LAN console
+  ansible.builtin.set_fact:
+    flow_collector_lan_console_username: >-
+      {{ sops_secret_lan_console_decryption.ansible_facts.lan_console.username }}
+    flow_collector_lan_console_htpasswd: >-
+      {{ sops_secret_lan_console_decryption.ansible_facts.lan_console.htpasswd }}
+    # The clear text of the password is published as well, because the
+    # deployment has to **authenticate** against the console when it reads
+    # the effective configuration back. The value is never written to a
+    # file of the guest, and every task that touches it carries
+    # `no_log: true`.
+    flow_collector_lan_console_clear_password: >-
+      {{ sops_secret_lan_console_decryption.ansible_facts.lan_console.password }}
+    cacheable: false
+  no_log: true
+  tags: [secrets]
+
+- name: Require published credentials for the LAN console
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lan_console_username | default('') | trim | length > 0
+      - flow_collector_lan_console_htpasswd | default('') | trim | length > 0
+      - flow_collector_lan_console_clear_password | default('') | trim | length > 0
+    fail_msg: >-
+      No credentials were published for the LAN console. The deployment
+      fails closed: it never publishes the console without an
+      authentication.
+    quiet: true
+  no_log: true
+  tags: [secrets]

@@ -91,6 +91,22 @@ flow_collector_data_dir_mode: "0750"
 flow_collector_service_user: flow
 flow_collector_service_group: flow
 
+# --- The credentials of the LAN console (ACT-NETFLOW-LAB-05) ---------------
+#
+# The console of the laboratory is published to the trusted LAN by the role
+# `flow_collector_lan_console`, and the access is protected by the BasicAuth
+# middleware of the reverse proxy.
+#
+# The two names below are **empty** here, and the role `sops_secret` fills
+# them with the values that it decrypts from the SOPS-managed secret of the
+# repository. The declarations are the contract between the role that
+# decrypts the secret and the role that installs the credential, and they
+# are the same convention as the one that the inference group uses for
+# `polystrata_api_key`.
+flow_collector_lan_console_username: ""
+flow_collector_lan_console_htpasswd: ""
+flow_collector_lan_console_clear_password: ""
+
 # --- Minimum free space on the data disk ---------------------------------
 #
 # The guest refuses to declare the collector ready when the data disk

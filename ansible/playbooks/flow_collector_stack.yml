@@ -26,9 +26,23 @@
 #      needs its unit in order to be started through it.
 #   5. `flow_collector_nfdump` installs the independent archive path.
 #   6. `flow_collector_akvorado` installs the analytics path.
-#   7. `flow_collector_security` installs the firewall policy.
-#   8. `flow_collector_observability_verify` verifies the **effective**
+#   7. `sops_secret` decrypts the credentials of the console. The secret is
+#      encrypted in the repository, and it is never committed in clear text.
+#   8. `flow_collector_lan_console` publishes the console on the trusted
+#      LAN: it verifies the address of the collector, it issues the
+#      certificate of the console, it installs the configuration of the
+#      reverse proxy and it restricts the port to the trusted network.
+#   9. `flow_collector_security` installs the firewall policy. The role runs
+#      **after** the role that owns the LAN console, because the assertion
+#      of the role proves that the `DOCKER-USER` chain carries the rule
+#      that restricts the published port.
+#  10. `flow_collector_observability_verify` verifies the **effective**
 #      startup gate of the receivers, after their units are installed.
+#
+# The role `flow_collector_lan_console` runs **after**
+# `flow_collector_akvorado`, because the Compose override that publishes
+# the port is written by that role, and the merged configuration of the
+# project is what the role verifies.
 #
 # Every mutating role begins with the gate that requires the authoritative
 # preflight result of the current run, so the preflight cannot be bypassed.
@@ -54,5 +68,7 @@
     - role: flow_collector_lifecycle
     - role: flow_collector_nfdump
     - role: flow_collector_akvorado
+    - role: sops_secret
+    - role: flow_collector_lan_console
     - role: flow_collector_security
     - role: flow_collector_observability_verify

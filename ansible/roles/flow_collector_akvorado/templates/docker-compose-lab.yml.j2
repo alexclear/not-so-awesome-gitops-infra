@@ -119,6 +119,41 @@ services:
   akvorado-console:
     image: "{{ flow_collector_akvorado_images.akvorado.repository }}@{{ flow_collector_akvorado_images.akvorado.digest }}"
     restart: "no"
+    labels:
+      # The upstream configuration of the console declares a middleware
+      # `console-auth` that **injects a static identity** into every request:
+      # it sets `Remote-User=alfred` for everybody who reaches the console.
+      #
+      # A static identity is not an authentication: every request that
+      # reaches the console carries the same name, and the console of
+      # Akvorado trusts the `Remote-User` header. ACT-NETFLOW-LAB-05
+      # removes that arrangement.
+      #
+      # The labels below replace the three `customrequestheaders` of the
+      # middleware with **empty** values, so that the middleware does not
+      # write any identity at all. The console then reads the `Remote-User`
+      # header of the request, and the header is empty unless a trusted
+      # authentication wrote it.
+      #
+      # On the private entry point of the laboratory, no authentication
+      # writes it, and the console refuses the request with a 401: the
+      # configuration of the console has no default user. On the LAN entry
+      # point, the BasicAuth middleware writes the **authenticated username**
+      # into it, and the console sees the name that the operator
+      # authenticated with.
+      #
+      # Compose **merges** the labels of an override with the labels of the
+      # baseline, and a label with the same key is replaced by the value of
+      # the override.
+      - traefik.http.middlewares.console-auth.headers.customrequestheaders.Remote-User=
+      - traefik.http.middlewares.console-auth.headers.customrequestheaders.Remote-Name=
+      - traefik.http.middlewares.console-auth.headers.customrequestheaders.Remote-Email=
+      # The router of the console must not carry the middleware of the
+      # upstream configuration on the LAN entry point: the LAN router of the
+      # file provider declares its own chain of middlewares. The router of
+      # the Docker provider stays on the `public` entry point, which is
+      # published on the loopback.
+      - traefik.http.routers.akvorado-console.entrypoints=public
     environment:
       AKVORADO_CFG_CONSOLE_DATABASE_DSN: /run/akvorado/console.sqlite
       AKVORADO_CFG_CONSOLE_BRANDING: "false"
@@ -187,6 +222,76 @@ services:
   traefik:
     image: "{{ flow_collector_akvorado_images.traefik.repository }}@{{ flow_collector_akvorado_images.traefik.digest }}"
     restart: "no"
+    # The LAN entry point of the console.
+    #
+    # The upstream configuration of the laboratory declares its entry points
+    # through the environment, and ACT-NETFLOW-LAB-05 keeps that
+    # convention: the laboratory **adds** a third entry point, the `lan`
+    # one, and a second provider of the dynamic configuration.
+    #
+    # The entry point terminates TLS with the certificate of the local
+    # certificate authority of the laboratory, and it carries the router of
+    # the console that the file provider reads.
+    #
+    # The environment of the service **replaces** the environment of the
+    # baseline, so the override declares the whole configuration and not
+    # only the addition.
+    environment:
+      TRAEFIK_API: "true"
+      TRAEFIK_API_BASEPATH: "/traefik"
+      TRAEFIK_METRICS_PROMETHEUS: "true"
+      TRAEFIK_METRICS_PROMETHEUS_MANUALROUTING: "true"
+      TRAEFIK_METRICS_PROMETHEUS_ADDROUTERSLABELS: "true"
+      TRAEFIK_PROVIDERS_DOCKER: "true"
+      TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT: "false"
+      TRAEFIK_ENTRYPOINTS_private_ADDRESS: ":8080" # all services
+      TRAEFIK_ENTRYPOINTS_private_HTTP_MIDDLEWARES: compress@docker
+      TRAEFIK_ENTRYPOINTS_public_ADDRESS: ":8081"  # public services only
+      TRAEFIK_ENTRYPOINTS_public_HTTP_MIDDLEWARES: compress@docker
+      TRAEFIK_ACCESSLOG: "true"
+      # The entry point of the LAN console. It terminates TLS with the
+      # certificate of the local certificate authority of the laboratory.
+      #
+      # The address of the entry point is the **container port**: the
+      # Compose override publishes that port on the verified address of the
+      # collector, and the container network is not reachable from the host.
+      #
+      # The entry point declares **no** certificate resolver. Traefik v3
+      # removed the plain TLS resolver, and the certificate of the console
+      # is attached to the router through the default certificate store of
+      # the dynamic configuration of the file provider. The variable is
+      # therefore **absent**, and not empty: an empty value is a value, and
+      # Traefik would refuse to start with it.
+      TRAEFIK_ENTRYPOINTS_lan_ADDRESS: ":{{ flow_collector_akvorado_lan_console_container_port }}"
+      # The entry point of the LAN carries **no** default middleware.
+      #
+      # The upstream entry points name the middleware `compress@docker`,
+      # which the Docker provider defines through the labels of the
+      # containers. The router of the LAN console comes from the **file**
+      # provider, and a router of one provider cannot reference a
+      # middleware of another one. The middleware of the LAN console is
+      # therefore declared by the file provider itself, and the entry point
+      # names no middleware at all.
+      TRAEFIK_ENTRYPOINTS_lan_HTTP_MIDDLEWARES: ""
+      # The second provider of the dynamic configuration. It carries the
+      # router of the console, its chain of middlewares and the certificate
+      # of the console.
+      TRAEFIK_PROVIDERS_FILE_FILENAME: "{{ flow_collector_akvorado_lan_console_container_dynamic_file }}"
+      TRAEFIK_PROVIDERS_FILE_WATCH: "true"
+      # The aliasing strategy of the entry points of Traefik.
+      #
+      # Traefik v3.7 knows an aliasing header name — a name that contains a
+      # character that is neither a letter, nor a digit, nor a dash — and it
+      # aliases another header name. A client could therefore send
+      # `Remote_User` or `Remote.User` and reach the console with an
+      # identity that the proxy did not write.
+      #
+      # The laboratory **rejects** the aliasing names on every entry point:
+      # the request is refused with a 400 instead of being forwarded with an
+      # ambiguous identity. This closes the family of the advisories
+      # CVE-2026-33433, CVE-2026-39858 and CVE-2026-54763 on the path of
+      # the console.
+      TRAEFIK_GLOBAL_ALIASHEADERSSTRATEGY: "reject"
     ports:
       # The private entry point exposes the ClickHouse interface and the
       # configuration. It is bound to the loopback: the management path of
@@ -205,6 +310,20 @@ services:
       # publish it, so the published ports of this override are the
       # complete list.
       - "{{ flow_collector_akvorado_console_bind_address }}:{{ flow_collector_akvorado_console_port }}:8081/tcp"
+      # The LAN entry point of the console. It is bound to the **verified
+      # address** of the collector and to nothing else: a listener on
+      # `0.0.0.0` would also answer on the loopback and on every future
+      # interface of the guest.
+      #
+      # The IPv6 address is **not** published. The laboratory is an IPv4
+      # network, and an unintended IPv6 listener would be a listener that
+      # the firewall of the collector does not describe.
+      - "{{ flow_collector_akvorado_lan_console_bind_address }}:{{ flow_collector_akvorado_lan_console_port }}:{{ flow_collector_akvorado_lan_console_container_port }}/tcp"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # The TLS material of the LAN console and the credentials of the
+      # BasicAuth middleware. They are mounted read-only.
+      - {{ flow_collector_akvorado_lan_console_tls_dir }}:/etc/traefik/lan:ro
     deploy:
       resources:
         limits:
