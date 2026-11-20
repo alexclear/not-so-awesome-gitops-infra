@@ -4,6 +4,10 @@
 # do not apply to it. The file is reviewed as the ciphertext that it is.
 exclude_paths:
   - secrets/polystrata-api-key.sops.yaml
+  # The credentials of the LAN console are encrypted by SOPS with the same
+  # conventions as the API key above: the file is machine-generated, and
+  # sops writes long base64 lines that the YAML style rules do not accept.
+  - secrets/lan-console-credentials.sops.yaml
 
 # The engine is built from a pinned upstream commit, so the checkout has to
 # fetch exactly that revision and to refuse to move to anything else. The

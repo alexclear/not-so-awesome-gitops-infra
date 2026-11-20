@@ -1,0 +1,146 @@
+---
+# The LAN entry point of the console of the analytics path.
+#
+# The file is the **dynamic configuration** of the Traefik file provider. It
+# is mounted into the Traefik container and it declares exactly one router:
+# the console of the laboratory on the trusted LAN.
+#
+# The security of the path rests on three independent mechanisms, and every
+# one of them is necessary:
+#
+#   1. The **BasicAuth** middleware authenticates the client. The
+#      credentials live in the htpasswd file that the deployment decrypts
+#      from the SOPS-managed secret of the repository, and the file is
+#      never committed in clear text.
+#   2. The **headerField** of the BasicAuth middleware makes the
+#      **authenticated username** the identity of the request. The console
+#      of Akvorado trusts the `Remote-User` header, so the identity that
+#      the console sees is the name that the operator typed, and not a
+#      placeholder that the router injects for everybody.
+#
+#      The middleware of Traefik **deletes** the header of the client before
+#      it writes the authenticated name into it, so a client that sends a
+#      forged `Remote-User` header cannot become another user. The deletion
+#      and the write are **one** operation of the middleware, and they
+#      therefore always happen in the right order.
+#   3. The **headers** middleware of the router removes the **other**
+#      identity headers of the client, the ones that the console of Akvorado
+#      reads and that the BasicAuth middleware does not write.
+#
+# The upstream configuration of the laboratory injected a **static**
+# `Remote-User=alfred` for every request. ACT-NETFLOW-LAB-05 removes that
+# arrangement, because a fixed identity is not an authentication.
+#
+# The `ipAllowList` middleware of the reverse proxy is **not** used to
+# restrict the source of the console, and the reason is the way Docker
+# publishes a port.
+#
+# A published port is reached through the `DNAT` of the chain of Docker, and
+# the source of the packet is rewritten to the gateway of the bridge of the
+# project **before** the request reaches the reverse proxy. The middleware
+# would therefore see the address of the bridge and not the address of the
+# client, and it would refuse every request of the laboratory — including
+# the requests of a client of the trusted network.
+#
+# The restriction of the source is therefore enforced by the **`DOCKER-USER`
+# chain** of Docker, which filters the packet **before** the translation of
+# its address and which therefore sees the real address of the client. The
+# chain carries the rule that accepts the traffic of the trusted network and
+# the rule that drops the traffic of every other source.
+#
+# The two boundaries are independent of each other: the firewall restricts
+# the *port*, and the authentication restricts the *request*.
+
+# --- The certificate of the console ------------------------------------------
+#
+# Traefik v3 attaches the certificate of a router through the **default
+# certificate store** of the dynamic configuration. The store is the only
+# place where the file provider accepts a certificate, and the router
+# enables TLS with an empty `tls:` section.
+#
+# The paths are the paths **inside** the container of the reverse proxy.
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: "{{ flow_collector_lan_console_container_tls_dir }}/server.crt"
+        keyFile: "{{ flow_collector_lan_console_container_tls_dir }}/server.key"
+
+http:
+  routers:
+    akvorado-console-lan:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - lan
+      service: akvorado-console
+      priority: 100
+      middlewares:
+        - console-lan-auth
+        - console-lan-identity
+      tls: {}
+
+  services:
+    akvorado-console:
+      loadBalancer:
+        servers:
+          - url: "http://akvorado-console:8080"
+
+  middlewares:
+    # The compression of the responses.
+    #
+    # The upstream entry points name the middleware `compress@docker`,
+    # which the Docker provider defines through the labels of the
+    # containers. A router of the **file** provider cannot reference a
+    # middleware of another provider, and the entry point of the LAN names
+    # no default middleware at all. The middleware is therefore declared
+    # here, with the same configuration as the upstream one.
+    console-lan-compress:
+      compress:
+        defaultEncoding: gzip
+        encodings:
+          - gzip
+          - br
+          - zstd
+
+    # The authentication of the console. The credentials are read from the
+    # htpasswd file that the deployment installs, and the file is mounted
+    # into the container read-only.
+    #
+    # `removeHeader` deletes the `Authorization` header before the request
+    # reaches the backend, so that the credential of the client never
+    # travels past the proxy.
+    console-lan-auth:
+      basicAuth:
+        usersFile: "{{ flow_collector_lan_console_container_users_file }}"
+        removeHeader: true
+        realm: "{{ flow_collector_lan_console_realm }}"
+        headerField: "Remote-User"
+
+    # The identity of the request.
+    #
+    # The client may send any identity header. The middleware removes the
+    # ones that the console of Akvorado reads and that the BasicAuth
+    # middleware does **not** write.
+    #
+    # The identity header itself, `Remote-User`, is **not** listed here.
+    # The BasicAuth middleware deletes the value of the client and writes
+    # the authenticated username into it, and it does the two in **one**
+    # operation. A middleware that wrote the header again would therefore
+    # either erase the authenticated identity or replace it with a
+    # constant, and the console would see the constant instead of the
+    # name of the operator.
+    #
+    # The `customRequestHeaders` of the headers middleware **overwrites**
+    # the header, and it does not append to it, and a header whose value is
+    # empty is removed from the request.
+    console-lan-identity:
+      headers:
+        customRequestHeaders:
+          # Traefik v3 has a single map of the request headers. A header
+          # whose value is **empty** is removed from the request, and a
+          # header whose value is not empty **overwrites** the value that
+          # the client sent.
+          Remote-Name: ""
+          Remote-Email: ""
+          X-Logout-URL: ""
+          X-Avatar-URL: ""

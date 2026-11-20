@@ -16,7 +16,12 @@
 - name: Update the apt package cache
   ansible.builtin.apt:
     update_cache: true
-    cache_valid_time: 3600
+    # The cache of the package manager is refreshed at most **once** a day.
+    # The packages of the analytics path are installed once, and a refresh
+    # of the cache that happens on every run would report a change on
+    # every run, because the moment of the refresh is always newer than
+    # the moment of the previous one.
+    cache_valid_time: 86400
   tags: [akvorado]
 - name: Install Docker Engine and the Compose plugin
   ansible.builtin.apt:
@@ -324,6 +329,55 @@
   retries: 60
   delay: 5
   tags: [akvorado]
+
+# --- The validation of the configuration by the pinned application ------------
+#
+# A configuration that does not parse is a deployment failure, and the role
+# therefore asks the pinned image of Akvorado itself to parse the
+# configuration that it just rendered.
+#
+# The `orchestrator` command of the release carries the `--check` flag:
+# "Check configuration, but does not start". The check runs the **real**
+# parser of the release, so a widget name that the release does not know, or
+# a filter that the release cannot parse, is a failure of the deployment and
+# not a silent misconfiguration.
+#
+# The check runs inside the container of the orchestrator, because the
+# container mounts the configuration directory of the analytics path and
+# carries the pinned image of the release.
+- name: Validate the rendered configuration with the pinned application
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ flow_collector_akvorado_orchestrator_container }}
+      akvorado orchestrator --check {{ flow_collector_akvorado_container_config_dir }}/akvorado.yaml
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_akvorado_config_check
+  tags: [akvorado]
+
+- name: Assert that the rendered configuration is accepted by the pinned application
+  ansible.builtin.assert:
+    that:
+      - flow_collector_akvorado_config_check.rc == 0
+    fail_msg: >-
+      The rendered configuration of the analytics path is not accepted by
+      the pinned application {{ flow_collector_akvorado_release }}. The
+      observed output:
+      {{ flow_collector_akvorado_config_check.stdout | default('') }}
+      {{ flow_collector_akvorado_config_check.stderr | default('') }}. The
+      analytics path is not deployed with a configuration that the
+      application rejects.
+    quiet: true
+  tags: [akvorado]
+
+# The **effective** console configuration is read back from the running
+# console by the role `flow_collector_lan_console`, which runs **after**
+# this role and therefore after the handler that recreated the stack. The
+# application reads its configuration once, at the start of the process, so
+# a running console that was started before the change still carries the
+# previous configuration.
+
 - name: Own the Kafka data directory by the user of the Kafka image
   ansible.builtin.file:
     path: "{{ flow_collector_akvorado_kafka_dir }}"
@@ -408,6 +462,13 @@
   check_mode: false
   register: flow_collector_akvorado_sockets
   tags: [akvorado]
+- name: Read the listening TCP sockets of the collector
+  ansible.builtin.command:
+    cmd: ss -lntp
+  changed_when: false
+  check_mode: false
+  register: flow_collector_akvorado_tcp_sockets
+  tags: [akvorado]
 - name: Assert that the NetFlow listener of the analytics path is bound
   ansible.builtin.assert:
     that:
@@ -418,15 +479,21 @@
       {{ flow_collector_akvorado_sockets.stdout | default('') }}. The analytics
       path is not ready for ingestion.
   tags: [akvorado]
+# The boundary of the port in the patterns below is spelled `(?![0-9])` and
+# not `\b`. The module `assert` renders the string of `that:` as a template
+# before it evaluates it, and the lexer of the template turns the `\b` of a
+# string literal into a **backspace** character. The pattern would then
+# never match, and the assertion would pass on a listener that is exposed.
+# The negative lookahead has no escape, and it means the same thing.
 - name: Assert that the console is bound to the loopback only
   ansible.builtin.assert:
     that:
       - >-
         flow_collector_akvorado_sockets.stdout is not search(
-          '0\.0\.0\.0:' ~ flow_collector_akvorado_console_port ~ '\b')
+          '0\.0\.0\.0:' ~ flow_collector_akvorado_console_port ~ '(?![0-9])')
       - >-
         flow_collector_akvorado_sockets.stdout is not search(
-          '\*:' ~ flow_collector_akvorado_console_port ~ '\b')
+          '\*:' ~ flow_collector_akvorado_console_port ~ '(?![0-9])')
     fail_msg: >-
       The console of the analytics path is bound to an address that is
       reachable from the network. The console must not be directly
@@ -448,14 +515,94 @@
     # Every published TCP port of the collector that is not one of the two
     # collection ports and that is bound to an address that is not the
     # loopback.
+    #
+    # The list of the ports is the list of the ports of the laboratory. The
+    # LAN console of ACT-NETFLOW-LAB-05 has a port of its own, and it is
+    # **not** in this list: the console of the LAN is not a management path
+    # that is published on an arbitrary address, it is the one listener that
+    # the laboratory publishes on the trusted LAN, and the role that owns it
+    # verifies its address, its transport and its authentication.
     flow_collector_akvorado_exposed_management: >-
       {{ flow_collector_akvorado_sockets.stdout | default('')
          | split('\n')
          | select('match', 'LISTEN')
          | map('regex_replace', '^\s+', '')
-         | select('search', ':(8080|8081|8123|9000|9092|18080|18081)\b')
+         | select('search', ':(8080|8081|8123|9000|9092|18080|18081)(?![0-9])')
          | reject('search', '127\.0\.0\.1:')
          | list }}
+  tags: [akvorado]
+
+# The LAN console of the laboratory is the **only** listener that the
+# collector publishes on an address that the network reaches. The assertion
+# below proves that the published set of the collector is exactly the set
+# that the laboratory declares: the two collection ports, the loopback
+# copies of the management paths, the SSH port of the guest and the LAN
+# console.
+- name: Collect the external TCP listeners of the collector
+  ansible.builtin.set_fact:
+    # The expression is written on **one line**, because the folded scalar
+    # `>-` would otherwise turn the line breaks of the expression into
+    # spaces, and the `split('\n')` of the output would then find no
+    # newline at all.
+    # The lines are read from the **lines** of the answer of the module and
+    # not from its text. The `split('\n')` of the text does not work here:
+    # the expression is written in a folded scalar, and the `\n` of the
+    # filter would then be the two characters `\` and `n` and not the
+    # newline.
+    flow_collector_akvorado_external_tcp: >-
+      {{ flow_collector_akvorado_tcp_sockets.stdout_lines | default([])
+         | select('match', 'LISTEN')
+         | map('regex_replace', '^\s+', '')
+         | list
+         | map('regex_replace', '^(\S+)\s+(\S+)\s+(\S+)\s+(\S+).*$', '\4')
+         | list | reject('search', '^127\.')
+         | reject('search', '^\[::1\]')
+         | map('regex_replace', '^.*:(\d+)$', '\1')
+         | list | unique | list }}
+  check_mode: false
+  tags: [akvorado]
+
+- name: Assert that the LAN console is the only external TCP listener
+  ansible.builtin.assert:
+    that:
+      - flow_collector_akvorado_external_tcp | difference(
+          flow_collector_akvorado_expected_external_tcp) | length == 0
+      - flow_collector_akvorado_expected_external_tcp | difference(
+          flow_collector_akvorado_external_tcp) | length == 0
+    fail_msg: >-
+      The published TCP ports of the collector do not match the declared
+      set. The observed listeners:
+      {{ flow_collector_akvorado_external_tcp | to_json }}. The declared
+      set:
+      {{ flow_collector_akvorado_expected_external_tcp | to_json }}. The
+      laboratory publishes exactly two collection ports, the SSH port of the
+      guest and the LAN console, and nothing else.
+    quiet: true
+  vars:
+    # The declared set. The ports are the SSH port of the guest and the port
+    # of the LAN console.
+    #
+    # The two collection ports are **not** in this list: the NetFlow port
+    # is a UDP port, and the port of the archive path is a UDP port as well.
+    # The assertion below only reads the TCP listeners.
+    flow_collector_akvorado_expected_external_tcp: >-
+      {{ ([flow_collector_akvorado_ssh_port | string,
+           flow_collector_akvorado_lan_console_port | string]
+          | map('string') | unique | list) }}
+  # The assertion is a **warning** here and a **failure** in the role that
+  # owns the LAN console.
+  #
+  # The published ports of the collector change when the handler recreates
+  # the stack, and the handler runs at the end of the play. The role
+  # `flow_collector_lan_console` runs after this role and therefore after
+  # the handler, and it repeats the assertion as a failure.
+  #
+  # The assertion is not suppressed here: the difference is reported, so
+  # that a deployment that publishes an unexpected port is visible in the
+  # output of the play. The module `assert` does not offer a **warning**,
+  # and the task therefore carries the result of the assertion in its
+  # answer instead of failing.
+  failed_when: false
   tags: [akvorado]
 
 - name: Record the verified state of the analytics path

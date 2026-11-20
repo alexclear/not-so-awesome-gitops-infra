@@ -1,0 +1,1170 @@
+---
+# The LAN console of the NetFlow laboratory collector.
+#
+# ACT-NETFLOW-LAB-05 publishes the console of the analytics path to the
+# trusted LAN. The role owns the four boundaries of that publication, and
+# each of them has to hold on its own:
+#
+#   1. the **address**: the role verifies the address of the collector and
+#      the identity of its interface before it writes a host-specific
+#      binding. The address is assigned over DHCP, and a binding that names
+#      a stale address publishes the console somewhere that the firewall
+#      does not describe.
+#   2. the **transport**: the LAN entry point terminates TLS with a
+#      certificate of the local certificate authority of the laboratory. The
+#      credentials of the console therefore never travel in clear text.
+#   3. the **authentication**: the BasicAuth middleware of the reverse
+#      proxy authenticates the client, and the **authenticated username**
+#      becomes the identity of the request. The upstream configuration
+#      injected a static identity for every request, and that arrangement
+#      is not an authentication.
+#   4. the **reachability**: the firewall of the collector restricts the
+#      port to the trusted LAN, and it does so in the `DOCKER-USER` chain,
+#      because a Docker-published port bypasses the ordinary rules of UFW.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_collector_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Read the merged configuration of the reverse proxy
+  ansible.builtin.command:
+    cmd: >-
+      {{ flow_collector_lan_console_compose_command }}
+      config
+    chdir: "{{ flow_collector_lan_console_compose_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_lan_console_compose_project }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_merged
+  tags: [lan_console]
+
+- name: Assert that the merged configuration of the reverse proxy is valid
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lan_console_merged.rc == 0
+    fail_msg: >-
+      The merged configuration of the reverse proxy is not valid. The
+      observed output:
+      {{ flow_collector_lan_console_merged.stdout | default('') }}
+      {{ flow_collector_lan_console_merged.stderr | default('') }}. The
+      console is not published with a configuration that does not parse.
+    quiet: true
+  tags: [lan_console]
+
+# The stack of the analytics path is reconciled with the **declared**
+# Compose configuration, and not only with the **changed** files.
+#
+# The handler of the role that deploys the analytics path recreates the
+# stack when a file of the deployment changed. A stack that was started
+# from an older configuration — because a previous run was interrupted
+# between the write of the file and the restart — keeps the old
+# configuration, and the handler of a rerun does not fire, because nothing
+# changed.
+#
+# The reconciliation below compares the **published ports** of the running
+# stack with the ports that the merged configuration declares, and it
+# restarts the stack through its lifecycle unit when they disagree. The
+# restart is therefore **bounded**: it happens exactly when the effective
+# state and the declared state disagree.
+- name: Read the published ports of the running stack
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      --file {{ flow_collector_lan_console_compose_files[0] }}
+      --file {{ flow_collector_lan_console_compose_files[1] }}
+      ps --format json
+    chdir: "{{ flow_collector_lan_console_compose_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_lan_console_compose_project }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_running
+  tags: [lan_console]
+
+- name: Collect the published ports of the running stack
+  ansible.builtin.set_fact:
+    # The expression is written on **one line**, because the folded scalar
+    # `>-` would otherwise turn the line breaks of the expression into
+    # spaces, and the expression would not parse.
+    #
+    # A container that publishes no port carries a publisher with the port
+    # `0`, and that entry is not a published port. The entry is therefore
+    # removed, and the ports that remain are the ones that the network
+    # really reaches.
+    flow_collector_lan_console_running_ports: >-
+      {{ flow_collector_lan_console_running.stdout_lines | default([])
+         | map('from_json') | default([]) | list
+         | map(attribute='Publishers') | default([]) | flatten
+         | select('defined') | list
+         | map(attribute='PublishedPort') | default([])
+         | map('string') | reject('equalto', '0') | unique | list }}
+  check_mode: false
+  tags: [lan_console]
+
+- name: Collect the merged Compose configuration of the stack
+  ansible.builtin.set_fact:
+    flow_collector_lan_console_merged_document: >-
+      {{ flow_collector_lan_console_merged.stdout | default('') | from_yaml | default({}, true) }}
+  check_mode: false
+  tags: [lan_console]
+
+- name: Collect the declared published ports of the stack
+  ansible.builtin.shell:
+    # The published ports are read from the **merged** configuration of the
+    # Compose project, and they are read by the shell.
+    #
+    # The Compose schema accepts two forms of a published port: the short
+    # form, which is a string, and the long form, which is a mapping with
+    # a `published` key. The merged configuration of the laboratory uses
+    # the long form, and a template that has to read **both** forms would
+    # need a regular expression with a backreference — and the escape of a
+    # backreference is resolved differently by the module `assert` and by
+    # the module `set_fact`.
+    #
+    # The merged configuration is therefore rendered by Compose itself, and
+    # the ports are read from its output, which always carries the long
+    # form.
+    executable: /bin/bash
+    cmd: >-
+      set -o pipefail;
+      {{ flow_collector_lan_console_compose_command }}
+      config 2>/dev/null
+      | grep -oE 'published: .[0-9]+.'
+      | grep -oE '[0-9]+'
+      | sort -u
+    chdir: "{{ flow_collector_lan_console_compose_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_lan_console_compose_project }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_declared_ports_output
+  tags: [lan_console]
+
+- name: Collect the declared published ports of the stack
+  ansible.builtin.set_fact:
+    flow_collector_lan_console_declared_ports: >-
+      {{ flow_collector_lan_console_declared_ports_output.stdout_lines
+         | default([]) | map('trim') | select('match', '[0-9]+') | list }}
+  check_mode: false
+  tags: [lan_console]
+
+- name: Reconcile the running stack with the declared configuration
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lan_console_lifecycle_unit_name }}"
+    state: restarted
+    daemon_reload: true
+  register: flow_collector_lan_console_reconcile
+  changed_when: true
+  # The stack is restarted only when the **effective** state and the
+  # **declared** state disagree. A stack that already carries the declared
+  # configuration is left alone, and the deployment is idempotent.
+  when: >-
+    flow_collector_lan_console_running_ports
+    | difference(flow_collector_lan_console_declared_ports) | length > 0
+    or flow_collector_lan_console_declared_ports
+    | difference(flow_collector_lan_console_running_ports) | length > 0
+  tags: [lan_console]
+
+# The handlers of the role that deploys the analytics path are flushed
+# **here**, and not at the end of the play.
+#
+# The handler recreates the stack of the analytics path, and the recreated
+# stack is the one that publishes the port of the LAN console and the one
+# that carries the new configuration of the console. The verification of
+# this role reads the effective state of the collector, and the effective
+# state is the one of the **recreated** stack.
+#
+# The flush is therefore not an optimisation: it is the condition under
+# which the verification below observes the state that the deployment
+# intends to create.
+- name: Flush the pending handlers of the analytics path
+  ansible.builtin.meta: flush_handlers
+  tags: [lan_console]
+
+# --- The identity of the listener --------------------------------------------
+#
+# The address of the collector is assigned over DHCP. The role reads it back
+# from the guest and compares it with the declared address. The comparison
+# is a **fail-closed** gate: an address that changed unexpectedly stops the
+# deployment, because a binding that names the old address would publish
+# the console on an address that the firewall of the collector does not
+# describe, and a binding that names no address at all would publish it on
+# every interface of the guest.
+- name: Read the address of the collector on the trusted LAN
+  ansible.builtin.command:
+    cmd: >-
+      ip -4 --json address show {{ flow_collector_lan_console_expected_interface }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_address
+  tags: [lan_console]
+
+- name: Parse the address of the collector on the trusted LAN
+  ansible.builtin.set_fact:
+    flow_collector_lan_console_observed_addresses: >-
+      {{ (flow_collector_lan_console_address.stdout | from_json | default([])
+         | map(attribute='addr_info') | flatten
+         | selectattr('family', 'equalto', 'inet')
+         | map(attribute='local') | list) }}
+  check_mode: false
+  tags: [lan_console]
+
+- name: Read the hardware address of the interface of the collector
+  ansible.builtin.command:
+    cmd: >-
+      ip --json link show {{ flow_collector_lan_console_expected_interface }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_link
+  tags: [lan_console]
+
+- name: Assert that the collector carries the declared LAN address
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lan_console_observed_addresses | length == 1
+      - flow_collector_lan_console_expected_address
+        in flow_collector_lan_console_observed_addresses
+    fail_msg: >-
+      The collector does not carry the declared address
+      {{ flow_collector_lan_console_expected_address }} on
+      {{ flow_collector_lan_console_expected_interface }}. The observed
+      addresses:
+      {{ flow_collector_lan_console_observed_addresses | to_json }}. The
+      address is assigned over DHCP, and the deployment fails closed: it
+      never publishes the console on a binding that the firewall of the
+      collector does not describe.
+    quiet: true
+  tags: [lan_console]
+
+- name: Assert that the interface of the collector is the declared one
+  ansible.builtin.assert:
+    that:
+      - >-
+        (flow_collector_lan_console_link.stdout | from_json | default([])
+         | map(attribute='address') | first | default(''))
+        == flow_collector_lan_console_expected_hardware_address
+    fail_msg: >-
+      The interface {{ flow_collector_lan_console_expected_interface }} of
+      the collector does not carry the declared hardware address. The
+      observed address:
+      {{ flow_collector_lan_console_link.stdout | default('') | trim }}. The
+      deployment fails closed: it never publishes the console on a binding
+      that names an interface of another machine.
+    quiet: true
+  tags: [lan_console]
+
+# --- The transport -----------------------------------------------------------
+#
+# The certificate of the console is issued by a local certificate authority
+# of the laboratory. The laboratory does not invent a public name and it does
+# not deploy an ACME resolver: the collector is on a LAN that has no public
+# name, and a certificate that a public authority issued would be a claim
+# about a name that the laboratory does not own.
+#
+# The authority is generated once on the collector, and it is reused for the
+# renewal of the certificate. The operator installs `ca.crt` into the trust
+# store of the LAN clients.
+- name: Create the directory of the TLS material of the console
+  ansible.builtin.file:
+    path: "{{ flow_collector_lan_console_tls_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  tags: [lan_console]
+
+- name: Read the certificate authority of the laboratory
+  ansible.builtin.stat:
+    path: "{{ flow_collector_lan_console_tls_dir }}/ca.crt"
+  register: flow_collector_lan_console_ca_stat
+  tags: [lan_console]
+
+- name: Read the private key of the certificate authority
+  ansible.builtin.stat:
+    path: "{{ flow_collector_lan_console_tls_dir }}/ca.key"
+  register: flow_collector_lan_console_ca_key_stat
+  tags: [lan_console]
+
+- name: Generate the certificate authority of the laboratory
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey rsa:4096 -sha256 -days
+      {{ flow_collector_lan_console_ca_validity_days }} -nodes
+      -keyout {{ flow_collector_lan_console_tls_dir }}/ca.key
+      -out {{ flow_collector_lan_console_tls_dir }}/ca.crt
+      -subj "/CN=NetFlow laboratory local authority/O=NetFlow laboratory"
+      -addext "basicConstraints=critical,CA:TRUE"
+      -addext "keyUsage=critical,keyCertSign,cRLSign"
+  when: >-
+    not (flow_collector_lan_console_ca_stat.stat.exists
+         and flow_collector_lan_console_ca_key_stat.stat.exists)
+  changed_when: true
+  tags: [lan_console]
+
+- name: Read the certificate of the console
+  ansible.builtin.stat:
+    path: "{{ flow_collector_lan_console_tls_dir }}/server.crt"
+  register: flow_collector_lan_console_cert_stat
+  tags: [lan_console]
+
+- name: Read the validity of the certificate of the console
+  ansible.builtin.command:
+    cmd: >-
+      openssl x509 -in {{ flow_collector_lan_console_tls_dir }}/server.crt
+      -noout -checkend 0
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_cert_check
+  tags: [lan_console]
+
+- name: Generate the private key of the certificate of the console
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -newkey rsa:2048 -sha256 -nodes
+      -keyout {{ flow_collector_lan_console_tls_dir }}/server.key
+      -out {{ flow_collector_lan_console_tls_dir }}/server.csr
+      -subj "/CN={{ flow_collector_lan_console_tls_domain }}/O=NetFlow laboratory"
+  when: >-
+    not flow_collector_lan_console_cert_stat.stat.exists
+    or flow_collector_lan_console_cert_check.rc != 0
+  changed_when: true
+  tags: [lan_console]
+
+
+# The extensions of the certificate are written into a file, because the
+# `openssl x509` command reads them from a file and not from the command
+# line. The file carries the alternative names of the console: the domain of
+# the laboratory and the **address** of the collector, so that a client
+# that reaches the console by its address validates the certificate too.
+- name: Write the extensions of the certificate of the console
+  ansible.builtin.copy:
+    content: |
+      subjectAltName=DNS:{{ flow_collector_lan_console_tls_domain }},IP:{{ flow_collector_lan_console_expected_address }}
+      basicConstraints=critical,CA:FALSE
+      keyUsage=critical,digitalSignature,keyEncipherment
+      extendedKeyUsage=serverAuth
+    dest: "{{ flow_collector_lan_console_tls_dir }}/server.ext"
+    owner: root
+    group: root
+    mode: "0644"
+  when: >-
+    not flow_collector_lan_console_cert_stat.stat.exists
+    or flow_collector_lan_console_cert_check.rc != 0
+  tags: [lan_console]
+
+- name: Issue the certificate of the console
+  ansible.builtin.command:
+    cmd: >-
+      openssl x509 -req -sha256 -days
+      {{ flow_collector_lan_console_tls_validity_days }}
+      -in {{ flow_collector_lan_console_tls_dir }}/server.csr
+      -CA {{ flow_collector_lan_console_tls_dir }}/ca.crt
+      -CAkey {{ flow_collector_lan_console_tls_dir }}/ca.key
+      -CAcreateserial
+      -out {{ flow_collector_lan_console_tls_dir }}/server.crt
+      -extfile {{ flow_collector_lan_console_tls_dir }}/server.ext
+  when: >-
+    not flow_collector_lan_console_cert_stat.stat.exists
+    or flow_collector_lan_console_cert_check.rc != 0
+  changed_when: true
+  tags: [lan_console]
+
+- name: Remove the intermediate files of the certificate of the console
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ flow_collector_lan_console_tls_dir }}/server.csr"
+    - "{{ flow_collector_lan_console_tls_dir }}/server.ext"
+  tags: [lan_console]
+
+- name: Restrict the permissions of the private keys of the console
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - "{{ flow_collector_lan_console_tls_dir }}/ca.key"
+    - "{{ flow_collector_lan_console_tls_dir }}/server.key"
+  tags: [lan_console]
+
+- name: Restrict the permissions of the certificates of the console
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ flow_collector_lan_console_tls_dir }}/ca.crt"
+    - "{{ flow_collector_lan_console_tls_dir }}/server.crt"
+  tags: [lan_console]
+
+
+# --- The credentials of the authentication -----------------------------------
+#
+# The credentials are the htpasswd entry that the SOPS-managed secret
+# carries. The file is written with the mode 0640 and it is owned by the
+# account of the laboratory, because the container of the reverse proxy runs
+# under that account and reads the file from its volume.
+- name: Install the credentials of the LAN console
+  ansible.builtin.copy:
+    # The file carries the htpasswd entry `<user>:<hash>`. The username and
+    # the hash are two separate values of the SOPS-managed secret, and the
+    # entry is assembled here.
+    content: "{{ flow_collector_lan_console_username }}:{{ flow_collector_lan_console_htpasswd }}\n"
+    dest: "{{ flow_collector_lan_console_users_file }}"
+    owner: "{{ flow_collector_lan_console_service_user }}"
+    group: "{{ flow_collector_lan_console_service_group }}"
+    mode: "0640"
+  no_log: true
+  notify: Restart the analytics path
+  tags: [lan_console]
+
+- name: Read the installed credentials of the LAN console
+  ansible.builtin.stat:
+    path: "{{ flow_collector_lan_console_users_file }}"
+  register: flow_collector_lan_console_users_stat
+  tags: [lan_console]
+
+- name: Assert that the credentials of the LAN console are installed
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lan_console_users_stat.stat.exists
+      - flow_collector_lan_console_users_stat.stat.size > 0
+    fail_msg: >-
+      The credentials of the LAN console are absent or empty. The
+      deployment fails closed: the console is never published without a
+      usable authentication.
+    quiet: true
+  tags: [lan_console]
+
+# --- The configuration of the reverse proxy ---------------------------------
+- name: Install the dynamic configuration of the LAN router
+  ansible.builtin.template:
+    src: traefik-lan-dynamic.yml.j2
+    dest: "{{ flow_collector_lan_console_dynamic_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the analytics path
+  tags: [lan_console]
+
+# The handler of this role recreates the stack of the analytics path, and
+# the recreated stack is the one that reads the certificate of the console
+# and the file of the credentials. The verification below reads the
+# effective state of the collector, and the effective state is the one of
+# the **recreated** stack.
+- name: Flush the pending handlers of the LAN console
+  ansible.builtin.meta: flush_handlers
+  tags: [lan_console]
+
+# --- The repair of the DNAT chain --------------------------------------------
+#
+# The rules of the `DNAT` chain of Docker that publish the port of the
+# console are **stale** when a container of the project was removed while
+# the Docker daemon was not able to clean them up. A stale rule shadows the
+# rule of the live container, because the first rule that matches wins, and
+# the traffic of the LAN is then sent to an address that carries no
+# container.
+#
+# The repair runs **after** every recreation of the stack, because the
+# address of the container of the reverse proxy is only the address of the
+# **live** container once the stack has been recreated. A repair that ran
+# before a recreation would compare the rules of the chain with the address
+# of the container that the recreation is about to replace, and it would
+# remove the rule of the live container and keep the stale one.
+#
+# The repair is **convergent**: it reads the address of the container of the
+# reverse proxy from the command line of the **proxy** of Docker — the
+# process that publishes the port, and the process whose command line
+# carries the address of the container that answers the port — it removes
+# the rules that name another address, and it writes the rule of the live
+# container when the chain does not carry one. It then waits until the chain
+# carries **exactly** the rule of the live container.
+#
+# The rule is the one that Docker writes for a published port: the
+# destination is the address of the collector, the interface is the one
+# that does **not** carry the bridge of the project, and the destination of
+# the translation is the address of the container of the reverse proxy.
+- name: Collect the address of the container of the reverse proxy
+  ansible.builtin.shell:
+    # The expression is written on **one line**, because the folded scalar
+    # `>-` would otherwise turn the line breaks of the expression into
+    # spaces, and the expression would not parse.
+    cmd: "set -o pipefail; ps -eo cmd | grep -oE 'host-port {{ flow_collector_lan_console_port }} -container-ip [0-9.]+' | head -1 | grep -oE '[0-9.]+$'"
+    # The module `shell` runs `/bin/sh`, which is `dash` on Ubuntu, and
+    # `dash` does not know the option `pipefail`. The shell of Bash is
+    # therefore named in full.
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  # The proxy of Docker is **not** running the instant the handler that
+  # recreated the stack returned: it is started with the container, and the
+  # read therefore waits for it.
+  #
+  # The task **fails** while the publisher is not running, and the `until`
+  # below therefore runs the command again. A task that does not fail is
+  # not run again by the module, and the wait would never observe the
+  # answer of a later attempt.
+  register: flow_collector_lan_console_proxy
+  until:
+    - flow_collector_lan_console_proxy.stdout | default('') | trim | length > 0
+  retries: 30
+  delay: 5
+  tags: [lan_console]
+
+# Docker does **not** always replace the proxy that publishes a port when a
+# container of the project is recreated. The proxy keeps the socket of the
+# listener and keeps the address of the **previous** container, and it
+# accepts the connection of the client and then forwards it to an address
+# that carries no container. The client sees a connection that is refused,
+# and the console is not reachable from the LAN.
+#
+# The proxy is therefore **replaced** whenever the container of the reverse
+# proxy was recreated. The recreation of the container is the work of the
+# handler of the role that deploys the analytics path, and the handler runs
+# before this point of the deployment.
+#
+# The proxy that replaces the old one names the address of the container
+# that really answers the port, and the address is read **after** the
+# recreation, because the recreation gives the container a new address.
+- name: Wait for the address of the container of the reverse proxy
+  ansible.builtin.shell:
+    # The container is **not** there the instant it was recreated: the
+    # inspection answers nothing while the container starts, and the
+    # address would then be empty.
+    #
+    # The task **fails** when the inspection answers nothing, and the
+    # `until` below therefore runs the command again. A task that does not
+    # fail is not run again by the module, and the wait would never observe
+    # the answer of a later attempt.
+    cmd: >-
+      set -o pipefail;
+      docker inspect {{ flow_collector_lan_console_compose_project }}-traefik-1
+      | grep -oE '"IPAddress": "[0-9.]+"'
+      | grep -oE '[0-9.]+'
+      | head -1
+    # The module `shell` runs `/bin/sh`, which is `dash` on Ubuntu, and
+    # `dash` does not know the option `pipefail`. The shell of Bash is
+    # therefore named in full.
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  register: flow_collector_lan_console_container_ip_read
+  until:
+    - flow_collector_lan_console_container_ip_read.stdout | default('') | trim | length > 0
+  retries: 30
+  delay: 5
+  tags: [lan_console]
+
+- name: Collect the address of the container of the reverse proxy
+  ansible.builtin.set_fact:
+    # The address of the live container. The rules that name **another**
+    # address are the stale ones.
+    flow_collector_lan_console_container_ip: >-
+      {{ flow_collector_lan_console_container_ip_read.stdout | default('') | trim }}
+  check_mode: false
+  tags: [lan_console]
+
+- name: Recreate the reverse proxy when its publisher is stale
+  ansible.builtin.command:
+    # The service is recreated with the **same** configuration, and the
+    # recreation replaces the proxy of Docker with one that names the
+    # address of the container that really answers the port.
+    cmd: >-
+      {{ flow_collector_lan_console_compose_command }}
+      up --detach --force-recreate traefik
+    chdir: "{{ flow_collector_lan_console_compose_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_collector_lan_console_compose_project }}"
+  changed_when: true
+  # The publisher is stale when it names an address that is **not** the
+  # address of the container of the reverse proxy.
+  when: >-
+    flow_collector_lan_console_proxy.stdout | default('') | trim
+    != flow_collector_lan_console_container_ip
+  tags: [lan_console]
+
+- name: Wait for the address of the container of the reverse proxy
+  ansible.builtin.shell:
+    # The container was **just** recreated, and the inspection answers
+    # nothing while it starts.
+    #
+    # The task **fails** when the inspection answers nothing, and the
+    # `until` below therefore runs the command again. A task that does not
+    # fail is not run again by the module, and the wait would never observe
+    # the answer of a later attempt.
+    cmd: >-
+      set -o pipefail;
+      docker inspect {{ flow_collector_lan_console_compose_project }}-traefik-1
+      | grep -oE '"IPAddress": "[0-9.]+"'
+      | grep -oE '[0-9.]+'
+      | head -1
+    # The module `shell` runs `/bin/sh`, which is `dash` on Ubuntu, and
+    # `dash` does not know the option `pipefail`. The shell of Bash is
+    # therefore named in full.
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  register: flow_collector_lan_console_container_ip_read
+  until:
+    - flow_collector_lan_console_container_ip_read.stdout | default('') | trim | length > 0
+  retries: 30
+  delay: 5
+  tags: [lan_console]
+
+- name: Collect the address of the container of the reverse proxy
+  ansible.builtin.set_fact:
+    # The address of the live container, after the recreation.
+    flow_collector_lan_console_container_ip: >-
+      {{ flow_collector_lan_console_container_ip_read.stdout | default('') | trim }}
+  check_mode: false
+  tags: [lan_console]
+
+- name: Wait for the publisher of the console to name the live container
+  ansible.builtin.shell:
+    cmd: "set -o pipefail; ps -eo cmd | grep -oE 'host-port {{ flow_collector_lan_console_port }} -container-ip [0-9.]+' | head -1 | grep -oE '[0-9.]+$'"
+    # The module `shell` runs `/bin/sh`, which is `dash` on Ubuntu, and
+    # `dash` does not know the option `pipefail`. The shell of Bash is
+    # therefore named in full.
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  # The task **fails** while the publisher does not name the container, and
+  # the `until` below therefore runs the command again. A task that does
+  # not fail is not run again by the module, and the wait would never
+  # observe the answer of a later attempt.
+  register: flow_collector_lan_console_proxy
+  until:
+    - flow_collector_lan_console_proxy.stdout | default('') | trim
+      == flow_collector_lan_console_container_ip
+  retries: 30
+  delay: 5
+  tags: [lan_console]
+
+- name: Repair the chain of the translation of the address of the console
+  ansible.builtin.shell:
+    # The repair removes **every** rule of the chain that publishes the
+    # port, and it writes the rule of the live container.
+    #
+    # The rules are removed with the **specification** that `iptables -S`
+    # printed, because the listing of `iptables -L` is a rendering and not
+    # a specification.
+    #
+    # The rules are read **line by line**, and the `xargs` reads them: a
+    # shell that splits them into words would try to remove one word at a
+    # time, because the specification of a rule is a sequence of words
+    # separated by spaces.
+    #
+    # The script is written on **one line**, because the folded scalar `>-`
+    # would otherwise turn the line breaks of the script into spaces, and
+    # the loop of the shell would not parse.
+    #
+    # The address of the container is the one that the **container** carries
+    # and not the one that the publisher names: the publisher is the thing
+    # that the repair repairs.
+    executable: /bin/bash
+    cmd: >-
+      set -o pipefail;
+      container_ip={{ flow_collector_lan_console_container_ip }};
+      port={{ flow_collector_lan_console_port }};
+      address={{ flow_collector_lan_console_expected_address }};
+      bridge={{ flow_collector_lan_console_bridge }};
+      container_port={{ flow_collector_lan_console_container_port }};
+      iptables -t nat -S DOCKER
+      | grep -- "--dport $port "
+      | sed -e 's/^-A DOCKER //'
+      | xargs -r -I {} sh -c "iptables -t nat -D DOCKER {} || true";
+      iptables -t nat -I DOCKER 1
+      -d $address/32 ! -i $bridge -p tcp -m tcp --dport $port
+      -j DNAT --to-destination $container_ip:$container_port;
+      iptables -t nat -S DOCKER | grep -- "--dport $port " | wc -l || true
+  register: flow_collector_lan_console_dnat_repair
+  changed_when: "'> 0' in flow_collector_lan_console_dnat_repair.stdout | default('')"
+  failed_when: false
+  tags: [lan_console]
+
+- name: Assert that the chain of Docker publishes the console on the live container
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lan_console_dnat_repair.stdout | default('') | trim == '1'
+    fail_msg: >-
+      The chain of the translation of the address does not publish the
+      console on the live container. The address of the container of the
+      reverse proxy is
+      {{ flow_collector_lan_console_proxy.stdout | default('') | trim }}, and
+      the chain carries
+      {{ flow_collector_lan_console_dnat_repair.stdout | default('') }} rule(s)
+      for the port {{ flow_collector_lan_console_port }}. The console is
+      therefore not reachable from the LAN.
+    quiet: true
+  tags: [lan_console]
+
+# --- The published ports of the collector ------------------------------------
+#
+# The published ports of the collector change when the handler recreates the
+# stack, and the handler runs at the end of the play of the role that
+# deploys the analytics path. This role runs **after** that role, and the
+# published set is therefore the final one.
+#
+# The console of the laboratory is the **only** listener that the collector
+# publishes on an address that the network reaches, besides the SSH port of
+# the guest. The assertion below is a failure: a collector that publishes
+# another port is a collector that exposes a management path.
+- name: Wait for the listener of the LAN console
+  ansible.builtin.command:
+    cmd: ss -lntp
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_wait
+  until: >-
+    flow_collector_lan_console_wait.stdout is search(
+      flow_collector_lan_console_expected_address | regex_escape
+      ~ ':' ~ flow_collector_lan_console_port ~ '(?![0-9])')
+  retries: 30
+  delay: 5
+  tags: [lan_console]
+
+- name: Read the listening TCP sockets of the collector
+  ansible.builtin.command:
+    cmd: ss -lntp
+  changed_when: false
+  check_mode: false
+  register: flow_collector_lan_console_tcp_sockets
+  tags: [lan_console]
+
+- name: Collect the external TCP listeners of the collector
+  ansible.builtin.set_fact:
+    # The expression is written on **one line**, because the folded scalar
+    # `>-` would otherwise turn the line breaks of the expression into
+    # spaces, and the `split('\n')` of the output would then find no
+    # newline at all.
+    # The lines are read from the **lines** of the answer of the module and
+    # not from its text. The `split('\n')` of the text does not work here:
+    # the expression is written in a folded scalar, and the `\n` of the
+    # filter would then be the two characters `\` and `n` and not the
+    # newline.
+    flow_collector_lan_console_external_tcp: >-
+      {{ flow_collector_lan_console_tcp_sockets.stdout_lines | default([])
+         | select('match', 'LISTEN')
+         | map('regex_replace', '^\s+', '')
+         | list
+         | map('regex_replace', '^(\S+)\s+(\S+)\s+(\S+)\s+(\S+).*$', '\4')
+         | list | reject('search', '^127\.')
+         | reject('search', '^\[::1\]')
+         | map('regex_replace', '^.*:(\d+)$', '\1')
+         | list | unique | list }}
+  check_mode: false
+  tags: [lan_console]
+
+- name: Assert that the LAN console is the only external TCP listener
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lan_console_external_tcp | difference(
+          flow_collector_lan_console_expected_external_tcp) | length == 0
+      - flow_collector_lan_console_expected_external_tcp | difference(
+          flow_collector_lan_console_external_tcp) | length == 0
+    fail_msg: >-
+      The published TCP ports of the collector do not match the declared
+      set. The observed listeners:
+      {{ flow_collector_lan_console_external_tcp | to_json }}. The declared
+      set:
+      {{ flow_collector_lan_console_expected_external_tcp | to_json }}. The
+      laboratory publishes the SSH port of the guest and the LAN console, and
+      nothing else. The dashboard of the reverse proxy, the ClickHouse
+      interface, the Kafka listener and the private entry point of the
+      laboratory are management paths, and they belong on the loopback.
+    quiet: true
+  vars:
+    # The declared set. The ports are the SSH port of the guest and the port
+    # of the LAN console.
+    flow_collector_lan_console_expected_external_tcp: >-
+      {{ ([flow_collector_lan_console_ssh_port | string,
+           flow_collector_lan_console_port | string]
+          | map('string') | unique | list) }}
+  tags: [lan_console]
+
+
+# --- The effective console configuration ------------------------------------
+#
+# The generated YAML proves that the role rendered what it meant to render.
+# The **effective** configuration proves that the application *uses* what
+# the role rendered: the console reads its configuration once, at the start
+# of the process, so a console that was started before the change still
+# carries the previous configuration.
+#
+# The verification runs here, and not in the role that deploys the
+# analytics path, because this role runs **after** the handler that
+# recreated the stack.
+- name: Publish the clear text of the credential of the LAN console
+  ansible.builtin.set_fact:
+    flow_collector_lan_console_password: "{{ flow_collector_lan_console_clear_password }}"
+  no_log: true
+  tags: [lan_console]
+
+- name: Read the effective console configuration
+  ansible.builtin.uri:
+    # The **effective** configuration is read from the LAN entry point, and
+    # not from the loopback copy of the console.
+    #
+    # The loopback copy has no identity: the static identity of the
+    # upstream configuration was removed, and the console refuses a request
+    # that carries no authenticated name. The LAN entry point is the path
+    # that carries the authentication, and it is the path that the LAN
+    # clients use.
+    url: "https://{{ flow_collector_lan_console_expected_address }}:{{ flow_collector_lan_console_port }}/api/v0/console/configuration"
+    user: "{{ flow_collector_lan_console_username }}"
+    password: "{{ flow_collector_lan_console_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    # The answer of the console is JSON, and the module is told so, so
+    # that it parses the body instead of leaving it as a string.
+    headers:
+      Accept: "application/json"
+    status_code:
+      - 200
+    timeout: 30
+  register: flow_collector_lan_console_effective
+  # The console needs a moment to answer after the recreation of the
+  # stack. The read is therefore **retried**, and the deployment waits for
+  # the effective state instead of reading an empty answer.
+  until:
+    - flow_collector_lan_console_effective.status | default(0) == 200
+    - flow_collector_lan_console_effective.json is defined
+    - flow_collector_lan_console_effective.json.homepageTopWidgets is defined
+  retries: 30
+  delay: 5
+  failed_when: false
+  changed_when: false
+  no_log: true
+  tags: [lan_console]
+
+- name: Assert that the effective console configuration carries the requested interface
+  ansible.builtin.assert:
+    that:
+      - flow_collector_lan_console_effective.json is defined
+      - >-
+        flow_collector_lan_console_effective.json.homepageTopWidgets
+        | default([]) == flow_collector_lan_console_homepage_top_widgets
+      - >-
+        flow_collector_lan_console_effective.json.defaultVisualizeOptions.filter
+        | default('') == flow_collector_lan_console_default_visualize_filter
+      - >-
+        flow_collector_lan_console_effective.json.defaultVisualizeOptions.dimensions
+        | default([]) == flow_collector_lan_console_default_visualize_dimensions
+    fail_msg: >-
+      The effective console configuration does not carry the requested
+      interface. The observed configuration:
+      {{ flow_collector_lan_console_effective.json | default({}) | to_json }}.
+      The requested widgets:
+      {{ flow_collector_lan_console_homepage_top_widgets | to_json }}. The
+      requested filter:
+      {{ flow_collector_lan_console_default_visualize_filter }}. The
+      requested dimensions:
+      {{ flow_collector_lan_console_default_visualize_dimensions | to_json }}.
+    quiet: true
+  tags: [lan_console]
+
+# --- The reachability --------------------------------------------------------
+#
+# A Docker-published port bypasses the ordinary rules of UFW: Docker inserts
+# its own rules into the `FORWARD` chain, and they are evaluated before the
+# rules of UFW. The role therefore manages the `DOCKER-USER` chain as well,
+# which Docker consults for every packet of a published port.
+- name: Install the firewall
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+  tags: [lan_console]
+
+- name: Set the default deny policy of the incoming traffic
+  ansible.builtin.command:
+    cmd: ufw default deny incoming
+  changed_when: false
+  tags: [lan_console]
+
+- name: Set the default allow policy of the outgoing traffic
+  ansible.builtin.command:
+    cmd: ufw default allow outgoing
+  changed_when: false
+  tags: [lan_console]
+
+- name: Remove the obsolete rules of the console from the firewall
+  ansible.builtin.command:
+    # The rule that named the **address** of the collector is removed.
+    #
+    # Docker publishes the port with a translation of the address, and the
+    # translation happens **before** the chain of the firewall reads the
+    # packet. A rule that names the address of the collector therefore
+    # never matches, and it refuses every request of the trusted network.
+    #
+    # The command of the firewall **adds** a rule and never removes one,
+    # and the rule therefore has to be removed explicitly.
+    cmd: >-
+      ufw --force delete allow from {{ flow_collector_lan_console_allowed_cidr }}
+      to {{ flow_collector_lan_console_expected_address }}
+      port {{ flow_collector_lan_console_port }} proto tcp
+  changed_when: false
+  failed_when: false
+  tags: [lan_console]
+
+- name: Allow the LAN console for the trusted network
+  ansible.builtin.command:
+    # The rule does **not** name the destination address.
+    #
+    # Docker publishes the port with a translation of the address, and the
+    # translation happens **before** the chain of the firewall reads the
+    # packet. A rule that names the address of the collector would
+    # therefore never match, because the packet carries the address of the
+    # container of the reverse proxy by then, and the rule would refuse
+    # every request of the trusted network.
+    cmd: >-
+      ufw allow from {{ flow_collector_lan_console_allowed_cidr }}
+      to any port {{ flow_collector_lan_console_port }} proto tcp
+  changed_when: false
+  tags: [lan_console]
+
+- name: Enable the firewall
+  ansible.builtin.command:
+    cmd: ufw --force enable
+  changed_when: false
+  tags: [lan_console]
+
+# The `DOCKER-USER` chain is the one that Docker consults for the traffic
+# of a published port. The rules below are **idempotent**: the role removes
+# the rules that it owns before it writes them again, so a rerun of the
+# playbook does not accumulate them.
+- name: Remove the rules that the role owns from the DOCKER-USER chain
+  ansible.builtin.command:
+    cmd: "iptables -D DOCKER-USER {{ item }}"
+  loop:
+    - "! -s {{ flow_collector_lan_console_allowed_cidr }} -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} -j DROP"
+    - "-s {{ flow_collector_lan_console_allowed_cidr }} -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} -j ACCEPT"
+  changed_when: false
+  failed_when: false
+  tags: [lan_console]
+
+- name: Restrict the published console to the trusted network
+  ansible.builtin.command:
+    cmd: "iptables -I DOCKER-USER 1 {{ item }}"
+  loop:
+    - "-s {{ flow_collector_lan_console_allowed_cidr }} -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} -j ACCEPT"
+    - "! -s {{ flow_collector_lan_console_allowed_cidr }} -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} -j DROP"
+  changed_when: false
+  failed_when: false
+  tags: [lan_console]
+
+# The rules of the `DOCKER-USER` chain live in the memory of the kernel, and
+# the rules of UFW live in the configuration of UFW. The chain of Docker is
+# rebuilt by Docker when the daemon restarts, so the rules are restored by
+# the unit `flow-collector-docker-user.service`, which runs after the daemon
+# and which saves them into `/etc/iptables/rules.v4`.
+- name: Create the directory that holds the saved rules
+  ansible.builtin.file:
+    path: /etc/iptables
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  tags: [lan_console]
+
+- name: Install the unit that restores the rules of the published ports
+  ansible.builtin.copy:
+    # The unit restores the rules of the chain `DOCKER-USER` after the
+    # Docker daemon starts, because the daemon rebuilds the chain every
+    # time it starts.
+    #
+    # The package `iptables-persistent` is **not** used: it **conflicts**
+    # with `ufw` on Ubuntu 24.04, and the two packages would remove each
+    # other on every run of the deployment. The unit of the laboratory
+    # writes the rules and saves them with `iptables-save`, and it does
+    # not depend on the package at all.
+    dest: /etc/systemd/system/flow-collector-docker-user.service
+    content: "{{ lookup('template', 'flow-collector-docker-user.service.j2') }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the unit of the published ports
+  tags: [lan_console]
+
+- name: Enable the unit that restores the rules of the published ports
+  ansible.builtin.systemd:
+    name: flow-collector-docker-user.service
+    enabled: true
+    daemon_reload: true
+    state: started
+  register: flow_collector_lan_console_docker_user_unit
+  # The task does not report a change when the unit is already enabled and
+  # already active.
+  #
+  # The module `systemd` reports a change when it **starts** a unit that is
+  # not running, and it reports a change when it **enables** a unit that is
+  # not enabled. The unit of the laboratory stays enabled and stays active:
+  # it is a `oneshot` that remains active after it has succeeded, and
+  # systemd does not start it again.
+  #
+  # The answer of the module is a **mapping**, and the state of the unit is
+  # the value of its `status` key.
+  changed_when: >-
+    flow_collector_lan_console_docker_user_unit.status.ActiveState
+    | default('active') != 'active'
+    or flow_collector_lan_console_docker_user_unit.status.UnitFileState
+    | default('') not in ['enabled', 'enabled-runtime']
+  tags: [lan_console]
+
+# --- The verification of the effective state --------------------------------
+#
+# The boundary of the port in the patterns below is spelled `(?![0-9])` and
+# not `\b`. The reason is the double evaluation of the expressions of the
+# `assert` module: the module renders the string of `that:` as a template
+# before it evaluates it, and the lexer of the template turns the `\b` of a
+# string literal into a **backspace** character. The pattern would then
+# never match, and the assertion would fail on a listener that is present.
+# The negative lookahead has no escape, and it means the same thing.
+- name: Read the listening sockets of the collector
+  ansible.builtin.command:
+    cmd: ss -lntp
+  changed_when: false
+  check_mode: false
+  register: flow_collector_lan_console_sockets
+  tags: [lan_console]
+
+- name: Read the declared binding of the LAN console
+  ansible.builtin.debug:
+    msg: >-
+      address={{ flow_collector_lan_console_expected_address | to_json }}
+      port={{ flow_collector_lan_console_port | to_json }}
+      pattern={{ (flow_collector_lan_console_expected_address | regex_escape
+      ~ ':' ~ flow_collector_lan_console_port ~ '(?![0-9])') | to_json }}
+      found={{ (flow_collector_lan_console_sockets.stdout | default('')
+      is search(flow_collector_lan_console_expected_address | regex_escape
+      ~ ':' ~ flow_collector_lan_console_port ~ '(?![0-9])')) | to_json }}
+  tags: [lan_console]
+
+- name: Assert that the LAN console is bound to the verified address
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_lan_console_sockets.stdout is search(
+          flow_collector_lan_console_expected_address | regex_escape
+          ~ ':' ~ flow_collector_lan_console_port ~ '(?![0-9])')
+    fail_msg: >-
+      The LAN console is not bound to the verified address
+      {{ flow_collector_lan_console_expected_address }} on the port
+      {{ flow_collector_lan_console_port }}. The observed sockets:
+      {{ flow_collector_lan_console_sockets.stdout | default('') }}. The
+      console is not published.
+    quiet: true
+  tags: [lan_console]
+
+- name: Assert that the LAN console is not bound to an unspecified address
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_lan_console_sockets.stdout is not search(
+          '0\.0\.0\.0:' ~ flow_collector_lan_console_port ~ '(?![0-9])')
+      - >-
+        flow_collector_lan_console_sockets.stdout is not search(
+          '\*:' ~ flow_collector_lan_console_port ~ '(?![0-9])')
+    fail_msg: >-
+      The LAN console is bound to an unspecified address. Such a listener
+      answers on every interface of the guest, including on the loopback
+      and on every future interface. The observed sockets:
+      {{ flow_collector_lan_console_sockets.stdout | default('') }}.
+    quiet: true
+  tags: [lan_console]
+
+- name: Assert that the LAN console is not published on an IPv6 address
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_lan_console_sockets.stdout is not search(
+          '\[::\]:' ~ flow_collector_lan_console_port ~ '(?![0-9])')
+      - >-
+        flow_collector_lan_console_sockets.stdout is not search(
+          '\[::ffff:' ~ flow_collector_lan_console_expected_address ~ '\]:'
+          ~ flow_collector_lan_console_port ~ '(?![0-9])')
+    fail_msg: >-
+      The LAN console is published on an IPv6 address. The laboratory is an
+      IPv4 network, and an unintended IPv6 listener is a listener that the
+      firewall of the collector does not describe. The observed sockets:
+      {{ flow_collector_lan_console_sockets.stdout | default('') }}.
+    quiet: true
+  tags: [lan_console]
+
+- name: Assert that the private endpoints of the laboratory stay on the loopback
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_collector_lan_console_sockets.stdout is not search(
+          '0\.0\.0\.0:' ~ item ~ '(?![0-9])')
+      - >-
+        flow_collector_lan_console_sockets.stdout is not search(
+          '\*:' ~ item ~ '(?![0-9])')
+    fail_msg: >-
+      A private endpoint of the laboratory is published on an address that
+      is reachable from the network. The port {{ item }} belongs to the
+      loopback. The observed sockets:
+      {{ flow_collector_lan_console_sockets.stdout | default('') }}.
+    quiet: true
+  loop: "{{ flow_collector_lan_console_loopback_only_ports }}"
+  tags: [lan_console]
+
+- name: Read the rules of the DOCKER-USER chain
+  ansible.builtin.command:
+    cmd: iptables -S DOCKER-USER
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lan_console_docker_user
+  tags: [lan_console]
+
+- name: Assert that the DOCKER-USER chain restricts the published console
+  ansible.builtin.assert:
+    that:
+      # The rule that drops the traffic of an untrusted source is the one
+      # that carries the negation of the source and the port. The order of
+      # the fields of the specification is the one that `iptables -S`
+      # prints, and the assertion follows it.
+      - >-
+        flow_collector_lan_console_docker_user.stdout is search(
+          '! -s ' ~ flow_collector_lan_console_allowed_cidr
+          ~ ' -p tcp -m tcp --dport ' ~ flow_collector_lan_console_port
+          ~ ' -j DROP')
+      - >-
+        flow_collector_lan_console_docker_user.stdout is search(
+          '-s ' ~ flow_collector_lan_console_allowed_cidr
+          ~ ' -p tcp -m tcp --dport ' ~ flow_collector_lan_console_port
+          ~ ' -j ACCEPT')
+    fail_msg: >-
+      The DOCKER-USER chain does not restrict the published console to the
+      trusted network. A Docker-published port bypasses the ordinary rules
+      of UFW, and the chain of Docker is the only place where the source of
+      a published port is filtered. The observed chain:
+      {{ flow_collector_lan_console_docker_user.stdout | default('') }}.
+    quiet: true
+  tags: [lan_console]
+
+- name: Record the verified state of the LAN console
+  ansible.builtin.set_fact:
+    flow_collector_lan_console_verified:
+      address: "{{ flow_collector_lan_console_expected_address }}"
+      port: "{{ flow_collector_lan_console_port }}"
+      url: "https://{{ flow_collector_lan_console_expected_address }}:{{ flow_collector_lan_console_port }}/"
+      allowed_cidr: "{{ flow_collector_lan_console_allowed_cidr }}"
+      username: "{{ flow_collector_lan_console_username }}"
+  check_mode: false
+  tags: [lan_console]

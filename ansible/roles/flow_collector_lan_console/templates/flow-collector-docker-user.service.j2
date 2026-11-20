@@ -1,0 +1,50 @@
+[Unit]
+Description=Restriction of the published ports of the NetFlow laboratory collector
+Documentation=file:///usr/local/share/doc/netflow-lab-05/console-access.md
+# The chain `DOCKER-USER` of Docker is **rebuilt** by the Docker daemon
+# every time it starts, and the rules that restrict the published ports are
+# therefore restored **after** the daemon.
+#
+# The unit is ordered after `docker.service` and it is wanted by it, so
+# that the rules are in place before any container of the laboratory is
+# started.
+After=docker.service
+Requires=docker.service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# The unit writes the rules of the chain and it **stays active** while the
+# daemon runs.
+#
+# The rules are removed before they are written, so that a restart of the
+# unit does not accumulate them. The removal is a **script**, because the
+# `ExecStart` of a unit runs **one** command, and the removal of a rule
+# that is not there is an error that the script has to ignore.
+#
+# The `ExecStart` of a unit runs **one** command, and systemd does **not**
+# continue a command over several lines. Every rule is therefore its own
+# `ExecStart`.
+Type=oneshot
+RemainAfterExit=true
+# The rules of the chain of Docker are written with `iptables`, and the
+# executable is named in full because the unit runs with a minimal `PATH`.
+ExecStart=/bin/sh -c '/usr/sbin/iptables -D DOCKER-USER -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} ! -s {{ flow_collector_lan_console_allowed_cidr_list[0] }} -j DROP || true; /usr/sbin/iptables -D DOCKER-USER -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} -s {{ flow_collector_lan_console_allowed_cidr_list[0] }} -j ACCEPT || true'
+{% for cidr in flow_collector_lan_console_allowed_cidr_list %}ExecStart=/usr/sbin/iptables -I DOCKER-USER 1 -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} -s {{ cidr }} -j ACCEPT
+{% endfor %}{% for cidr in flow_collector_lan_console_allowed_cidr_list %}ExecStart=/usr/sbin/iptables -I DOCKER-USER 1 -p tcp -m tcp --dport {{ flow_collector_lan_console_port }} ! -s {{ cidr }} -j DROP
+{% endfor %}ExecStart=/usr/sbin/iptables-save -f /etc/iptables/rules.v4
+# The unit only writes the rules of the kernel. It does not need any
+# privilege beyond the access to the network of the kernel, and it does
+# not need to write anything on the filesystem of the guest.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/etc/iptables
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

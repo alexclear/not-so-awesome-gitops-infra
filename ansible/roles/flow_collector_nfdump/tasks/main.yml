@@ -22,7 +22,12 @@
 - name: Update the apt package cache
   ansible.builtin.apt:
     update_cache: true
-    cache_valid_time: 3600
+    # The cache of the package manager is refreshed at most **once** a day.
+    # The packages of the archive path are installed once, and a refresh of
+    # the cache that happens on every run would report a change on every
+    # run, because the moment of the refresh is always newer than the
+    # moment of the previous one.
+    cache_valid_time: 86400
   tags: [nfdump]
 
 - name: Install the nfdump package of the archive path

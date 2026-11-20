@@ -1,6 +1,11 @@
 ---
 # The console configuration of the analytics path.
 #
+# The file is included by `akvorado.yaml` under the `console:` key, so every
+# key of this file is a key of the **console** section of the main
+# configuration. There is therefore no nested `console:` key here: a second
+# one would be a duplicate key, and the configuration would not parse.
+#
 # The console must not be reachable without an authentication. The upstream
 # configuration carries a `default-user`, which lets an unauthenticated
 # request in as a default user. The laboratory removes it: the `login` of
@@ -21,6 +26,36 @@ database:
     - description: {{ filter.description | quote }}
       content: >-
         {{ filter.content }}
+{% endfor %}
+
+# --- The user interface of the laboratory ------------------------------------
+#
+# ACT-NETFLOW-LAB-05 customises the console for the internal traffic of the
+# homelab. The console of the upstream release shows the traffic that
+# crosses the boundary of the network, which is not the traffic that the
+# laboratory is about.
+#
+# The widgets of the home page are the three that separate the exporters,
+# the protocols and the source ports of the internal traffic.
+homepage-top-widgets:
+{% for widget in flow_collector_akvorado_console_homepage_top_widgets %}
+  - {{ widget | quote }}
+{% endfor %}
+
+# The filter of the widgets of the home page.
+homepage-top-widgets-filter: {{ flow_collector_akvorado_console_homepage_top_widgets_filter | quote }}
+
+# The filter of the graph of the home page.
+homepage-graph-filter: {{ flow_collector_akvorado_console_homepage_graph_filter | quote }}
+
+# The default options of the "Visualize" tab. Only the filter and the
+# dimensions are changed: the graph type, the time range, the limit and the
+# limit type stay the ones of the upstream release.
+default-visualize-options:
+  filter: {{ flow_collector_akvorado_console_default_visualize_filter | quote }}
+  dimensions:
+{% for dimension in flow_collector_akvorado_console_default_visualize_dimensions %}
+    - {{ dimension | quote }}
 {% endfor %}
 
 auth:

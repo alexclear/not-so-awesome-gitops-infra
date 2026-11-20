@@ -38,6 +38,10 @@ PORT_ENTRY = re.compile(
     re.IGNORECASE,
 )
 
+# The key of a list of published ports. The key is at the indentation of the
+# service that declares it, and the entries of the list are deeper.
+PORTS_KEY = re.compile(r"""^(\s*)ports:\s*$""", re.IGNORECASE)
+
 
 def _host_port_of(entry: str) -> int | None:
     """Return the host port of a published port entry, or None."""
@@ -54,15 +58,50 @@ def remove_published_ports(lines: list[str], host_ports: set[int]) -> tuple[list
     it removed. An entry is only removed when it is a published port entry
     with one of the given host ports; every other line is preserved, with its
     original formatting.
+
+    A `ports:` key whose **last** entry is removed leaves the key without a
+    value, and the Compose schema rejects a key that carries no list. The
+    helper therefore removes the key as well when the removal emptied it.
+
+    The list of the published ports is recognised by its **indentation**:
+    the entries of the list are indented deeper than the key itself, and the
+    list ends at the first line that is not indented deeper.
     """
     remaining: list[str] = []
     removed: list[str] = []
+    # The index in `remaining` of the `ports:` key of the list that is being
+    # read, and the indentation of that key.
+    ports_key_index: int | None = None
+    ports_key_indent = 0
+    # The number of the entries of the list that survived the removal.
+    ports_key_entries = 0
     for line in lines:
         host_port = _host_port_of(line)
         if host_port is not None and host_port in host_ports:
             removed.append(line.strip())
             continue
+        indent = len(line) - len(line.lstrip())
+        if ports_key_index is not None:
+            if line.strip() and indent > ports_key_indent:
+                # The line is an entry of the list, or a comment that
+                # documents it.
+                ports_key_entries += 1
+                remaining.append(line)
+                continue
+            # The list is over. The key is removed when the removal emptied
+            # it.
+            if ports_key_entries == 0:
+                del remaining[ports_key_index]
+            ports_key_index = None
+            ports_key_entries = 0
+        if PORTS_KEY.match(line):
+            # A new list of published ports begins.
+            ports_key_index = len(remaining)
+            ports_key_indent = indent
+            ports_key_entries = 0
         remaining.append(line)
+    if ports_key_index is not None and ports_key_entries == 0:
+        del remaining[ports_key_index]
     return remaining, removed
 
 
