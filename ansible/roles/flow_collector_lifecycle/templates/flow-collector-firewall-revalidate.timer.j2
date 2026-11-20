@@ -1,0 +1,27 @@
+[Unit]
+Description=Periodic revalidation of the firewall policy of the NetFlow laboratory collector
+Documentation=file:///usr/local/share/doc/netflow-lab-05/console-access.md
+# The timer revalidates the effective policy of the firewall.
+#
+# The unit of the restoration writes the policy after the Docker daemon
+# rebuilt its chains, and the timer proves that the policy is **still**
+# there. A policy that disappears without the daemon having been
+# restarted — because the rules of the kernel were flushed, or because
+# another tool rewrote the chain — is therefore detected, and the
+# failure is visible in the journal of the unit.
+#
+# The timer is **not** a repair: it does not write a rule. The unit of
+# the restoration owns the policy, and it writes it when it is started.
+#
+# The revalidation is **frequent enough** to bound the window in which
+# the console is exposed without its restriction, and it is rare enough
+# not to disturb the laboratory. Every minute is the interval of the
+# capacity guard, and the check is a read of two chains.
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=flow-collector-firewall-revalidate.service
+
+[Install]
+WantedBy=timers.target

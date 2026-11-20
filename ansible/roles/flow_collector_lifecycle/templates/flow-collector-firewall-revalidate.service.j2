@@ -1,0 +1,39 @@
+[Unit]
+Description=Revalidation of the firewall policy of the NetFlow laboratory collector
+Documentation=file:///usr/local/share/doc/netflow-lab-05/console-access.md
+# The rules of the firewall live in the memory of the kernel, and the
+# Docker daemon rebuilds its chains every time it starts. The unit of
+# the restoration writes the policy after the daemon, and this unit
+# **revalidates** it afterwards.
+#
+# The revalidation is a **read-only** check, and it is independent of
+# the state of the unit of the restoration: a unit that reports
+# `active (exited)` is not a proof that the rules of the kernel still
+# exist, and the revalidation reads the rules themselves.
+#
+# A revalidation that fails is a **visible** failure: the unit fails,
+# the journal carries the reason, and the operator is told that the
+# console lost its restriction. The unit does **not** repair the policy
+# on its own: a policy that disappears without the daemon having been
+# restarted is a condition that the operator has to read about.
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+# The check is **read-only**. It never writes a rule.
+ExecStart={{ flow_collector_lifecycle_firewall_verify_program }}
+# The unit only reads the rules of the kernel. It does not need any
+# privilege beyond the access to the network of the kernel.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -31,6 +31,26 @@ flow_collector_security_ssh_port: 22
 flow_collector_security_lan_console_address: "{{ flow_collector_lan_console_expected_address }}"
 flow_collector_security_lan_console_port: "{{ flow_collector_lan_console_port }}"
 
+# The chain of the firewall that carries the restriction of the published
+# console, and the chain of Docker that the laboratory jumps into.
+#
+# The role declares the names in its **own** defaults: the role reads
+# the effective policy of the kernel, and a role that reads a variable
+# has to declare it. The values are the ones that the role that owns the
+# LAN console installs, and the two roles therefore agree on one
+# declaration.
+#
+# ACT-NETFLOW-LAB-05A corrected the restriction itself: the rule of the
+# predecessor selected the **host** port, and Docker translates the
+# published port into the container port **before** the `filter` table
+# reads the packet. The rule that is in place now selects the **original**
+# destination of the connection, and the role that owns the LAN console
+# owns the policy.
+flow_collector_security_firewall_chain: FLOW-COLLECTOR-LAN
+flow_collector_security_firewall_docker_chain: DOCKER-USER
+flow_collector_security_firewall_table: filter
+flow_collector_security_iptables_binary: /usr/sbin/iptables
+
 # The ports that the management path of the *private* interfaces uses. The
 # ClickHouse HTTP interface, the Kafka listener, the console and the private
 # Traefik entry point are bound to the loopback by the Compose override of

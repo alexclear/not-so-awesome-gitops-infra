@@ -44,6 +44,212 @@
   register: flow_collector_lifecycle_compose_ps
   tags: [lifecycle]
 
+# --- The scripts of the firewall ---------------------------------------------
+#
+# The unit of the analytics path consults the verification of the
+# firewall before it starts the project, and the unit of the restoration
+# runs the policy of the firewall.
+#
+# The scripts are therefore installed **before** the unit that refers to
+# them. A unit whose gate refers to a program that does not exist fails
+# with the status 203, and a unit that fails to start takes the analytics
+# path down with it. The scripts are the **single** source of truth of
+# the policy: the role that owns the LAN console installs the unit of the
+# restoration, and the unit runs the policy script of this role.
+- name: Create the directory of the scripts of the firewall
+  ansible.builtin.file:
+    path: "{{ flow_collector_lifecycle_firewall_script_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [lifecycle]
+
+- name: Install the script that writes the policy of the firewall
+  ansible.builtin.template:
+    src: firewall-policy.sh.j2
+    dest: "{{ flow_collector_lifecycle_firewall_policy_program }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [lifecycle]
+
+- name: Install the script that verifies the policy of the firewall
+  ansible.builtin.template:
+    src: firewall-verify.sh.j2
+    dest: "{{ flow_collector_lifecycle_firewall_verify_program }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [lifecycle]
+
+# --- The unit that restores the policy of the firewall ------------------------
+#
+# The chain `DOCKER-USER` of Docker is **rebuilt** by the Docker daemon
+# every time it starts, and the rules that restrict the published port are
+# therefore restored **after** the daemon.
+#
+# The unit is installed by this role, and not by the role that owns the
+# LAN console, because **this** role installs the unit of the analytics
+# path and that unit **requires** the unit of the restoration. A unit
+# whose requirement is not met is not started at all, and the
+# requirement is only met when the unit of the restoration is installed
+# and enabled.
+#
+# The package `iptables-persistent` is **not** used: it **conflicts**
+# with `ufw` on Ubuntu 24.04, and the two packages would remove each
+# other on every run of the deployment. The unit of the laboratory
+# writes the rules through the policy script of the laboratory, and it
+# does not depend on the package at all.
+- name: Install the unit that restores the rules of the published ports
+  ansible.builtin.template:
+    src: flow-collector-docker-user.service.j2
+    dest: "/etc/systemd/system/{{ flow_collector_lifecycle_docker_user_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [lifecycle]
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd:
+    daemon_reload: true
+  tags: [lifecycle]
+
+- name: Enable the unit that restores the rules of the published ports
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lifecycle_docker_user_unit_name }}"
+    enabled: true
+    daemon_reload: true
+    # The unit is **started**, and not restarted.
+    #
+    # The unit is a `oneshot` with `RemainAfterExit=true`, and it
+    # therefore reports `active (exited)` for the whole lifetime of the
+    # boot — even after the Docker daemon rebuilt its chains and the
+    # rules of the laboratory were gone with them. A unit that reports
+    # `active (exited)` is **not** started again by systemd, and a
+    # deployment that merely starts it would therefore leave the
+    # restriction of the console absent while the unit claims that it
+    # is active.
+    #
+    # The **restart** of the unit is not an option while the analytics
+    # path is running: the unit carries `PartOf=docker.service`, and a
+    # restart of the unit propagates a stop to the units that require
+    # it — the unit of the analytics path. The restart would therefore
+    # take the analytics path down on every run of the deployment.
+    #
+    # The policy is written by the script of the policy, and the script
+    # is **idempotent**: it removes the rules that it owns, it writes
+    # them again, and it verifies them. The script is therefore run
+    # directly, and the unit is only **enabled**.
+    #
+    # The revalidation timer proves that the policy is still in place,
+    # and the unit of the analytics path refuses to start when the
+    # policy is absent.
+    state: started
+  register: flow_collector_lifecycle_docker_user_unit
+  # The task reports a change when the unit is not enabled.
+  #
+  # The module `systemd` reports a change when it **enables** a unit
+  # that is not enabled. The unit of the laboratory stays enabled, and
+  # the policy of the firewall is the work of the script of the policy.
+  #
+  # The answer of the module is a **mapping**, and the state of the unit
+  # is the value of its `status` key.
+  changed_when: >-
+    flow_collector_lifecycle_docker_user_unit.status.UnitFileState
+    | default('') not in ['enabled', 'enabled-runtime']
+  tags: [lifecycle]
+
+# The policy is written by the script of the policy, and the script is
+# **idempotent**: it removes exactly the rules that it owns, it writes
+# them again, and it verifies the effective policy. The script never
+# writes a rule of the chain of Docker and it never flushes a chain.
+#
+# The script is run on every deployment, and the deployment reports a
+# change only when the **effective** policy changed: the script writes
+# the effective policy back, and the role compares it with the policy
+# that was in place before the script ran.
+- name: Read the effective policy of the firewall before the installation
+  ansible.builtin.command:
+    cmd: "{{ flow_collector_lifecycle_firewall_verify_program }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_lifecycle_firewall_before
+  tags: [lifecycle]
+
+- name: Install the policy of the firewall
+  ansible.builtin.command:
+    cmd: "{{ flow_collector_lifecycle_firewall_policy_program }}"
+  changed_when: >-
+    flow_collector_lifecycle_firewall_before.rc | default(1) != 0
+  check_mode: false
+  # The script **fails** when it cannot install the policy, and the
+  # failure is the failure of the deployment. The script is not allowed
+  # to fail silently: a firewall that is not in place is a security
+  # boundary that is not in place.
+  register: flow_collector_lifecycle_firewall_policy
+  tags: [lifecycle]
+
+# --- The revalidation of the policy -------------------------------------------
+#
+# The unit of the restoration writes the policy after the Docker daemon
+# rebuilt its chains. The unit of the revalidation **proves** that the
+# policy is still there, and the timer runs it every minute.
+#
+# The revalidation is **read-only**, and it never writes a rule. A policy
+# that disappears without the daemon having been restarted is a condition
+# that the operator has to read about, and the unit fails.
+- name: Install the unit that revalidates the policy of the firewall
+  ansible.builtin.template:
+    src: flow-collector-firewall-revalidate.service.j2
+    dest: "/etc/systemd/system/{{ flow_collector_lifecycle_firewall_revalidate_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [lifecycle]
+
+- name: Install the timer that revalidates the policy of the firewall
+  ansible.builtin.template:
+    src: flow-collector-firewall-revalidate.timer.j2
+    dest: "/etc/systemd/system/{{ flow_collector_lifecycle_firewall_revalidate_timer_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the timer that revalidates the policy of the firewall
+  tags: [lifecycle]
+
+- name: Enable the timer that revalidates the policy of the firewall
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lifecycle_firewall_revalidate_timer_name }}"
+    enabled: true
+    daemon_reload: true
+    state: started
+  register: flow_collector_lifecycle_firewall_revalidate_timer
+  # The task reports a change when the timer is not enabled.
+  changed_when: >-
+    flow_collector_lifecycle_firewall_revalidate_timer.status.UnitFileState
+    | default('') not in ['enabled', 'enabled-runtime']
+  tags: [lifecycle]
+
+# The unit of the restoration reports `active (exited)` for the whole
+# lifetime of the boot, and that state says **nothing** about the rules
+# of the kernel: Docker rebuilds its chains when the daemon starts, and
+# the rules of the laboratory are gone with them. The role therefore
+# verifies the **effective** policy of the kernel, and it does so with
+# the script that the unit of the analytics path also consults.
+- name: Verify the effective policy of the firewall
+  ansible.builtin.command:
+    cmd: "{{ flow_collector_lifecycle_firewall_verify_program }}"
+  changed_when: false
+  check_mode: false
+  # The verification **fails** the deployment when the effective policy
+  # is not the policy that the laboratory requires. The script is
+  # read-only, and a failure of it is a failure of the security
+  # boundary.
+  register: flow_collector_lifecycle_firewall_verify
+  tags: [lifecycle]
+
 - name: Install the unit that owns the lifecycle of the analytics path
   ansible.builtin.template:
     src: akvorado-stack.service.j2
@@ -97,6 +303,19 @@
   check_mode: false
   failed_when: false
   register: flow_collector_lifecycle_unit_after
+  # The unit of the analytics path is a `oneshot` that **remains active**
+  # after it has succeeded, and it therefore reports `activating` while
+  # the Compose project comes up. The adoption therefore **waits** for
+  # the unit to leave the transient state.
+  #
+  # The task **fails** while the unit is not active, and the `until`
+  # below therefore runs the command again. A task that does not fail is
+  # not run again by the module, and the wait would never observe the
+  # answer of a later attempt.
+  until:
+    - flow_collector_lifecycle_unit_after.stdout | default('') | trim == 'active'
+  retries: 30
+  delay: 10
   tags: [lifecycle]
 
 - name: Assert that the lifecycle unit of the analytics path is active

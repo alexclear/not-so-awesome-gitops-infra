@@ -1,0 +1,169 @@
+#!/bin/bash
+# The firewall policy of the LAN console of the NetFlow laboratory.
+#
+# The script is the **single** source of truth of the policy: the role
+# renders it, the systemd unit runs it, and the acceptance tests read it.
+#
+# The policy has two parts:
+#
+#   1. the operator-owned chain `{{ flow_collector_lifecycle_firewall_chain }}`,
+#      which carries the restriction of the published console; and
+#   2. the jump from the chain of Docker `{{ flow_collector_lifecycle_firewall_docker_chain }}`
+#      into that chain.
+#
+# The rule of the chain selects the **original** destination of the
+# connection. Docker translates the published port in `nat/PREROUTING`,
+# before the `filter` table reads the packet, and the conntrack
+# subsystem keeps the original destination for the whole lifetime of
+# the connection. The rule therefore matches the forwarded traffic and
+# it survives the recreation of the container of the reverse proxy.
+#
+# The script is **convergent**: it removes exactly the rules that it
+# owns, it writes them again, and it verifies the effective policy. It
+# fails closed: any error of a command is a failure of the script.
+#
+# The script does **not** touch the chain `DOCKER` of the `nat` table.
+# That chain belongs to Docker, and the laboratory never rewrites the
+# rules of Docker.
+
+set -euo pipefail
+
+IPTABLES="{{ flow_collector_lifecycle_iptables_binary }}"
+TABLE="{{ flow_collector_lifecycle_firewall_table }}"
+CHAIN="{{ flow_collector_lifecycle_firewall_chain }}"
+DOCKER_CHAIN="{{ flow_collector_lifecycle_firewall_docker_chain }}"
+COMMENT="{{ flow_collector_lifecycle_firewall_comment }}"
+INTERFACE="{{ flow_collector_lifecycle_firewall_interface }}"
+ORIGINAL_ADDRESS="{{ flow_collector_lifecycle_firewall_original_address }}"
+ORIGINAL_PORT="{{ flow_collector_lifecycle_firewall_original_port }}"
+TRUSTED="{{ flow_collector_lifecycle_firewall_trusted_cidr }}"
+
+# The rule that the laboratory owns. It refuses the traffic of an
+# untrusted source to the published console, and it refuses nothing
+# else: the rule of the trusted source is **absent**, because the
+# ordinary forwarding of Docker already permits the trusted clients.
+DROP_RULE=(-i "${INTERFACE}" ! -s "${TRUSTED}" -p tcp -m conntrack --ctdir ORIGINAL --ctorigdst "${ORIGINAL_ADDRESS}" --ctorigdstport "${ORIGINAL_PORT}" -m comment --comment "${COMMENT}" -j DROP)
+JUMP_RULE=(-m comment --comment "${COMMENT}" -j "${CHAIN}")
+
+# --- The backend -------------------------------------------------------------
+#
+# The script refuses to run when the guest does not use the backend and
+# the implementation that the laboratory declares. A rule that is written
+# into a guest with another backend is a rule that the kernel never
+# evaluates, and a silent failure of the firewall is a failure of the
+# security boundary.
+BACKEND="$("${IPTABLES}" --version)"
+case "${BACKEND}" in
+  *nf_tables*) IMPLEMENTATION="nf_tables" ;;
+  *legacy*)    IMPLEMENTATION="legacy" ;;
+  *)           IMPLEMENTATION="unknown" ;;
+esac
+if [ "${IMPLEMENTATION}" != "{{ flow_collector_lifecycle_firewall_iptables_implementation }}" ]; then
+  echo "flow-collector: the implementation of iptables is '${IMPLEMENTATION}'," \
+       "and the laboratory declares" \
+       "'{{ flow_collector_lifecycle_firewall_iptables_implementation }}'." >&2
+  exit 1
+fi
+
+# The conntrack extension is the core of the correction. The script
+# verifies that the kernel really offers it before it writes a rule that
+# depends on it.
+if ! "${IPTABLES}" -m conntrack -h 2>&1 | grep -q -- '--ctorigdst'; then
+  echo "flow-collector: the conntrack extension --ctorigdst is absent." >&2
+  exit 1
+fi
+
+# --- The chain of the laboratory ---------------------------------------------
+#
+# The chain is created when it is absent. The chain of Docker is **not**
+# flushed: it carries the rules of Docker and of the operator, and the
+# laboratory only touches the rules that it owns.
+if ! "${IPTABLES}" -t "${TABLE}" -nL "${CHAIN}" >/dev/null 2>&1; then
+  "${IPTABLES}" -t "${TABLE}" -N "${CHAIN}"
+fi
+
+# --- The removal of the rules that the laboratory owns ------------------------
+#
+# The rules are removed by their **specification**, because the listing
+# of `iptables -L` is a rendering and not a specification. The comment
+# identifies the rules of the laboratory, and only those rules are
+# removed.
+#
+# The specification is split into an **array**, and not into a plain
+# word list: the specification of a rule is a sequence of words, and the
+# negation of an option is a word of its own (`! -s 192.168.50.0/24`).
+# A shell that split the specification into words and that then expanded
+# the words unquoted would lose the negation, and the rule would never
+# be removed. The rule of the laboratory would therefore accumulate on
+# every run, and the verification would report a duplicated rule.
+remove_owned() {
+  local chain="$1"
+  local specification
+  local -a words
+  # The specification of a rule is a sequence of words separated by
+  # spaces, and it therefore has to be read line by line.
+  while IFS= read -r specification; do
+    [ -n "${specification}" ] || continue
+    read -r -a words <<< "${specification}"
+    [ -n "${words[0]:-}" ] || continue
+    "${IPTABLES}" -t "${TABLE}" -D "${chain}" "${words[@]}"
+  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" | grep -F -- "${COMMENT}" | sed -e 's/^-A [^ ]* //')
+}
+
+remove_owned "${CHAIN}"
+remove_owned "${DOCKER_CHAIN}"
+
+# --- The installation of the policy ------------------------------------------
+#
+# The rule of the chain is inserted at the **first** position, so that
+# it is evaluated before every other rule of the chain.
+"${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1 "${DROP_RULE[@]}"
+
+# The jump is inserted at the first position of the chain of Docker, so
+# that the restriction of the laboratory is evaluated before the
+# forwarding of Docker.
+"${IPTABLES}" -t "${TABLE}" -I "${DOCKER_CHAIN}" 1 "${JUMP_RULE[@]}"
+
+# --- The verification of the effective policy --------------------------------
+#
+# The script reads the effective policy back and compares it with the
+# policy that it intended to write. A script that wrote a rule and that
+# cannot read it back has not installed anything.
+verify() {
+  local chain="$1"
+  local expected="$2"
+  local observed
+  observed="$("${IPTABLES}" -t "${TABLE}" -S "${chain}" | grep -F -- "${COMMENT}" | grep -c -- "${expected}" || true)"
+  if [ "${observed}" != "1" ]; then
+    echo "flow-collector: the chain '${chain}' carries ${observed} rule(s) that" \
+         "match '${expected}', and it must carry exactly one." >&2
+    "${IPTABLES}" -t "${TABLE}" -S "${chain}" >&2 || true
+    exit 1
+  fi
+}
+
+verify "${CHAIN}" "--ctorigdst ${ORIGINAL_ADDRESS}"
+verify "${CHAIN}" "--ctorigdstport ${ORIGINAL_PORT}"
+verify "${CHAIN}" "--ctdir ORIGINAL"
+verify "${CHAIN}" "! -s ${TRUSTED}"
+verify "${CHAIN}" "-i ${INTERFACE}"
+verify "${CHAIN}" "-j DROP"
+verify "${DOCKER_CHAIN}" "-j ${CHAIN}"
+
+# The rule must be the **first** rule of the chain of the laboratory: a
+# rule that is evaluated after a rule that accepts the traffic protects
+# nothing.
+#
+# The kernel prints the address of the original destination **before**
+# the port, and the check follows the order of the kernel.
+first_owned="$("${IPTABLES}" -t "${TABLE}" -S "${CHAIN}" | grep -F -- "${COMMENT}" | head -1)"
+case "${first_owned}" in
+  *"${ORIGINAL_ADDRESS}"*"${ORIGINAL_PORT}"*) ;;
+  *)
+    echo "flow-collector: the rule of the laboratory is not the first rule of" \
+         "the chain '${CHAIN}'." >&2
+    exit 1
+    ;;
+esac
+
+exit 0

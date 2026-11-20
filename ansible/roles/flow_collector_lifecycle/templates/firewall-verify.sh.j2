@@ -1,0 +1,132 @@
+#!/bin/bash
+# The verification of the firewall policy of the LAN console.
+#
+# The script is **read-only**: it reads the effective policy of the
+# kernel and it reports whether that policy is the policy that the
+# laboratory requires. It never writes a rule, it never flushes a chain
+# and it never touches the rules of Docker.
+#
+# The script is the gate that the lifecycle of the analytics path
+# consults. A console whose source restriction is absent must not start,
+# and a script that only asked the systemd unit whether it was active
+# would certify a rule set that no longer exists: the rules of the
+# kernel are lost when Docker rebuilds its chains, and the state of the
+# unit survives that.
+#
+# The script exits with `0` when the effective policy is complete, and
+# with a non-zero status when it is not. Every diagnostic is written to
+# the standard error, so that the journal of the unit carries the reason
+# of the failure.
+
+set -uo pipefail
+
+IPTABLES="{{ flow_collector_lifecycle_iptables_binary }}"
+TABLE="{{ flow_collector_lifecycle_firewall_table }}"
+CHAIN="{{ flow_collector_lifecycle_firewall_chain }}"
+DOCKER_CHAIN="{{ flow_collector_lifecycle_firewall_docker_chain }}"
+COMMENT="{{ flow_collector_lifecycle_firewall_comment }}"
+INTERFACE="{{ flow_collector_lifecycle_firewall_interface }}"
+ORIGINAL_ADDRESS="{{ flow_collector_lifecycle_firewall_original_address }}"
+ORIGINAL_PORT="{{ flow_collector_lifecycle_firewall_original_port }}"
+TRUSTED="{{ flow_collector_lifecycle_firewall_trusted_cidr }}"
+
+fail() {
+  echo "flow-collector: $*" >&2
+  exit 1
+}
+
+# The backend and the implementation of the firewall. A guest that uses
+# another implementation is a guest whose rules this script cannot
+# verify.
+BACKEND="$("${IPTABLES}" --version 2>&1 || true)"
+case "${BACKEND}" in
+  *nf_tables*) IMPLEMENTATION="nf_tables" ;;
+  *legacy*)    IMPLEMENTATION="legacy" ;;
+  *)           IMPLEMENTATION="unknown" ;;
+esac
+if [ "${IMPLEMENTATION}" != "{{ flow_collector_lifecycle_firewall_iptables_implementation }}" ]; then
+  fail "the implementation of iptables is '${IMPLEMENTATION}', and the laboratory declares '{{ flow_collector_lifecycle_firewall_iptables_implementation }}'."
+fi
+
+# The conntrack extension is the core of the correction. A kernel that
+# does not offer it cannot evaluate the rule of the laboratory, and the
+# rule would be a decoration.
+if ! "${IPTABLES}" -m conntrack -h 2>&1 | grep -q -- '--ctorigdst'; then
+  fail "the conntrack extension --ctorigdst is absent."
+fi
+
+# The chain of the laboratory must **exist**. A missing chain is not an
+# empty but acceptable rule set: it is the absence of the restriction.
+if ! "${IPTABLES}" -t "${TABLE}" -nL "${CHAIN}" >/dev/null 2>&1; then
+  fail "the chain '${CHAIN}' of the laboratory does not exist."
+fi
+
+# The chain of Docker must exist as well. Docker creates it when it
+# publishes the first port, and it rebuilds it when the daemon starts.
+if ! "${IPTABLES}" -t "${TABLE}" -nL "${DOCKER_CHAIN}" >/dev/null 2>&1; then
+  fail "the chain '${DOCKER_CHAIN}' of Docker does not exist."
+fi
+
+owned_chain="$("${IPTABLES}" -t "${TABLE}" -S "${CHAIN}" | grep -F -- "${COMMENT}" || true)"
+owned_docker="$("${IPTABLES}" -t "${TABLE}" -S "${DOCKER_CHAIN}" | grep -F -- "${COMMENT}" || true)"
+
+# The rule of the laboratory must exist **exactly once**. A duplicate is
+# a defect: the counters of the duplicated rule are split, and the
+# readback of the effective policy is ambiguous.
+count_chain="$(printf '%s\n' "${owned_chain}" | grep -c . || true)"
+if [ "${count_chain}" != "1" ]; then
+  fail "the chain '${CHAIN}' carries ${count_chain} rule(s) of the laboratory, and it must carry exactly one."
+fi
+
+# The jump from the chain of Docker must exist exactly once, and it must
+# be the **first rule** of the chain: a jump that is evaluated after a
+# rule that accepts the traffic protects nothing.
+#
+# The listing of a chain begins with the **declaration** of the chain
+# (`-N DOCKER-USER`), and the declaration is not a rule. The check
+# therefore reads the first line that carries a rule.
+count_docker="$(printf '%s\n' "${owned_docker}" | grep -c . || true)"
+if [ "${count_docker}" != "1" ]; then
+  fail "the chain '${DOCKER_CHAIN}' carries ${count_docker} rule(s) of the laboratory, and it must carry exactly one."
+fi
+first_docker="$("${IPTABLES}" -t "${TABLE}" -S "${DOCKER_CHAIN}" | grep -E '^-A ' | head -1)"
+case "${first_docker}" in
+  *"${COMMENT}"*) ;;
+  *)
+    fail "the jump of the laboratory is not the first rule of the chain '${DOCKER_CHAIN}'."
+    ;;
+esac
+
+# The rule must select the **original** destination of the connection.
+# A rule that selects the translated port protects nothing: Docker
+# translated the port before the filter table read the packet.
+rule="${owned_chain}"
+require() {
+  case "${rule}" in
+    *"$1"*) ;;
+    *) fail "the rule of the laboratory does not carry '${1}'. The observed rule: ${rule}" ;;
+  esac
+}
+require "--ctorigdst ${ORIGINAL_ADDRESS}"
+require "--ctorigdstport ${ORIGINAL_PORT}"
+require "--ctdir ORIGINAL"
+require "! -s ${TRUSTED}"
+require "-i ${INTERFACE}"
+require "-j DROP"
+
+# The rule must **not** select the host port as the destination port of
+# the packet. This is the defect of the predecessor, and a rule that
+# carries it is a rule that never matches the forwarded traffic.
+case "${rule}" in
+  *"--dport ${ORIGINAL_PORT}"*)
+    fail "the rule of the laboratory selects the host port '--dport ${ORIGINAL_PORT}', and it never matches the forwarded traffic."
+    ;;
+esac
+
+# The jump must name the chain of the laboratory.
+case "${owned_docker}" in
+  *"-j ${CHAIN}"*) ;;
+  *) fail "the jump of the laboratory does not name the chain '${CHAIN}'. The observed rule: ${owned_docker}" ;;
+esac
+
+exit 0
