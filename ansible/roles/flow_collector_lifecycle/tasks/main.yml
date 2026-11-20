@@ -200,6 +200,20 @@
 # The revalidation is **read-only**, and it never writes a rule. A policy
 # that disappears without the daemon having been restarted is a condition
 # that the operator has to read about, and the unit fails.
+# The unit that **contains** a console whose source restriction has
+# vanished is installed **before** the unit of the revalidation, because
+# the unit of the revalidation refers to it with `OnFailure=`. A unit
+# that refers to a unit that does not exist fails to start, and the
+# guard would then never run.
+- name: Install the unit that contains the console of the laboratory
+  ansible.builtin.template:
+    src: flow-collector-firewall-containment.service.j2
+    dest: "/etc/systemd/system/{{ flow_collector_lifecycle_firewall_containment_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [lifecycle]
+
 - name: Install the unit that revalidates the policy of the firewall
   ansible.builtin.template:
     src: flow-collector-firewall-revalidate.service.j2

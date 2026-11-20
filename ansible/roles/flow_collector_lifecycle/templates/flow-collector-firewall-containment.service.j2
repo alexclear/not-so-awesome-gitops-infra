@@ -1,0 +1,63 @@
+[Unit]
+Description=Containment of the LAN console of the NetFlow laboratory collector
+Documentation=file:///usr/local/share/doc/netflow-lab-05/console-access.md
+# The containment of a console whose source restriction has vanished.
+#
+# The revalidation of the firewall is **read-only**: it detects a policy
+# that disappeared and it reports it. A detection that does not close the
+# exposure leaves the console published without its restriction, and the
+# window between the disappearance and the repair is exactly the window
+# that the ACT has to bound.
+#
+# The unit therefore **stops the publisher of the console**. The console
+# is published by the Compose project of the analytics path, and the
+# project is owned by the unit of the lifecycle:
+#
+#   {{ flow_collector_lifecycle_akvorado_unit_name }}
+#
+# The stop of that unit is the stop of the publication: the `ExecStop` of
+# the unit runs `docker compose down`, and the container of the reverse
+# proxy — the one that holds the published port — is removed with it. The
+# listener on the port of the console disappears, and an untrusted source
+# has nothing to reach.
+#
+# The containment is **deliberately not** a repair: it does not write a
+# rule and it does not restart the analytics path. The restriction is
+# restored by the unit of the restoration, and the analytics path is
+# started again by the operator or by the next run of the deployment.
+#
+# The unit is **not** wanted by a target: it is started by the
+# `OnFailure=` handler of the revalidation, and by nothing else.
+After=docker.service
+Requires=docker.service
+
+[Service]
+# The unit stops the publisher of the console.
+#
+# The stop is a **stop**, and not a restart: the publisher of the console
+# must not come back while the restriction of the console is absent.
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/bin/systemctl stop {{ flow_collector_lifecycle_akvorado_unit_name }}
+# The unit proves that the publisher is **gone**. The check reads the
+# state of the unit and it fails when the unit is still active: a
+# containment that did not stop the publisher is a containment that did
+# not happen, and the operator has to read about it.
+#
+# The check is a **shell** test and not the bare `systemctl is-active`:
+# `systemctl is-active` exits with the status 3 when the unit is
+# inactive, and systemd would read that status as a **failure** of the
+# containment — even though the inactive state is exactly the outcome
+# that the containment wants. The shell test turns the wanted state into
+# a success and the unwanted state into a failure.
+ExecStartPost=/bin/sh -c 'systemctl is-active {{ flow_collector_lifecycle_akvorado_unit_name }} >/dev/null 2>&1 && { echo "flow-collector: the publisher of the console is still active." >&2; exit 1; }; echo "flow-collector: the publisher of the console is stopped."'
+# The unit drives the systemd manager, and it does not need any privilege
+# beyond it.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true

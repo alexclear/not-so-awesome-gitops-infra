@@ -18,9 +18,13 @@
 # the connection. The rule therefore matches the forwarded traffic and
 # it survives the recreation of the container of the reverse proxy.
 #
-# The script is **convergent**: it removes exactly the rules that it
-# owns, it writes them again, and it verifies the effective policy. It
-# fails closed: any error of a command is a failure of the script.
+# The script is **convergent** and it is **idempotent**: it reads the
+# effective policy, and it writes **nothing** when the effective policy
+# is already the policy that the laboratory declares. When a repair is
+# necessary, the replacement is installed **before** the stale rule is
+# removed, so that the console carries an effective restriction
+# throughout the transaction. The script fails closed: any error of a
+# command is a failure of the script.
 #
 # The script does **not** touch the chain `DOCKER` of the `nat` table.
 # That chain belongs to Docker, and the laboratory never rewrites the
@@ -44,6 +48,96 @@ TRUSTED="{{ flow_collector_lifecycle_firewall_trusted_cidr }}"
 # ordinary forwarding of Docker already permits the trusted clients.
 DROP_RULE=(-i "${INTERFACE}" ! -s "${TRUSTED}" -p tcp -m conntrack --ctdir ORIGINAL --ctorigdst "${ORIGINAL_ADDRESS}" --ctorigdstport "${ORIGINAL_PORT}" -m comment --comment "${COMMENT}" -j DROP)
 JUMP_RULE=(-m comment --comment "${COMMENT}" -j "${CHAIN}")
+
+# --- The canonical form of a rule ---------------------------------------------
+#
+# The kernel **normalises** the order of the clauses of a rule when it
+# prints it: the rule that is written as
+#
+#   -i eth0 ! -s 192.168.50.0/24 -p tcp -m conntrack --ctdir ORIGINAL \
+#     --ctorigdst 192.168.50.69 --ctorigdstport 18443 ... -j DROP
+#
+# is printed as
+#
+#   -A FLOW-COLLECTOR-LAN ! -s 192.168.50.0/24 -i eth0 -p tcp \
+#     -m conntrack --ctorigdst 192.168.50.69 --ctorigdstport 18443 \
+#     --ctdir ORIGINAL ... -j DROP
+#
+# A comparison of the two texts would therefore always fail, and a
+# comparison of a **substring** of the two would accept a rule that
+# carries an additional clause that changes its meaning. The canonical
+# form of a rule is therefore the **sorted set of its clauses**, and two
+# rules are the same rule exactly when their canonical forms are equal.
+#
+# The negation of an option is a word of its own in the specification
+# that `iptables -S` prints (`! -s 192.168.50.0/24`), and it is kept
+# with the option that it negates.
+canonical() {
+  local specification="$1"
+  local -a words
+  local -a clauses
+  local word
+  local pending=""
+  local count=0
+  read -r -a words <<< "${specification}"
+  [ -n "${words[0]:-}" ] || return 0
+  # The name of the chain is **not** a clause of the rule. The
+  # specification of a rule begins with `-A <chain>`, and the chain is
+  # compared separately: two rules of two different chains are not the
+  # same rule, and the chain that carries them is part of the identity
+  # of the rule.
+  if [ "${words[0]:-}" = "-A" ]; then
+    # The chain is dropped from the **array**: `shift` would move the
+    # positional parameters of the function, and the array was already
+    # built from them.
+    words=("${words[@]:2}")
+  fi
+  for word in "${words[@]}"; do
+    if [ "${word}" = "!" ]; then
+      # The negation belongs to the clause that follows it.
+      pending="!"
+      continue
+    fi
+    case "${word}" in
+      -A|-N) continue ;;
+    esac
+    case "${word}" in
+      -*|=*)
+        if [ -n "${pending}" ]; then
+          clauses+=("${pending} ${word}")
+          pending=""
+        else
+          clauses+=("${word}")
+        fi
+        count=$((count + 1))
+        ;;
+      *)
+        # A **value** of an option: it is appended to the previous
+        # clause, because the clause is the pair of the option and of
+        # its value.
+        if [ "${count}" -gt 0 ]; then
+          clauses[$((count - 1))]="${clauses[$((count - 1))]} ${word}"
+        else
+          clauses+=("${word}")
+          count=$((count + 1))
+        fi
+        ;;
+    esac
+  done
+  if [ "${count}" -gt 0 ]; then
+    printf '%s\n' "${clauses[@]}" | LC_ALL=C sort
+  fi
+}
+
+# The canonical form of the rule of the laboratory, as the kernel would
+# print it and as the canonical form would compare it.
+expected_drop() {
+  canonical "-A ${CHAIN} ${DROP_RULE[*]}"
+}
+
+expected_jump() {
+  canonical "-A ${DOCKER_CHAIN} ${JUMP_RULE[*]}"
+}
 
 # --- The backend -------------------------------------------------------------
 #
@@ -73,6 +167,96 @@ if ! "${IPTABLES}" -m conntrack -h 2>&1 | grep -q -- '--ctorigdst'; then
   exit 1
 fi
 
+# --- The reading of the effective policy --------------------------------------
+#
+# The functions below read the **effective** policy of the kernel and
+# they answer one question each: does the chain of the laboratory carry
+# exactly the rule that the laboratory declares, and is that rule the
+# **first effective rule** of the chain?
+#
+# The answer is a comparison of the **canonical** forms, and not a
+# comparison of substrings. A rule that carries the expected clauses
+# **and** an additional clause that changes its meaning is a different
+# rule, and a rule that is preceded by a rule that accepts the traffic
+# protects nothing at all.
+observed_policy() {
+  local chain="$1"
+  local specification
+  local -a words
+  local -a owned
+  local count=0
+
+  while IFS= read -r specification; do
+    [ -n "${specification}" ] || continue
+    read -r -a words <<< "${specification}"
+    [ -n "${words[0]:-}" ] || continue
+    owned+=("${specification}")
+    count=$((count + 1))
+  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | grep -E '^-A ' || true)
+
+  # The rules of the laboratory, in their order.
+  if [ "${count}" -gt 0 ]; then
+    printf '%s\n' "${owned[@]}" | grep -F -- "${COMMENT}" || true
+  fi
+}
+
+# The **first effective rule** of the chain, whatever its owner is. The
+# kernel evaluates the rules of a chain in their order, and the first
+# rule that matches decides the fate of the packet. A restriction that
+# is not the first rule is a restriction that a preceding `ACCEPT` can
+# bypass.
+first_effective() {
+  local chain="$1"
+  "${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | grep -E '^-A ' | head -1 || true
+}
+
+# --- The state of the policy --------------------------------------------------
+#
+# The script reads the effective policy **before** it writes anything, and
+# it compares it with the policy that it declares. The comparison is
+# exact:
+#
+#   * the chain of the laboratory carries exactly **one** rule of the
+#     laboratory, and that rule is the **first effective rule** of the
+#     chain; and
+#   * the chain of Docker carries exactly **one** rule of the
+#     laboratory, and that rule is the **first effective rule** of the
+#     chain.
+#
+# When both conditions hold, the effective policy **is** the policy of
+# the laboratory, and the script writes **nothing**. The deployment of a
+# collector whose firewall is already correct therefore does not touch
+# the rules of the kernel at all: it is a genuine no-op, and not a
+# removal followed by a reinsertion that happens to produce the same
+# text.
+policy_is_effective() {
+  local drop_count
+  local jump_count
+  local first_chain
+  local first_docker
+  local observed
+
+  drop_count="$(observed_policy "${CHAIN}" | grep -c . || true)"
+  jump_count="$(observed_policy "${DOCKER_CHAIN}" | grep -c . || true)"
+
+  [ "${drop_count}" = "1" ] || return 1
+  [ "${jump_count}" = "1" ] || return 1
+
+  first_chain="$(first_effective "${CHAIN}")"
+  first_docker="$(first_effective "${DOCKER_CHAIN}")"
+
+  [ -n "${first_chain}" ] || return 1
+  [ -n "${first_docker}" ] || return 1
+
+  observed="$(canonical "${first_chain}")"
+  [ "${observed}" = "$(expected_drop)" ] || return 1
+
+  observed="$(canonical "${first_docker}")"
+  [ "${observed}" = "$(expected_jump)" ] || return 1
+
+  return 0
+}
+
 # --- The chain of the laboratory ---------------------------------------------
 #
 # The chain is created when it is absent. The chain of Docker is **not**
@@ -81,6 +265,84 @@ fi
 if ! "${IPTABLES}" -t "${TABLE}" -nL "${CHAIN}" >/dev/null 2>&1; then
   "${IPTABLES}" -t "${TABLE}" -N "${CHAIN}"
 fi
+
+# --- The no-op ----------------------------------------------------------------
+#
+# The effective policy is read **before** anything is written, and it is
+# compared with the policy that the laboratory declares. When the two are
+# the same, the script exits without touching a single rule of the
+# kernel.
+#
+# The predecessor of this ACT removed the rules of the laboratory and
+# wrote them again on **every** run. The resulting rules were
+# byte-identical, and the deployment reported no change — but the
+# restriction of the console was **absent** for the duration of the
+# transaction, and a failure between the removal and the insertion left
+# it absent for good. The comparison below is what makes the script a
+# genuine no-op.
+if policy_is_effective; then
+  exit 0
+fi
+
+# --- The rules that precede the restriction ------------------------------------
+#
+# The chain `FLOW-COLLECTOR-LAN` belongs to the **operator**, and not to
+# Docker. The laboratory therefore owns the **order** of the rules of that
+# chain, and not only the rules that it marks with its comment.
+#
+# A rule that precedes the restriction of the laboratory and that accepts
+# the traffic defeats the restriction: the kernel evaluates the rules of
+# a chain in their order, and the first rule that matches decides the
+# fate of the packet. Such a rule is removed by the policy, and the
+# removal is **announced**, because a rule that nobody expected to be
+# there is a fact that the operator has to know about.
+#
+# The rules that follow the restriction are **left alone**: they do not
+# weaken it, and the chain of the operator may carry rules that the
+# laboratory does not know about.
+#
+# The expectation is a **parameter**, and not a constant: the chain of
+# the laboratory carries the rule of the restriction, and the chain of
+# Docker carries the jump into it. A comparison of the rules of the chain
+# of Docker against the rule of the restriction would never match, and the
+# function would remove the jump of the laboratory on every run.
+remove_preceding() {
+  local chain="$1"
+  local expected="$2"
+  local specification
+  local -a words
+  local -a preceding
+  local count=0
+  local index=0
+  local chain_name=""
+
+  # The rules that precede the restriction of the laboratory.
+  while IFS= read -r specification; do
+    [ -n "${specification}" ] || continue
+    if [ "$(canonical "${specification}")" = "${expected}" ]; then
+      break
+    fi
+    preceding+=("${specification}")
+    count=$((count + 1))
+  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | grep -E '^-A ' || true)
+
+  index=0
+  while [ "${index}" -lt "${count}" ]; do
+    specification="${preceding[$index]}"
+    read -r -a words <<< "${specification}"
+    # The name of the chain is the first word after `-A`, and the rest of
+    # the specification is the rule itself.
+    chain_name="${words[1]:-}"
+    if [ -z "${chain_name}" ]; then
+      index=$((index + 1))
+      continue
+    fi
+    "${IPTABLES}" -t "${TABLE}" -D "${chain_name}" "${words[@]:2}" || true
+    echo "flow-collector: the rule '${specification}' preceded the restriction" \
+         "of the laboratory in the chain '${chain}' and has been removed." >&2
+    index=$((index + 1))
+  done
+}
 
 # --- The removal of the rules that the laboratory owns ------------------------
 #
@@ -96,25 +358,46 @@ fi
 # the words unquoted would lose the negation, and the rule would never
 # be removed. The rule of the laboratory would therefore accumulate on
 # every run, and the verification would report a duplicated rule.
+#
+# The removal keeps **one** instance of the rule that the laboratory
+# declares, and it removes every other rule that the laboratory owns.
+# The function is called **after** the installation of the replacement,
+# and the rule that it keeps is therefore the one that was installed a
+# moment earlier: the effective restriction of the console survives the
+# transaction, and a stale duplicate does not.
 remove_owned() {
   local chain="$1"
+  local keep="$2"
   local specification
   local -a words
+  local kept=0
   # The specification of a rule is a sequence of words separated by
   # spaces, and it therefore has to be read line by line.
   while IFS= read -r specification; do
     [ -n "${specification}" ] || continue
     read -r -a words <<< "${specification}"
     [ -n "${words[0]:-}" ] || continue
-    "${IPTABLES}" -t "${TABLE}" -D "${chain}" "${words[@]}"
-  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" | grep -F -- "${COMMENT}" | sed -e 's/^-A [^ ]* //')
+    # The first rule whose canonical form is the one that the laboratory
+    # declares is **kept**: it is the effective restriction of the
+    # console, and the transaction must not remove it.
+    if [ -n "${keep}" ] && [ "${kept}" -eq 0 ] \
+       && [ "$(canonical "${specification}")" = "${keep}" ]; then
+      kept=1
+      continue
+    fi
+    "${IPTABLES}" -t "${TABLE}" -D "${chain}" "${words[@]}" || true
+  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | grep -F -- "${COMMENT}" | sed -e 's/^-A [^ ]* //')
 }
-
-remove_owned "${CHAIN}"
-remove_owned "${DOCKER_CHAIN}"
 
 # --- The installation of the policy ------------------------------------------
 #
+# The rules that precede the restriction of the laboratory are removed
+# **first**: the restriction has to be the first effective rule of the
+# chain, and a rule that accepts the traffic before it defeats it. The
+# removal does not touch the restriction itself when it is already there.
+remove_preceding "${CHAIN}" "$(expected_drop)"
+remove_preceding "${DOCKER_CHAIN}" "$(expected_jump)"
+
 # The rule of the chain is inserted at the **first** position, so that
 # it is evaluated before every other rule of the chain.
 "${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1 "${DROP_RULE[@]}"
@@ -124,46 +407,36 @@ remove_owned "${DOCKER_CHAIN}"
 # forwarding of Docker.
 "${IPTABLES}" -t "${TABLE}" -I "${DOCKER_CHAIN}" 1 "${JUMP_RULE[@]}"
 
+# The **stale** rules of the laboratory are removed **after** the new ones
+# have been installed, and not before them: the chain of the laboratory
+# therefore carries an effective restriction **throughout** the
+# transaction. The predecessor of this ACT removed first and inserted
+# second, and the console was unprotected between the two steps — and
+# unprotected for good when the insertion failed.
+#
+# The removal keeps one instance of the rule that the laboratory
+# declares, so that the effective restriction survives the transaction
+# and a stale duplicate does not.
+remove_owned "${CHAIN}" "$(expected_drop)"
+remove_owned "${DOCKER_CHAIN}" "$(expected_jump)"
+
 # --- The verification of the effective policy --------------------------------
 #
 # The script reads the effective policy back and compares it with the
 # policy that it intended to write. A script that wrote a rule and that
 # cannot read it back has not installed anything.
-verify() {
-  local chain="$1"
-  local expected="$2"
-  local observed
-  observed="$("${IPTABLES}" -t "${TABLE}" -S "${chain}" | grep -F -- "${COMMENT}" | grep -c -- "${expected}" || true)"
-  if [ "${observed}" != "1" ]; then
-    echo "flow-collector: the chain '${chain}' carries ${observed} rule(s) that" \
-         "match '${expected}', and it must carry exactly one." >&2
-    "${IPTABLES}" -t "${TABLE}" -S "${chain}" >&2 || true
-    exit 1
-  fi
-}
-
-verify "${CHAIN}" "--ctorigdst ${ORIGINAL_ADDRESS}"
-verify "${CHAIN}" "--ctorigdstport ${ORIGINAL_PORT}"
-verify "${CHAIN}" "--ctdir ORIGINAL"
-verify "${CHAIN}" "! -s ${TRUSTED}"
-verify "${CHAIN}" "-i ${INTERFACE}"
-verify "${CHAIN}" "-j DROP"
-verify "${DOCKER_CHAIN}" "-j ${CHAIN}"
-
-# The rule must be the **first** rule of the chain of the laboratory: a
-# rule that is evaluated after a rule that accepts the traffic protects
-# nothing.
 #
-# The kernel prints the address of the original destination **before**
-# the port, and the check follows the order of the kernel.
-first_owned="$("${IPTABLES}" -t "${TABLE}" -S "${CHAIN}" | grep -F -- "${COMMENT}" | head -1)"
-case "${first_owned}" in
-  *"${ORIGINAL_ADDRESS}"*"${ORIGINAL_PORT}"*) ;;
-  *)
-    echo "flow-collector: the rule of the laboratory is not the first rule of" \
-         "the chain '${CHAIN}'." >&2
-    exit 1
-    ;;
-esac
+# The comparison is the **exact** comparison of `policy_is_effective`, and
+# not a comparison of substrings: the first effective rule of the chain
+# of the laboratory must be the rule that the laboratory declares, with
+# every clause of it and with nothing else.
+if ! policy_is_effective; then
+  echo "flow-collector: the policy of the laboratory could not be installed." >&2
+  echo "flow-collector: the chain '${CHAIN}' carries:" >&2
+  "${IPTABLES}" -t "${TABLE}" -S "${CHAIN}" >&2 || true
+  echo "flow-collector: the chain '${DOCKER_CHAIN}' carries:" >&2
+  "${IPTABLES}" -t "${TABLE}" -S "${DOCKER_CHAIN}" >&2 || true
+  exit 1
+fi
 
 exit 0

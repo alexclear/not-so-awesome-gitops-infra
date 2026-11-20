@@ -206,6 +206,97 @@ boot and says **nothing** about the rules of the kernel:
 flow-collector-firewall-revalidate.timer -> flow-collector-firewall-revalidate.service
 ```
 
+The unit of the revalidation is **transient**. It carries
+`Type=oneshot` and it deliberately does **not** carry
+`RemainAfterExit=`, and the reason is the interaction that
+`systemd.timer(5)` documents: "services with `RemainAfterExit=yes` set
+... are usually not suitable for activation via repetitive timers, as
+they will only be activated once, and then stay around forever", and a
+timer does not restart a unit that is already active.
+
+A unit that stays active after its first run is therefore activated
+**once**, and a guard that runs once proves nothing. The defect was
+observed on the live collector: the service stayed `active (exited)`,
+the timer reported `Trigger: n/a` and an empty
+`NextElapseUSecRealtime`, and the guard never detected a vanished
+restriction again. The timer measures the interval from the
+**completion** of the previous run:
+
+```ini
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+```
+
+### The containment of a vanished restriction
+
+The revalidation is **read-only**: it detects a policy that disappeared
+and it reports it. A detection that does not close the exposure leaves
+the console published without its restriction, and the window between the
+disappearance and the repair is exactly the window that has to be
+bounded.
+
+The unit of the revalidation therefore carries an `OnFailure=` handler
+that starts the **containment**:
+
+```ini
+[Unit]
+OnFailure=flow-collector-firewall-containment.service
+```
+
+The containment stops the **publisher** of the console, and it proves
+that the stop succeeded:
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl stop akvorado-stack.service
+ExecStartPost=/bin/sh -c 'systemctl is-active akvorado-stack.service >/dev/null 2>&1 && { echo "flow-collector: the publisher of the console is still active." >&2; exit 1; }; echo "flow-collector: the publisher of the console is stopped."'
+```
+
+The `ExecStop` of the unit of the analytics path runs
+`docker compose down`, and the container of the reverse proxy — the one
+that holds the published port — is removed with it. The listener on the
+port of the console disappears, and an untrusted source has nothing to
+reach.
+
+The containment is **durable**, and not only a moment of safety: the
+unit of the analytics path consults the **read-only** verification as
+its startup gate, so that a start that the capacity guard attempts
+while the policy is absent **fails**. The Compose project never starts,
+and the console is never published.
+
+The containment is deliberately **not** a repair: it does not write a
+rule and it does not restart the analytics path. The restoration of the
+policy is the job of the unit of the restoration, and the analytics
+path is started again by the operator or by the next run of the
+deployment.
+
+### The idempotence of the installation
+
+The script of the policy is a genuine **no-op** when the effective
+policy is already the policy that the laboratory declares: it reads the
+rules of the kernel, it compares them with the expectation, and it
+writes **nothing** when the two are the same. The rule of the
+laboratory is therefore never removed and reinserted, and its counters
+are never reset.
+
+When a repair **is** necessary, the replacement is installed **before**
+the stale rule is removed, so that the chain of the laboratory carries
+an effective restriction **throughout** the transaction.
+
+The comparison is **exact**. The kernel normalises the order of the
+clauses of a rule when it prints it, and the comparison is therefore a
+comparison of the **canonical** forms — the sorted sets of the clauses
+of the rules — and not a comparison of substrings. A comparison of
+substrings accepts a rule that carries the expected clauses **and** an
+additional clause that changes its meaning.
+
+The verification compares the **first effective rule** of the chain, and
+not a rule that is found **among** the rules of the chain. A rule that
+is preceded by a rule that accepts the traffic protects nothing, and it
+is rejected.
+
 The package `iptables-persistent` is **not** used: it **conflicts** with
 `ufw` on Ubuntu 24.04, and the two packages would remove each other on
 every run of the deployment.
@@ -410,6 +501,7 @@ lifecycle unit when they disagree.
 | the verification of the policy | `roles/flow_collector_lifecycle/templates/firewall-verify.sh.j2` |
 | the restoration of the policy | `roles/flow_collector_lifecycle/templates/flow-collector-docker-user.service.j2` |
 | the revalidation of the policy | `roles/flow_collector_lifecycle/templates/flow-collector-firewall-revalidate.timer.j2` |
+| the containment of a vanished restriction | `roles/flow_collector_lifecycle/templates/flow-collector-firewall-containment.service.j2` |
 | the private key of the authority | `roles/flow_collector_lan_console/defaults/main.yml` |
 | the credentials | `secrets/lan-console-credentials.sops.yaml` |
 

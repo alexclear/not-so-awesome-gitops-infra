@@ -189,3 +189,19 @@ flow_collector_lifecycle_firewall_revalidate_unit_name: >-
   flow-collector-firewall-revalidate.service
 flow_collector_lifecycle_firewall_revalidate_timer_name: >-
   flow-collector-firewall-revalidate.timer
+
+# The unit that **contains** a console whose source restriction has
+# vanished.
+#
+# The revalidation of the firewall is read-only: it detects the absence
+# of the restriction and it reports it. The containment is the unit that
+# the `OnFailure=` handler of the revalidation starts, and it stops the
+# publisher of the console. The exposure of a vanished restriction is
+# therefore bounded by the **detection**, and not only reported by it.
+#
+# The containment is a **separate** unit, and not a command of the
+# revalidation: a unit that fails must not run a command that stops the
+# analytics path, because the failure of a read-only check of the
+# firewall is not a condition of the analytics path.
+flow_collector_lifecycle_firewall_containment_unit_name: >-
+  flow-collector-firewall-containment.service

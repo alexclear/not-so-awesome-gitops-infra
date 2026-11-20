@@ -13,15 +13,47 @@ Documentation=file:///usr/local/share/doc/netflow-lab-05/console-access.md
 #
 # A revalidation that fails is a **visible** failure: the unit fails,
 # the journal carries the reason, and the operator is told that the
-# console lost its restriction. The unit does **not** repair the policy
-# on its own: a policy that disappears without the daemon having been
-# restarted is a condition that the operator has to read about.
+# console lost its restriction.
+#
+# The failure is also **contained**. The unit of the revalidation carries
+# an `OnFailure=` handler that stops the publisher of the console, so
+# that the exposure of a vanished restriction is bounded by the
+# **detection** and not only reported by it.
+#
+# The containment is a **separate** unit, and not an `ExecStopPost=` of
+# this unit: a unit that fails must not run a command that stops the
+# analytics path, because the failure of a read-only check is a
+# condition of the firewall and not a condition of the analytics path.
+# The `OnFailure=` handler is the mechanism that systemd provides for
+# exactly this: it runs when the unit **fails**, and only then.
+OnFailure={{ flow_collector_lifecycle_firewall_containment_unit_name }}
 After=docker.service
 Requires=docker.service
 
 [Service]
 Type=oneshot
-RemainAfterExit=true
+# The revalidation is **transient**: it completes and it becomes inactive.
+#
+# `RemainAfterExit=` is deliberately **not** set. systemd documents that
+# "services with `RemainAfterExit=yes` set ... are usually not suitable
+# for activation via repetitive timers, as they will only be activated
+# once, and then stay around forever", and `systemd.timer(5)` documents
+# that a timer does not restart a unit that is already active.
+#
+# The defect is not hypothetical. The unit of the first version of this
+# ACT carried `RemainAfterExit=true`, and the timer therefore fired
+# **once** on the live collector: the service stayed `active (exited)`
+# after its first successful run, the timer reported `Trigger: n/a` and
+# an empty `NextElapseUSecRealtime`, and the guard never detected a
+# vanished restriction again. The state `active (exited)` is not a proof
+# that the rules of the kernel still exist, and a guard that runs **once**
+# proves nothing at all.
+#
+# The unit therefore completes and becomes inactive, and the timer
+# activates it again on every expiration. This is the same decision that
+# ACT-NETFLOW-LAB-04 took for the capacity guard, and it is the same
+# reason.
+#
 # The check is **read-only**. It never writes a rule.
 ExecStart={{ flow_collector_lifecycle_firewall_verify_program }}
 # The unit only reads the rules of the kernel. It does not need any

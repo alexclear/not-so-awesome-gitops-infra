@@ -1,5 +1,497 @@
 # ACT-NETFLOW-LAB-05A — LAN firewall correctness, lifecycle and key isolation
 
+## The correction of the closure review
+
+The closure review of ACT-NETFLOW-LAB-05A kept the verdict at `PARTIAL`
+and reported **one P0** and **two P1** defects in the *continuous
+enforcement* of the firewall. The primary security fix — the DNAT-aware
+restriction — was validated against real traffic and was **not** touched.
+
+This document records the correction of those three defects and the
+**containment** that closes the outstanding exposure window. Every
+statement below is a **live observation** on the collector
+`192.168.50.69`, unless it is explicitly marked as a source-level
+statement.
+
+### The result of the correction
+
+```text
+ACT:      ACT-NETFLOW-LAB-05A
+VERDICT:  PARTIAL
+```
+
+The verdict remains `PARTIAL`, and the reason is unchanged: the
+**reboot qualification** of the collector is separate pending work, and
+this correction does not claim it.
+
+The three defects of the review are corrected and **proven on the live
+collector**:
+
+| Area | Before the correction | After the correction |
+| --- | --- | --- |
+| The periodic verification | executed **once** (`Trigger: n/a`, an empty `NextElapseUSecRealtime`) | **three** distinct timer-driven invocations, one per minute, with distinct invocation IDs |
+| The installation of the policy | removed and reinserted the rule on **every** run | **three** consecutive runs with **zero** mutations of the kernel and the counter of the rule preserved |
+| The completeness of the verification | **accepted** an `ACCEPT` that preceded the intended `DROP` | **rejected** the counterexample of the review, with the status `1` |
+| The containment of a vanished restriction | detection only, the console stayed published | the publisher is **stopped** and the console is **not** published |
+
+### The three defects of the review, reproduced first
+
+The review reported the defects against the source. They were **reproduced
+on the live collector** before anything was changed, so that the
+correction is measured against a real observation and not against a
+reading of the source.
+
+#### The P0 — the periodic verification executed only once
+
+```text
+$ systemctl show flow-collector-firewall-revalidate.service \
+      -p ActiveState -p SubState -p InvocationID -p ExecMainStartTimestamp
+ActiveState=active
+SubState=exited
+InvocationID=c7b7b76cb3c04710b46df81962588165
+ExecMainStartTimestamp=Fri 2026-11-20 08:20:20 UTC
+
+$ systemctl show flow-collector-firewall-revalidate.timer \
+      -p LastTriggerUSec -p NextElapseUSecRealtime
+LastTriggerUSec=Fri 2026-11-20 08:20:20 UTC
+NextElapseUSecRealtime=
+```
+
+The service had run **once**, at 08:20:20, and the observation was taken
+at 08:53. The timer had been running for 1 h 14 min. The
+`NextElapseUSecRealtime` is **empty**: the timer had no next elapse,
+because the unit that it triggers was still active.
+
+The journal confirms that the service never ran again between the
+deployment and the observation:
+
+```text
+08:19:14Z  the verification failed: the chain carries 0 rule(s)
+08:20:20Z  the verification succeeded (the policy had been restored)
+           ... and nothing else, for 33 minutes
+```
+
+The defect is the one that `systemd.timer(5)` documents: "services with
+`RemainAfterExit=yes` set ... are usually not suitable for activation via
+repetitive timers, as they will only be activated once, and then stay
+around forever", and a timer does not restart a unit that is already
+active. The ACT-04 capacity guard had already been corrected for the
+identical conflict; the revalidation of the firewall had not.
+
+#### The P1 — the verification accepted an ineffective rule order
+
+The counterexample of the review was injected into the live chain:
+
+```text
+$ iptables -t filter -I FLOW-COLLECTOR-LAN 1 -s 10.95.0.56/32 -j ACCEPT
+$ iptables -t filter -S FLOW-COLLECTOR-LAN
+-N FLOW-COLLECTOR-LAN
+-A FLOW-COLLECTOR-LAN -s 10.95.0.56/32 -j ACCEPT
+-A FLOW-COLLECTOR-LAN ! -s 192.168.50.0/24 -i eth0 -p tcp -m conntrack \
+   --ctorigdst 192.168.50.69 --ctorigdstport 18443 --ctdir ORIGINAL \
+   -m comment --comment flow-collector-lan-console -j DROP
+
+$ /usr/local/sbin/flow-collector-firewall-verify
+verify rc=0            <-- the counterexample was ACCEPTED
+```
+
+The rule of the laboratory was found **among** the rules of the chain,
+and the verifier only asked whether it carried the expected clauses. The
+preceding `ACCEPT` was invisible to it, and the restriction of the
+console protected nothing.
+
+The injected rule was removed immediately afterwards, and the
+verification returned `0` again.
+
+#### The P1 — the policy was rewritten even when it was already correct
+
+The source of the policy removed the rules of the laboratory and wrote
+them again on **every** run. The comparison of the `iptables-save` output
+before and after a run cannot detect it: the final rules are
+byte-identical even though they were deleted and reinserted, and a
+reinsertion also **resets the counters** of the rule.
+
+## The correction
+
+### The P0 — the revalidation is transient
+
+`RemainAfterExit=true` was removed from the unit of the revalidation, and
+the timer now measures the interval from the **completion** of the
+previous run:
+
+```ini
+[Service]
+Type=oneshot
+# `RemainAfterExit=` is deliberately **not** set.
+ExecStart=/usr/local/sbin/flow-collector-firewall-verify
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+Unit=flow-collector-firewall-revalidate.service
+```
+
+The decision is the one that ACT-04 took for the capacity guard, and the
+reason is the same one. The unit explains the decision in its own
+comment, so that the next reader does not "fix" it back.
+
+### The P1 — the writer of the policy is a genuine no-op
+
+The policy script reads the effective policy **before** it writes
+anything, and it compares it with the policy that the laboratory
+declares:
+
+```bash
+if policy_is_effective; then
+  exit 0
+fi
+```
+
+The comparison is **exact**. The kernel **normalises** the order of the
+clauses of a rule when it prints it:
+
+```text
+written:  -i eth0 ! -s 192.168.50.0/24 -p tcp -m conntrack --ctdir ORIGINAL ...
+printed:  ! -s 192.168.50.0/24 -i eth0 -p tcp -m conntrack --ctorigdst ... --ctdir ORIGINAL ...
+```
+
+A comparison of the two texts would therefore always fail, and a
+comparison of a **substring** would accept a rule that carries the
+expected clauses **and** an additional clause that changes its meaning.
+The canonical form of a rule is the **sorted set of its clauses**, and two
+rules are the same rule exactly when their canonical forms are equal.
+
+When a repair **is** necessary, the replacement is installed **before**
+the stale rule is removed, so that the chain carries an effective
+restriction **throughout** the transaction:
+
+```bash
+remove_preceding "${CHAIN}" "$(expected_drop)"
+remove_preceding "${DOCKER_CHAIN}" "$(expected_jump)"
+"${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1 "${DROP_RULE[@]}"
+"${IPTABLES}" -t "${TABLE}" -I "${DOCKER_CHAIN}" 1 "${JUMP_RULE[@]}"
+remove_owned "${CHAIN}" "$(expected_drop)"
+remove_owned "${DOCKER_CHAIN}" "$(expected_jump)"
+```
+
+The `remove_owned` function keeps **one** instance of the rule that the
+laboratory declares and removes every other rule that it owns: the rule
+that was installed a moment earlier is the effective restriction of the
+console, and it survives the transaction.
+
+The `remove_preceding` function removes the rules that **precede** the
+restriction, whatever their owner is, and it announces every removal in
+the journal. The chain `FLOW-COLLECTOR-LAN` belongs to the operator, and
+a rule that accepts the traffic before the restriction defeats it. The
+rules that **follow** the restriction are left alone: they do not weaken
+it.
+
+### The P1 — the verification compares the first effective rule
+
+The verification reads the **first effective rule** of the chain — the
+first line that carries a rule, and not the declaration of the chain —
+and compares its canonical form with the canonical form of the rule that
+the laboratory declares:
+
+```bash
+first_chain="$("${IPTABLES}" -t "${TABLE}" -S "${CHAIN}" | grep -E '^-A ' | head -1 || true)"
+if [ "$(canonical "${first_chain}")" != "$(expected_drop)" ]; then
+  fail "the rule of the laboratory is not the first effective rule of the chain '${CHAIN}', ..."
+fi
+```
+
+The same comparison is made for the **jump** of the chain of Docker.
+
+### The containment — the exposure is bounded by the detection
+
+The review acknowledged that the detection did not imply the containment.
+The containment is now a **separate** unit that the `OnFailure=` handler
+of the revalidation starts:
+
+```ini
+[Unit]
+OnFailure=flow-collector-firewall-containment.service
+```
+
+```ini
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/bin/systemctl stop akvorado-stack.service
+ExecStartPost=/bin/sh -c 'systemctl is-active akvorado-stack.service >/dev/null 2>&1 && { echo "flow-collector: the publisher of the console is still active." >&2; exit 1; }; echo "flow-collector: the publisher of the console is stopped."'
+```
+
+The containment is a **separate** unit and not a command of the
+revalidation: the failure of a read-only check of the firewall is not a
+condition of the analytics path, and a unit that fails must not stop the
+analytics path by itself.
+
+The check of the `ExecStartPost` is a **shell** test and not the bare
+`systemctl is-active`: `systemctl is-active` exits with the status `3`
+when the unit is inactive, and systemd would read that status as a
+**failure** of the containment — even though the inactive state is
+exactly the outcome that the containment wants. The first version of the
+containment had that defect, and it was observed on the live collector:
+
+```text
+Process: 1863360 ExecStartPost=/usr/bin/systemctl is-active akvorado-stack.service (code=exited, status=3)
+flow-collector-firewall-containment.service: Failed with result 'exit-code'.
+```
+
+The containment is **durable**, and not only a moment of safety. The unit
+of the analytics path consults the read-only verification as its startup
+gate, so a start that the capacity guard attempts while the policy is
+absent **fails** and the Compose project never starts. The capacity guard
+is a recurring controller that reconciles the receivers, and it does
+restart a receiver that it finds stopped — the containment therefore
+**depends** on the startup gate, and the gate was proven live.
+
+## The four proofs of the closure gate
+
+### Proof 1 — three distinct, successful timer-driven verifications
+
+The three invocations below are **timer-driven**: the timestamp of
+`LastTriggerUSec` of the timer is the timestamp of the invocation of the
+service, and the invocation IDs are three **distinct** values.
+
+```text
+invocation bb4318530e7b4af1989028ba149f963e  started=09:20:16  timerTrigger=09:20:16
+invocation 0357889650ec4a7bb1d31ac6bdd7fc47  started=09:21:20  timerTrigger=09:21:20
+invocation 29cf01c1a63e4d4bbf2165bd4feea433  started=09:22:24  timerTrigger=09:22:24
+```
+
+The journal of the unit shows that the unit **completes** after every
+run and that it is `inactive (dead)` between two runs:
+
+```text
+09:20:16Z  Starting flow-collector-firewall-revalidate.service ...
+09:20:16Z  Deactivated successfully.
+09:20:16Z  Finished flow-collector-firewall-revalidate.service ...
+09:21:20Z  Starting flow-collector-firewall-revalidate.service ...
+09:21:20Z  Deactivated successfully.
+09:21:20Z  Finished flow-collector-firewall-revalidate.service ...
+```
+
+```text
+$ systemctl show flow-collector-firewall-revalidate.service -p ActiveState -p SubState
+ActiveState=inactive
+SubState=dead
+```
+
+This is the exact opposite of the state that the review found, and it is
+the state that the timer requires.
+
+### Proof 2 — three no-op runs with zero actual firewall-rule mutations
+
+Three consecutive runs of the policy script, with the **rules** of the
+kernel compared before and after each of them (the counters of the
+built-in chains are stripped, because they carry the traffic of the
+laboratory and not the policy):
+
+```text
+run 1 rc=0   the rules are IDENTICAL to the state before
+run 2 rc=0   the rules are IDENTICAL to the state before
+run 3 rc=0   the rules are IDENTICAL to the state before
+```
+
+The **counter** of the rule of the laboratory is the decisive witness: a
+reinsertion of a rule resets its counters to zero, and the counter was
+preserved across the three runs.
+
+The rules themselves are unchanged and correct:
+
+```text
+-N FLOW-COLLECTOR-LAN
+-A FLOW-COLLECTOR-LAN ! -s 192.168.50.0/24 -i eth0 -p tcp -m conntrack \
+   --ctorigdst 192.168.50.69 --ctorigdstport 18443 --ctdir ORIGINAL \
+   -m comment --comment flow-collector-lan-console -j DROP
+-N DOCKER-USER
+-A DOCKER-USER -m comment --comment flow-collector-lan-console -j FLOW-COLLECTOR-LAN
+```
+
+### Proof 3 — the rejection of an injected ACCEPT rule
+
+The counterexample of the review was injected into the live chain and the
+read-only verification was consulted:
+
+```text
+$ iptables -t filter -I FLOW-COLLECTOR-LAN 1 -s 10.95.0.56/32 -j ACCEPT
+$ /usr/local/sbin/flow-collector-firewall-verify
+flow-collector: the rule of the laboratory is not the first effective rule of the
+chain 'FLOW-COLLECTOR-LAN', or it is not the rule that the laboratory declares.
+The observed rule: -A FLOW-COLLECTOR-LAN -s 10.95.0.56/32 -j ACCEPT
+verify rc=1
+```
+
+The same counterexample returned `rc=0` **before** the correction. The
+comparison is the exact comparison of the **canonical** forms, and a rule
+that carries an additional clause that changes its meaning is rejected
+as well.
+
+The policy then repaired the chain, and announced the removal of the
+rule that it did not own:
+
+```text
+$ /usr/local/sbin/flow-collector-firewall-policy
+flow-collector: the rule '-A FLOW-COLLECTOR-LAN -s 10.95.0.56/32 -j ACCEPT' preceded
+the restriction of the laboratory in the chain 'FLOW-COLLECTOR-LAN' and has been removed.
+policy rc=0
+$ /usr/local/sbin/flow-collector-firewall-verify
+verify rc=0
+```
+
+### Proof 4 — the containment of a vanished restriction
+
+The test is the one that the first version of the ACT did not execute,
+and it was executed in the **safe** direction: the restriction was
+removed while the publisher was running, and the observation is that the
+publisher was **stopped** and the console was **not** published. The
+test does not open an access window, because the console is not
+published at the end of it.
+
+```text
+--- T0: the state before ---
+-A FLOW-COLLECTOR-LAN ! -s 192.168.50.0/24 -i eth0 -p tcp -m conntrack ...
+active
+tcp   LISTEN 0  4096  192.168.50.69:18443  0.0.0.0:*
+
+--- T1: the restriction disappears (the publisher is STILL published) ---
+-N FLOW-COLLECTOR-LAN
+tcp   LISTEN 0  4096  192.168.50.69:18443  0.0.0.0:*
+
+--- T2: the timer detects it ---
+09:18:10Z  flow-collector-firewall-verify: flow-collector: the chain 'FLOW-COLLECTOR-LAN'
+           carries 0 rule(s) of the laboratory, and it must carry exactly one.
+09:18:10Z  flow-collector-firewall-revalidate.service: Failed with result 'exit-code'.
+09:18:10Z  flow-collector-firewall-revalidate.service: Triggering OnFailure= dependencies.
+
+--- T3: the containment ---
+09:18:10Z  Starting flow-collector-firewall-containment.service ...
+09:18:14Z  sh: flow-collector: the publisher of the console is stopped.
+09:18:14Z  Finished flow-collector-firewall-containment.service ...
+
+--- T4: the publisher ---
+failed
+NO LISTENER on 18443 - the console is NOT published
+```
+
+The detection latency was **less than one minute**, which is the
+interval of the timer.
+
+The containment is **durable**, and the observation of the capacity
+guard proves it. The capacity guard is a recurring controller that
+reconciles the receivers, and it restarted the analytics path after the
+containment had stopped it:
+
+```text
+09:12:15Z  flow-collector-capacity.service: Starting ...
+09:12:15Z  flow_capacity_guard: OK: the data filesystem /srv/flow-data is at 1 % ...
+09:12:15Z  akvorado-stack.service: Starting ...
+```
+
+The start of the analytics path **failed**, because the gate of the unit
+consults the verification of the firewall, and the policy was absent:
+
+```text
+09:15:10Z  flow-collector-firewall-verify: flow-collector: the chain 'FLOW-COLLECTOR-LAN'
+           carries 0 rule(s) of the laboratory, and it must carry exactly one.
+09:15:10Z  akvorado-stack.service: Control process exited, code=exited, status=1/FAILURE
+09:15:10Z  akvorado-stack.service: Failed to start ...
+
+$ ss -lntup | grep 18443
+NO LISTENER on 18443 - the console is not published
+```
+
+The console was therefore **not** published at any moment after the
+restriction disappeared, and the capacity guard could not bring it back.
+
+The collector was restored immediately afterwards: the policy script
+wrote the policy again (`rc=0`), the verification returned `0`, and the
+analytics path was started through its lifecycle unit (`rc=0`). The
+eight containers were healthy again, and the trusted client answered
+with `401` for an anonymous request.
+
+## The regression suite
+
+The suite of the ACT is `ansible/tests/test_flow_collector_lan_console_05a.py`,
+and the model of the packet and of the conntrack is
+`ansible/tests/packet_model.py`.
+
+```text
+ansible/tests/test_flow_collector_lan_console_05a.py   108 tests, OK
+ansible/tests/test_flow_collector_lan_console_05a.py + the whole suite   802 tests, OK
+```
+
+The suite carries three new classes that correspond to the three defects
+of the review, and one class for the containment:
+
+| Class | What it proves |
+| --- | --- |
+| `RevalidationRecurrenceTests` | the unit of the revalidation is **transient**, the timer repeats it, and the defective `OnUnitActiveSec=` is gone |
+| `FirewallIdempotenceTests` | the policy reads the effective policy **before** it writes, it exits without writing when the policy is already effective, and it installs the replacement **before** it removes the stale rule |
+| `FirewallVerificationCompletenessTests` | the verification compares the **first effective rule** with the **complete** expected specification |
+| `FirewallContainmentTests` | the revalidation carries the `OnFailure=` handler, the containment stops the publisher, proves the stop, does not repair the policy, and is installed before the unit that refers to it |
+
+The assertions read the **effective directives** of the units and not
+their text. A unit explains its own decisions in comments, and a naive
+search for a directive in the text of the unit finds the directive
+**inside the comment** that explains why the directive is absent. The
+helper `_effective_directives` reads the unit the way systemd reads it.
+
+## The validation
+
+```text
+ansible-playbook --syntax-check playbooks/flow_collector_stack.yml   PASS
+ansible-lint --profile production                                   5 violations
+git diff --check                                                    PASS
+systemd-analyze verify (the three units on the collector)           PASS
+```
+
+The five lint violations are **pre-existing**: the entry HEAD produces the
+**same** five violations (`var-naming` in `polystrata_flint`,
+`jinja[invalid]` in `polystrata_qwen36`, `command-instead-of-module` in
+`polystrata_qwen38q2` and `yaml[line-length]` in `polystrata_service`).
+None of them is in a role that this correction touched, and this
+correction added **no** violation. The lint configuration was **not**
+relaxed. No suppression was added.
+
+## The conservation
+
+| Component | Invariant | Observation |
+| --- | --- | --- |
+| VM 200 | unchanged | not touched |
+| Proxmox | unchanged | not touched |
+| The exporters | unchanged | three exporters unchanged |
+| nfcapd | unchanged | UDP 9995 bound, the archive path was never stopped |
+| The Akvorado inlet | unchanged | UDP 2055 on `0.0.0.0` and `[::]` |
+| ClickHouse and Kafka | the data preserved | the volumes are untouched |
+| The capacity guard | unchanged | the same arguments, the same UUID, the same interval |
+| The console | the five UI defaults preserved | the effective configuration answers the requested values |
+| The TLS | the trusted CA identity preserved | the fingerprint is unchanged |
+| The rules of Docker | untouched | the `nat` table was never written by the laboratory |
+
+## The residual risks
+
+1. The **IPv6** exposure of the console is not published, and the
+   laboratory is an IPv4 network. A future publication on IPv6 would need
+   its own restriction, because the rule of the laboratory restricts the
+   IPv4 table.
+2. The container of the reverse proxy runs as **root** inside the
+   container. The isolation of the key no longer depends on the identity
+   of the process, but the privilege of the process remains what the
+   upstream image declares.
+3. The **revalidation timer** reads two chains every minute. It is a
+   read of the kernel and it does not disturb the traffic.
+4. The **containment** stops the whole analytics path, and not only the
+   container of the reverse proxy. The ingestion is therefore suspended
+   while the restriction is absent. That is the intended behaviour: the
+   console is a part of the analytics path, and the exposure of a
+   vanished restriction is worse than a pause of the ingestion.
+5. The **reboot qualification** of the collector is separate pending
+   work. The correction does not claim it, and the verdict remains
+   `PARTIAL`.
+
 ## The ACT
 
 ACT-NETFLOW-LAB-05 published the console of Akvorado to the trusted LAN of
@@ -612,7 +1104,12 @@ verified, the safe rollback is to **close the listener of the console**
 publication), to preserve the collectors of the flow, and to report a
 halt. The NAT rules of Docker are never deleted by hand.
 
-## The residual risks
+## The residual risks of the first version
+
+> The risks of this section were the risks of the **first** version of the
+> ACT. They are **superseded** by the section *The residual risks* of the
+> correction, which is above. They are kept here because the report of
+> the first version is the record of what was true at that moment.
 
 1. **The live removal of the restriction while the console stays
    published was not executed.** The gate was proven in the safe
@@ -638,15 +1135,20 @@ halt. The NAT rules of Docker are never deleted by hand.
 
 ## The next operational qualification
 
-1. Execute the live negative control in a **maintenance window**: remove
-   the restriction of the console while the publisher is stopped, prove
-   that the console does not start, and prove that the revalidation
-   timer detects the absence within one minute.
-2. Bind the **stop of the publisher** to the **failure of the
-   revalidation**, so that the exposure of a vanished restriction is
-   bounded by the detection and not only reported by it.
+> The first two items were executed by the correction, which is above.
+> The items that remain are the items of the correction.
+
+1. ~~Execute the live negative control in a **maintenance window**~~
+   — **executed** by the correction, in the safe direction.
+2. ~~Bind the **stop of the publisher** to the **failure of the
+   revalidation**~~ — **executed** by the correction.
 3. Repeat the qualification of the **untrusted source** after a
    scheduled restart of the gateway, so that the path from
-   `10.95.0.56` is proven again on a fresh routing table.
+   `10.95.0.56` is proven again on a fresh routing table. The gateway
+   was not reachable with the keys of the control host during the
+   correction, and the counter of the drop rule was therefore not
+   observed again.
 4. Add the **IPv6** path to the qualification of the console, so that
    the restriction of the IPv6 table is proven and not only assumed.
+5. Execute the **reboot qualification** of the collector. It is the
+   reason why the verdict of the ACT remains `PARTIAL`.

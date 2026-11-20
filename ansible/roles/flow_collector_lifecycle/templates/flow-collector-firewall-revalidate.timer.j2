@@ -18,8 +18,22 @@ Documentation=file:///usr/local/share/doc/netflow-lab-05/console-access.md
 # not to disturb the laboratory. Every minute is the interval of the
 # capacity guard, and the check is a read of two chains.
 [Timer]
+# The timer re-arms **after the unit has completed**.
+#
+# `OnUnitInactiveSec=` is used, and not `OnUnitActiveSec=`, because the
+# revalidation is a **transient** `oneshot`: it completes and it becomes
+# inactive, and the timer therefore measures the interval from the
+# completion of the previous run. `OnUnitActiveSec=` would measure the
+# interval from the *activation* of the previous run, and a run that
+# outlives its interval would postpone the next one by the length of the
+# run.
+#
+# Either way the timer **requires** that the unit is transient. A unit
+# that carries `RemainAfterExit=true` stays active after its first run,
+# and a timer does not restart an active unit: the revalidation would
+# then run **once**, and the guard would prove nothing.
 OnBootSec=2min
-OnUnitActiveSec=1min
+OnUnitInactiveSec=1min
 AccuracySec=10s
 Unit=flow-collector-firewall-revalidate.service
 

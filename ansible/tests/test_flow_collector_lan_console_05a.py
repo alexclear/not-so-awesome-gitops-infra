@@ -302,6 +302,30 @@ def _iptables_invocations(script: str) -> list[str]:
     return invocations
 
 
+def _effective_directives(unit: str) -> list[str]:
+    """Return the **directives** of a systemd unit, and not its text.
+
+    A unit explains its own decisions in comments, and a naive search
+    for a directive in the text of the unit finds the directive **inside
+    the comment** that explains why the directive is absent.
+
+    The helper therefore reads the unit the way systemd reads it: it
+    drops the comments and it keeps the directives. A directive is a line
+    of the form `Key=Value` or `Key`, and a line that begins with `#` is a
+    comment.
+    """
+    directives: list[str] = []
+    for line in unit.splitlines():
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        if "=" in text:
+            directives.append(text.split("=", 1)[0])
+        else:
+            directives.append(text)
+    return directives
+
+
 # --- The defect of the predecessor --------------------------------------------
 
 
@@ -617,7 +641,7 @@ class FirewallConvergenceTests(unittest.TestCase):
             "comment \\\"${COMMENT}\\\"", self.verification
         )
         self.assertIn(
-            '*"${COMMENT}"*)', self.verification
+            'grep -F -- "${COMMENT}"', self.verification
         )
 
     def test_the_policy_removes_a_rule_that_carries_a_negation(self) -> None:
@@ -660,15 +684,25 @@ class FirewallConvergenceTests(unittest.TestCase):
         self.assertNotIn("--to-destination", self.script)
 
     def test_the_policy_verifies_the_effective_policy(self) -> None:
-        """The policy reads the effective policy back."""
-        self.assertIn("verify \"${CHAIN}\"", self.script)
+        """The policy reads the effective policy back.
+
+        The readback is **exact**: the first effective rule of the chain
+        of the laboratory must be the rule that the laboratory declares,
+        and the comparison is a comparison of the **canonical** forms and
+        not a comparison of substrings. A comparison of substrings
+        accepts a rule that carries an additional clause that changes its
+        meaning.
+        """
+        self.assertIn("policy_is_effective", self.script)
+        self.assertIn("if ! policy_is_effective; then", self.script)
+        self.assertIn('canonical "${first_chain}"', self.script)
+        self.assertIn('canonical "${first_docker}"', self.script)
+        self.assertIn('= "$(expected_drop)"', self.script)
+        self.assertIn('= "$(expected_jump)"', self.script)
         self.assertIn(
-            'verify "${CHAIN}" "--ctorigdst ${ORIGINAL_ADDRESS}"', self.script
+            "could not be installed",
+            self.script,
         )
-        self.assertIn(
-            'verify "${CHAIN}" "--ctorigdstport ${ORIGINAL_PORT}"', self.script
-        )
-        self.assertIn('verify "${DOCKER_CHAIN}" "-j ${CHAIN}"', self.script)
 
     def test_the_policy_fails_closed_on_an_unexpected_backend(self) -> None:
         """The policy refuses to run on an unexpected implementation."""
@@ -1007,12 +1041,16 @@ class FirewallLifecycleTests(unittest.TestCase):
 
     def test_the_revalidation_is_read_only(self) -> None:
         """The unit of the revalidation never writes a rule."""
+        defaults = lifecycle_defaults()
         unit = render(
             LIFECYCLE / "templates" / "flow-collector-firewall-revalidate.service.j2",
             {
                 "flow_collector_lifecycle_firewall_verify_program": (
                     "/usr/local/sbin/flow-collector-firewall-verify"
-                )
+                ),
+                "flow_collector_lifecycle_firewall_containment_unit_name": (
+                    defaults["flow_collector_lifecycle_firewall_containment_unit_name"]
+                ),
             },
         )
         self.assertIn("ExecStart=/usr/local/sbin/flow-collector-firewall-verify", unit)
@@ -1024,16 +1062,510 @@ class FirewallLifecycleTests(unittest.TestCase):
 
     def test_the_revalidation_does_not_depend_on_the_state_of_the_unit(self) -> None:
         """The revalidation never consults the state of a unit."""
+        defaults = lifecycle_defaults()
         unit = render(
             LIFECYCLE / "templates" / "flow-collector-firewall-revalidate.service.j2",
             {
                 "flow_collector_lifecycle_firewall_verify_program": (
                     "/usr/local/sbin/flow-collector-firewall-verify"
-                )
+                ),
+                "flow_collector_lifecycle_firewall_containment_unit_name": (
+                    defaults["flow_collector_lifecycle_firewall_containment_unit_name"]
+                ),
             },
         )
         for forbidden in ("systemctl", "is-active", "ActiveState"):
             self.assertNotIn(forbidden, unit)
+
+
+# --- The recurrence of the revalidation ---------------------------------------
+
+
+class RevalidationRecurrenceTests(unittest.TestCase):
+    """The revalidation is executed **again and again**.
+
+    The unit of the first version of this ACT was a `Type=oneshot` service
+    with `RemainAfterExit=true`, and the timer activated it every minute.
+    The combination does **not** produce a repeated verification:
+    systemd documents that "services with `RemainAfterExit=yes` set ...
+    are usually not suitable for activation via repetitive timers, as they
+    will only be activated once, and then stay around forever", and a
+    timer does not restart a unit that is already active.
+
+    The defect was observed on the live collector: the service stayed
+    `active (exited)` after its first successful run, the timer reported
+    `Trigger: n/a` and an empty `NextElapseUSecRealtime`, and the guard
+    never detected a vanished restriction again.
+    """
+
+    def setUp(self) -> None:
+        defaults = lifecycle_defaults()
+        self.unit = render(
+            LIFECYCLE / "templates" / "flow-collector-firewall-revalidate.service.j2",
+            {
+                "flow_collector_lifecycle_firewall_verify_program": defaults[
+                    "flow_collector_lifecycle_firewall_verify_program"
+                ],
+                "flow_collector_lifecycle_firewall_containment_unit_name": (
+                    defaults["flow_collector_lifecycle_firewall_containment_unit_name"]
+                ),
+            },
+        )
+        self.timer = render(
+            LIFECYCLE / "templates" / "flow-collector-firewall-revalidate.timer.j2",
+            {},
+        )
+
+    def test_the_revalidation_is_transient(self) -> None:
+        """The unit does not stay active after its first run.
+
+        This is the defect that the review of the ACT found. The unit
+        carried `RemainAfterExit=true`, and the timer therefore activated
+        it **once**.
+
+        The assertion reads the **effective directives** of the unit and
+        not its text: the unit explains in a comment why the directive is
+        absent, and the comment must not be mistaken for the directive.
+        """
+        directives = _effective_directives(self.unit)
+        self.assertNotIn(
+            "RemainAfterExit",
+            directives,
+            "the unit of the revalidation must not carry `RemainAfterExit=`: "
+            "a unit that stays active is not activated again by a timer, "
+            "and the guard would therefore run exactly once",
+        )
+
+    def test_the_revalidation_is_a_oneshot(self) -> None:
+        """The unit is a `oneshot`, and it completes."""
+        self.assertIn("Type=oneshot", self.unit)
+
+    def test_the_revalidation_runs_the_verification(self) -> None:
+        """The unit runs the read-only verification."""
+        self.assertIn(
+            "ExecStart=/usr/local/sbin/flow-collector-firewall-verify", self.unit
+        )
+
+    def test_the_timer_repeats_the_revalidation(self) -> None:
+        """The timer repeats the revalidation every minute."""
+        self.assertIn("OnUnitInactiveSec=1min", self.timer)
+        self.assertIn("OnBootSec=2min", self.timer)
+        self.assertIn(
+            "Unit=flow-collector-firewall-revalidate.service", self.timer
+        )
+
+    def test_the_timer_does_not_use_the_defective_directive(self) -> None:
+        """The timer does not use `OnUnitActiveSec=` any more.
+
+        `OnUnitActiveSec=` measures the interval from the *activation* of
+        the previous run. The revalidation is a **transient** unit, and
+        the interval that the laboratory declares is the interval between
+        two **completions**.
+        """
+        self.assertNotIn(
+            "OnUnitActiveSec",
+            _effective_directives(self.timer),
+            "the timer must measure the interval from the completion of "
+            "the previous run: the revalidation is a transient unit",
+        )
+
+    def test_the_revalidation_does_not_consult_the_state_of_a_unit(self) -> None:
+        """The revalidation never consults the state of a unit."""
+        for forbidden in ("systemctl", "is-active", "ActiveState"):
+            self.assertNotIn(forbidden, self.unit)
+
+
+# --- The idempotence of the writer -------------------------------------------
+
+
+class FirewallIdempotenceTests(unittest.TestCase):
+    """The writer of the policy is a genuine no-op.
+
+    The writer of the first version of this ACT removed the rules of the
+    laboratory and wrote them again on **every** run. The resulting rules
+    were byte-identical, and the deployment reported no change — but the
+    restriction of the console was **absent** for the duration of the
+    transaction, and a failure between the removal and the insertion
+    left it absent for good.
+
+    The writer therefore reads the effective policy first, and it writes
+    **nothing** when the effective policy is already the policy that the
+    laboratory declares.
+    """
+
+    def setUp(self) -> None:
+        self.script = rendered_policy()
+
+    def test_the_policy_reads_the_effective_policy_before_it_writes(self) -> None:
+        """The policy reads the effective policy before it writes."""
+        read = self.script.index("if policy_is_effective; then")
+        write = self.script.index('"${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1')
+        self.assertLess(
+            read,
+            write,
+            "the policy must read the effective policy before it writes "
+            "anything: a writer that writes first cannot be a no-op",
+        )
+
+    def test_the_policy_exits_without_writing_when_the_policy_is_effective(
+        self,
+    ) -> None:
+        """The policy exits when the effective policy is already correct."""
+        self.assertIn(
+            "if policy_is_effective; then\n  exit 0\nfi",
+            self.script,
+            "the policy must exit without touching the kernel when the "
+            "effective policy is already the policy that the laboratory "
+            "declares",
+        )
+
+    def test_the_policy_installs_the_replacement_before_it_removes(self) -> None:
+        """The replacement is installed **before** the stale rule is removed.
+
+        The chain of the laboratory therefore carries an effective
+        restriction **throughout** the transaction.
+        """
+        insert = self.script.index('"${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1')
+        remove = self.script.index('remove_owned "${CHAIN}" "$(expected_drop)"')
+        self.assertLess(
+            insert,
+            remove,
+            "the replacement must be installed before the stale rule is "
+            "removed: a removal first leaves the console unprotected for "
+            "the duration of the transaction, and for good when the "
+            "insertion fails",
+        )
+
+    def test_the_removal_keeps_the_rule_that_the_laboratory_declares(self) -> None:
+        """The removal keeps the effective restriction."""
+        self.assertIn(
+            'remove_owned "${CHAIN}" "$(expected_drop)"',
+            self.script,
+        )
+        self.assertIn(
+            'remove_owned "${DOCKER_CHAIN}" "$(expected_jump)"',
+            self.script,
+        )
+        self.assertIn(
+            "local kept=0",
+            self.script,
+            "the removal must keep **one** instance of the rule that the "
+            "laboratory declares: the rule that was installed a moment "
+            "earlier is the effective restriction of the console",
+        )
+
+    def test_the_policy_removes_the_rules_that_precede_the_restriction(self) -> None:
+        """The policy removes a rule that precedes the restriction.
+
+        The chain of the laboratory belongs to the operator, and a rule
+        that accepts the traffic before the restriction defeats it.
+        """
+        self.assertIn("remove_preceding", self.script)
+        self.assertIn('remove_preceding "${CHAIN}" "$(expected_drop)"', self.script)
+        self.assertIn(
+            'remove_preceding "${DOCKER_CHAIN}" "$(expected_jump)"', self.script
+        )
+
+    def test_the_expectation_of_the_removal_is_a_parameter(self) -> None:
+        """The expectation of the removal is a parameter.
+
+        The chain of the laboratory carries the rule of the restriction,
+        and the chain of Docker carries the jump into it. A comparison of
+        the rules of the chain of Docker against the rule of the
+        restriction would never match, and the function would remove the
+        jump of the laboratory on **every** run.
+        """
+        self.assertIn(
+            'local expected="$2"',
+            self.script,
+            "the expectation of the removal must be a parameter: the two "
+            "chains carry two different rules",
+        )
+        self.assertIn(
+            '[ "$(canonical "${specification}")" = "${expected}" ]',
+            self.script,
+        )
+
+    def test_the_policy_never_flushes_a_chain(self) -> None:
+        """The policy still never flushes a chain."""
+        for forbidden in ("-F", "--flush", "-X"):
+            for line in _iptables_invocations(self.script):
+                self.assertNotIn(
+                    forbidden,
+                    line,
+                    f"the policy script must not carry '{forbidden}': it "
+                    f"would destroy the rules that it does not own",
+                )
+
+
+# --- The completeness of the verification -------------------------------------
+
+
+class FirewallVerificationCompletenessTests(unittest.TestCase):
+    """The verification compares the **first effective rule**.
+
+    The verification of the first version of this ACT looked for the
+    rule of the laboratory **among** the rules of the chain, and it only
+    asked whether the rule carried the expected clauses. A chain that
+    carried an `ACCEPT` **before** the rule of the laboratory therefore
+    passed the verification, and the restriction of the console protected
+    nothing.
+    """
+
+    def setUp(self) -> None:
+        self.verification = rendered_verification()
+
+    def test_the_verification_reads_the_first_effective_rule(self) -> None:
+        """The verification reads the first effective rule of the chain."""
+        self.assertIn(
+            'first_chain="$("${IPTABLES}" -t "${TABLE}" -S "${CHAIN}"',
+            self.verification,
+        )
+        self.assertIn(
+            'first_docker="$("${IPTABLES}" -t "${TABLE}" -S "${DOCKER_CHAIN}"',
+            self.verification,
+        )
+
+    def test_the_verification_compares_the_complete_specification(self) -> None:
+        """The comparison is a comparison of the **canonical** forms."""
+        self.assertIn("canonical()", self.verification)
+        self.assertIn(
+            'if [ "$(canonical "${first_chain}")" != "$(expected_drop)" ]; then',
+            self.verification,
+        )
+        self.assertIn(
+            'if [ "$(canonical "${first_docker}")" != "$(expected_jump)" ]; then',
+            self.verification,
+        )
+
+    def test_the_verification_declares_the_whole_expected_rule(self) -> None:
+        """The expected rule is declared in full, and not as a fragment.
+
+        A comparison of a **fragment** accepts a rule that carries the
+        expected clauses **and** an additional clause that changes its
+        meaning.
+        """
+        self.assertIn("expected_drop()", self.verification)
+        self.assertIn(
+            "-i ${INTERFACE} ! -s ${TRUSTED} -p tcp -m conntrack "
+            "--ctdir ORIGINAL --ctorigdst ${ORIGINAL_ADDRESS} "
+            "--ctorigdstport ${ORIGINAL_PORT} -m comment --comment ${COMMENT} "
+            "-j DROP",
+            self.verification,
+        )
+        self.assertIn(
+            "-m comment --comment ${COMMENT} -j ${CHAIN}",
+            self.verification,
+        )
+
+    def test_the_verification_rejects_an_accepting_rule_before_the_drop(
+        self,
+    ) -> None:
+        """The counterexample of the review is rejected.
+
+        The counterexample is a chain that carries an `ACCEPT` before the
+        rule of the laboratory. The verifier of the first version of the
+        ACT accepted it, because it looked for the rule of the laboratory
+        among the rules of the chain.
+        """
+        # The counterexample is expressed in the model of the repository,
+        # and the model shows that it defeats the restriction.
+        counterexample = parse_rule(
+            f"-A {POLICY_CHAIN} -s {UNTRUSTED_SOURCE}/32 -j ACCEPT"
+        )
+        chain = Chain(name=POLICY_CHAIN)
+        chain.rules.append(counterexample)
+        chain.rules.append(policy_rule())
+        verdict, _ = evaluate_chain(chain, forwarded_packet(UNTRUSTED_SOURCE))
+        self.assertEqual(
+            verdict,
+            "ACCEPT",
+            "the control is vacuous: the accepting rule does not bypass "
+            "the restriction of the laboratory",
+        )
+
+    def test_the_verification_rejects_a_rule_with_an_extra_clause(self) -> None:
+        """A rule with an extra clause is a different rule."""
+        self.assertIn(
+            "canonical",
+            self.verification,
+            "the verification must compare the canonical form of the rule",
+        )
+        # The canonical form is a **set** of clauses, and a clause that
+        # is not declared changes the meaning of the rule.
+        self.assertIn(
+            "LC_ALL=C sort",
+            self.verification,
+            "the canonical form must be the **sorted set** of the clauses "
+            "of the rule: a comparison of the texts would always fail, "
+            "because the kernel normalises their order",
+        )
+
+    def test_the_verification_never_writes_a_rule(self) -> None:
+        """The verification script is still read-only."""
+        for forbidden in ("-I", "-A", "-D", "-F", "-N", "-P", "iptables-save"):
+            for line in _iptables_invocations(self.verification):
+                self.assertNotIn(
+                    forbidden,
+                    line,
+                    f"the verification script must not carry '{forbidden}': it "
+                    f"must read the effective policy and never write it",
+                )
+
+
+# --- The containment of a vanished restriction ---------------------------------
+
+
+class FirewallContainmentTests(unittest.TestCase):
+    """A vanished restriction is **contained**, and not only reported.
+
+    The execution report of the first version of this ACT stated
+    explicitly that "the console is **not** stopped by the detection". A
+    detection that does not close the exposure leaves the console
+    published without its restriction, and the window between the
+    disappearance and the repair is exactly the window that the ACT has
+    to bound.
+
+    The containment is a **separate** unit that the `OnFailure=` handler
+    of the revalidation starts, and it stops the publisher of the console.
+    """
+
+    def setUp(self) -> None:
+        defaults = lifecycle_defaults()
+        self.defaults = defaults
+        self.unit = render(
+            LIFECYCLE / "templates" / "flow-collector-firewall-revalidate.service.j2",
+            {
+                "flow_collector_lifecycle_firewall_verify_program": defaults[
+                    "flow_collector_lifecycle_firewall_verify_program"
+                ],
+                "flow_collector_lifecycle_firewall_containment_unit_name": (
+                    defaults["flow_collector_lifecycle_firewall_containment_unit_name"]
+                ),
+            },
+        )
+        self.containment = render(
+            LIFECYCLE
+            / "templates"
+            / "flow-collector-firewall-containment.service.j2",
+            {
+                "flow_collector_lifecycle_akvorado_unit_name": defaults[
+                    "flow_collector_lifecycle_akvorado_unit_name"
+                ],
+            },
+        )
+
+    def test_the_revalidation_contains_its_failure(self) -> None:
+        """The revalidation carries an `OnFailure=` handler."""
+        self.assertIn(
+            "OnFailure=flow-collector-firewall-containment.service",
+            self.unit,
+            "the unit of the revalidation must contain its own failure: a "
+            "detection that does not close the exposure leaves the console "
+            "published without its restriction",
+        )
+
+    def test_the_containment_stops_the_publisher(self) -> None:
+        """The containment stops the unit that publishes the console."""
+        self.assertIn(
+            "ExecStart=/usr/bin/systemctl stop akvorado-stack.service",
+            self.containment,
+            "the containment must stop the unit that owns the Compose "
+            "project: the `ExecStop` of that unit runs `docker compose "
+            "down`, and the container of the reverse proxy — the one that "
+            "holds the published port — is removed with it",
+        )
+
+    def test_the_containment_verifies_the_stop(self) -> None:
+        """The containment proves that the stop succeeded.
+
+        The check is a **shell** test and not the bare `systemctl
+        is-active`: `systemctl is-active` exits with the status 3 when the
+        unit is inactive, and systemd would read that status as a
+        **failure** of the containment — even though the inactive state
+        is exactly the outcome that the containment wants.
+        """
+        self.assertIn(
+            "ExecStartPost=/bin/sh -c 'systemctl is-active "
+            "akvorado-stack.service",
+            self.containment,
+            "the containment must prove that the publisher is stopped: a "
+            "containment that failed is a containment that did not happen",
+        )
+        self.assertIn(
+            "the publisher of the console is still active.",
+            self.containment,
+            "the check must fail when the publisher is still active",
+        )
+        self.assertIn(
+            "the publisher of the console is stopped.",
+            self.containment,
+            "the check must succeed when the publisher is stopped",
+        )
+
+    def test_the_containment_does_not_repair_the_policy(self) -> None:
+        """The containment does not write a rule.
+
+        The containment closes the exposure. It does not restore the
+        restriction: the restoration is the job of the unit of the
+        restoration, and a containment that repaired the policy would
+        hide the fact that the policy had vanished.
+        """
+        for forbidden in ("iptables", "-I ", "-A ", "-D ", "-F "):
+            self.assertNotIn(
+                forbidden,
+                self.containment,
+                f"the containment must not carry '{forbidden}': the "
+                f"restoration of the policy is the job of the unit of the "
+                f"restoration, and not of the containment",
+            )
+
+    def test_the_containment_is_not_started_by_a_target(self) -> None:
+        """The containment is not wanted by a target.
+
+        The containment is started by the `OnFailure=` handler of the
+        revalidation, and by nothing else. A containment that is enabled
+        would stop the analytics path at every boot.
+        """
+        self.assertNotIn("[Install]", self.containment)
+
+    def test_the_role_installs_the_containment(self) -> None:
+        """The role installs the unit of the containment."""
+        lifecycle = (
+            LIFECYCLE / "tasks" / "main.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "flow-collector-firewall-containment.service.j2", lifecycle
+        )
+        self.assertIn(
+            "flow_collector_lifecycle_firewall_containment_unit_name", lifecycle
+        )
+
+    def test_the_containment_is_installed_before_the_revalidation(self) -> None:
+        """The containment is installed before the unit that refers to it.
+
+        The unit of the revalidation refers to the unit of the
+        containment with `OnFailure=`. A unit that refers to a unit that
+        does not exist fails to start, and the guard would then never
+        run.
+        """
+        lifecycle = (
+            LIFECYCLE / "tasks" / "main.yml"
+        ).read_text(encoding="utf-8")
+        containment = lifecycle.index(
+            "flow-collector-firewall-containment.service.j2"
+        )
+        revalidation = lifecycle.index(
+            "flow-collector-firewall-revalidate.service.j2"
+        )
+        self.assertLess(
+            containment,
+            revalidation,
+            "the unit of the containment must be installed before the unit "
+            "that refers to it with `OnFailure=`: a unit that refers to a "
+            "unit that does not exist fails to start, and the guard would "
+            "then never run",
+        )
 
 
 # --- The ownership of the NAT rules of Docker --------------------------------

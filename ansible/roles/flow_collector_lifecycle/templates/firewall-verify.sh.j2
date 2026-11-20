@@ -35,6 +35,87 @@ fail() {
   exit 1
 }
 
+# --- The canonical form of a rule ---------------------------------------------
+#
+# The kernel **normalises** the order of the clauses of a rule when it
+# prints it, and a comparison of the two texts would therefore always
+# fail. The canonical form of a rule is the **sorted set of its
+# clauses**, and two rules are the same rule exactly when their
+# canonical forms are equal.
+#
+# The canonical form is what makes the comparison **exact**. A
+# comparison of a **substring** of the rule accepts a rule that carries
+# the expected clauses **and** an additional clause that changes its
+# meaning, and it accepts a restriction that a preceding `ACCEPT`
+# bypasses.
+canonical() {
+  local specification="$1"
+  local -a words
+  local -a clauses
+  local word
+  local pending=""
+  local count=0
+  read -r -a words <<< "${specification}"
+  [ -n "${words[0]:-}" ] || return 0
+  # The name of the chain is **not** a clause of the rule. The
+  # specification of a rule begins with `-A <chain>`, and the chain is
+  # compared separately: two rules of two different chains are not the
+  # same rule, and the chain that carries them is part of the identity
+  # of the rule.
+  if [ "${words[0]:-}" = "-A" ]; then
+    # The chain is dropped from the **array**: `shift` would move the
+    # positional parameters of the function, and the array was already
+    # built from them.
+    words=("${words[@]:2}")
+  fi
+  for word in "${words[@]}"; do
+    if [ "${word}" = "!" ]; then
+      # The negation belongs to the clause that follows it.
+      pending="!"
+      continue
+    fi
+    case "${word}" in
+      -A|-N) continue ;;
+    esac
+    case "${word}" in
+      -*|=*)
+        if [ -n "${pending}" ]; then
+          clauses+=("${pending} ${word}")
+          pending=""
+        else
+          clauses+=("${word}")
+        fi
+        count=$((count + 1))
+        ;;
+      *)
+        # A **value** of an option: it is appended to the previous
+        # clause, because the clause is the pair of the option and of
+        # its value.
+        if [ "${count}" -gt 0 ]; then
+          clauses[$((count - 1))]="${clauses[$((count - 1))]} ${word}"
+        else
+          clauses+=("${word}")
+          count=$((count + 1))
+        fi
+        ;;
+    esac
+  done
+  if [ "${count}" -gt 0 ]; then
+    printf '%s\n' "${clauses[@]}" | LC_ALL=C sort
+  fi
+}
+
+# The canonical form of the rule that the laboratory requires. It is
+# written the way the laboratory declares it, and the canonical form
+# puts it into the order that the kernel prints.
+expected_drop() {
+  canonical "-A ${CHAIN} -i ${INTERFACE} ! -s ${TRUSTED} -p tcp -m conntrack --ctdir ORIGINAL --ctorigdst ${ORIGINAL_ADDRESS} --ctorigdstport ${ORIGINAL_PORT} -m comment --comment ${COMMENT} -j DROP"
+}
+
+expected_jump() {
+  canonical "-A ${DOCKER_CHAIN} -m comment --comment ${COMMENT} -j ${CHAIN}"
+}
+
 # The backend and the implementation of the firewall. A guest that uses
 # another implementation is a guest whose rules this script cannot
 # verify.
@@ -89,18 +170,53 @@ count_docker="$(printf '%s\n' "${owned_docker}" | grep -c . || true)"
 if [ "${count_docker}" != "1" ]; then
   fail "the chain '${DOCKER_CHAIN}' carries ${count_docker} rule(s) of the laboratory, and it must carry exactly one."
 fi
-first_docker="$("${IPTABLES}" -t "${TABLE}" -S "${DOCKER_CHAIN}" | grep -E '^-A ' | head -1)"
-case "${first_docker}" in
-  *"${COMMENT}"*) ;;
-  *)
-    fail "the jump of the laboratory is not the first rule of the chain '${DOCKER_CHAIN}'."
-    ;;
-esac
+
+# The **first effective rule** of the chain of Docker must be the jump of
+# the laboratory. The check compares the **complete** specification of
+# the jump, and not a substring of it: a jump that carries the comment of
+# the laboratory and that names another chain is not the jump that the
+# laboratory requires.
+#
+# The listing of a chain begins with the **declaration** of the chain
+# (`-N DOCKER-USER`), and the declaration is not a rule. The check
+# therefore reads the first line that carries a rule.
+first_docker="$("${IPTABLES}" -t "${TABLE}" -S "${DOCKER_CHAIN}" | grep -E '^-A ' | head -1 || true)"
+if [ -z "${first_docker}" ]; then
+  fail "the chain '${DOCKER_CHAIN}' carries no rule at all, and the jump of the laboratory is therefore absent."
+fi
+if [ "$(canonical "${first_docker}")" != "$(expected_jump)" ]; then
+  fail "the jump of the laboratory is not the first rule of the chain '${DOCKER_CHAIN}'. The observed rule: ${first_docker}"
+fi
+
+# The **first effective rule** of the chain of the laboratory must be the
+# rule that the laboratory declares.
+#
+# This is the check that the predecessor of this ACT did not make. It
+# looked for the rule of the laboratory **among** the rules of the chain
+# and it only asked whether the rule carried the expected clauses. A
+# chain that carried an `ACCEPT` **before** the rule of the laboratory
+# therefore passed the verification, and the restriction of the console
+# protected nothing:
+#
+#   -A FLOW-COLLECTOR-LAN -s 10.95.0.56/32 -j ACCEPT
+#   -A FLOW-COLLECTOR-LAN ! -s 192.168.50.0/24 ... -j DROP
+#
+# The comparison is **exact**: the first effective rule must carry every
+# clause that the laboratory declares and nothing else. A rule that
+# carries an additional clause that changes its meaning is a different
+# rule, and it is rejected as well.
+rule="${owned_chain}"
+first_chain="$("${IPTABLES}" -t "${TABLE}" -S "${CHAIN}" | grep -E '^-A ' | head -1 || true)"
+if [ -z "${first_chain}" ]; then
+  fail "the chain '${CHAIN}' carries no rule at all, and the restriction of the console is therefore absent."
+fi
+if [ "$(canonical "${first_chain}")" != "$(expected_drop)" ]; then
+  fail "the rule of the laboratory is not the first effective rule of the chain '${CHAIN}', or it is not the rule that the laboratory declares. The observed rule: ${first_chain}"
+fi
 
 # The rule must select the **original** destination of the connection.
 # A rule that selects the translated port protects nothing: Docker
 # translated the port before the filter table read the packet.
-rule="${owned_chain}"
 require() {
   case "${rule}" in
     *"$1"*) ;;
@@ -121,12 +237,6 @@ case "${rule}" in
   *"--dport ${ORIGINAL_PORT}"*)
     fail "the rule of the laboratory selects the host port '--dport ${ORIGINAL_PORT}', and it never matches the forwarded traffic."
     ;;
-esac
-
-# The jump must name the chain of the laboratory.
-case "${owned_docker}" in
-  *"-j ${CHAIN}"*) ;;
-  *) fail "the jump of the laboratory does not name the chain '${CHAIN}'. The observed rule: ${owned_docker}" ;;
 esac
 
 exit 0
