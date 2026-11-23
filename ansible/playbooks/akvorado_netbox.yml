@@ -1,0 +1,26 @@
+---
+# The NetBox enrichment of the Akvorado analytics path.
+#
+# The play targets the `flow_collectors` group only. It connects the
+# outlet of Akvorado to NetBox through the native
+# `networks.network-sources` feature of the release, over a dedicated
+# Docker network that is shared by exactly two containers.
+#
+# The role is mutating and therefore begins with the authoritative
+# preflight result of the current run.
+#
+# The role **restarts** the analytics path, because the outlet reads its
+# configuration once, at the start of the process. The restart happens
+# **through the lifecycle unit** of the analytics path, and the role
+# records the identities of the containers before and after the change,
+# so that the report can state exactly which container was replaced.
+- name: Enrich the analytics path with the networks of NetBox
+  hosts: flow_collectors
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_netbox_preflight
+    - role: flow_netbox_security
+    - role: flow_akvorado_netbox

@@ -1,0 +1,111 @@
+---
+# The programs, the units and the timers of the backup.
+
+- name: Create the directories of the backup
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - "{{ flow_netbox_backup_directory }}"
+    - "{{ flow_netbox_backup_staging_directory }}"
+  tags: [netbox]
+
+- name: Install the program of the backup
+  ansible.builtin.copy:
+    src: netbox_backup
+    dest: "{{ flow_netbox_backup_program }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]
+
+- name: Install the program of the restore qualification
+  ansible.builtin.copy:
+    src: netbox_restore_test
+    dest: "{{ flow_netbox_backup_restore_program }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]
+
+# --- The manifest of the images ------------------------------------------------
+#
+# The manifest records the digest of every image of the deployment, so
+# that a restore knows what it has to deploy. The manifest carries no
+# secret.
+- name: Record the manifest of the images of the deployment
+  ansible.builtin.copy:
+    content: "{{ flow_netbox_backup_manifest_content | to_nice_json }}\n"
+    dest: "{{ flow_netbox_backup_manifest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    flow_netbox_backup_manifest_content:
+      application_version: "{{ flow_netbox_backup_application_version }}"
+      docker_packaging_version: "{{ flow_netbox_backup_docker_packaging_version }}"
+      compose_project: "{{ flow_netbox_backup_compose_project }}"
+      images: "{{ flow_netbox_backup_images | to_json }}"
+  tags: [netbox]
+
+# --- The units ------------------------------------------------------------------
+- name: Install the unit of the backup
+  ansible.builtin.template:
+    src: netbox-backup.service.j2
+    dest: "/etc/systemd/system/{{ flow_netbox_backup_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload the systemd manager
+    - Restart the daily backup timer
+  tags: [netbox]
+
+- name: Install the timer of the backup
+  ansible.builtin.template:
+    src: netbox-backup.timer.j2
+    dest: "/etc/systemd/system/{{ flow_netbox_backup_timer_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload the systemd manager
+    - Restart the daily backup timer
+  tags: [netbox]
+
+- name: Install the unit of the restore qualification
+  ansible.builtin.template:
+    src: netbox-restore-test.service.j2
+    dest: "/etc/systemd/system/{{ flow_netbox_backup_restore_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload the systemd manager
+    - Restart the restore qualification timer
+  tags: [netbox]
+
+- name: Install the timer of the restore qualification
+  ansible.builtin.template:
+    src: netbox-restore-test.timer.j2
+    dest: "/etc/systemd/system/{{ flow_netbox_backup_restore_timer_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload the systemd manager
+    - Restart the restore qualification timer
+  tags: [netbox]
+
+- name: Enable the timers of the backup
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    daemon_reload: true
+  loop:
+    - "{{ flow_netbox_backup_timer_name }}"
+    - "{{ flow_netbox_backup_restore_timer_name }}"
+  tags: [netbox]

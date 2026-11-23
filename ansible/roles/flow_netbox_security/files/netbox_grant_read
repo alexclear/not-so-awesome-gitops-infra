@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Grant the read permissions of the prefixes to the service identity.
+
+The program runs **inside** the container of the application, through the
+management command of the upstream release. It is fed to the command over
+its standard input, and the command executes it.
+
+The identity is **not** a superuser: it may read the prefixes and their
+metadata, and it may read nothing else. The program therefore removes
+every permission that the identity carries and grants exactly the four
+read permissions that the integration needs.
+
+The name of the identity is read from the environment of the container,
+because the command line of a process is visible to every account of the
+host and the name of an account is not a secret, but the program keeps
+its interface free of arguments.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "netbox.settings")
+
+import django  # noqa: E402
+
+django.setup()
+
+from users.models import ObjectPermission, User  # noqa: E402
+
+# The name of the identity. The variable is set by the role that runs the
+# program.
+USERNAME = os.environ.get("NETBOX_INTEGRATION_USER", "akvorado-enrichment")
+
+# The permission of the integration is **read-only**.
+#
+# The model of the permission of NetBox 4.7 carries the field `actions`,
+# and the flags `can_view`, `can_add`, `can_change` and `can_delete` are
+# **properties** that are derived from it:
+#
+#   can_view   = 'view'   in self.actions
+#   can_add    = 'add'    in self.actions
+#   can_change = 'change' in self.actions
+#   can_delete = 'delete' in self.actions
+#
+# The actions of the permission are therefore the **generic** verbs of the
+# CRUD operations, and not the names of the operations of a model. The
+# permission grants `view` and **none** of the three other verbs.
+ACTIONS = ("view",)
+
+# The types of the objects that the permission covers. The prefix, the
+# site, the tenant and the role of the IP address management.
+#
+# The tenant of NetBox 4.7 lives in the application `tenancy`, and not in
+# the application `ipam`.
+OBJECT_TYPES = (
+    ("ipam", "prefix"),
+    ("dcim", "site"),
+    ("tenancy", "tenant"),
+    ("ipam", "role"),
+)
+
+user = User.objects.get(username=USERNAME)
+
+from core.models import ObjectType  # noqa: E402
+
+types = [
+    ObjectType.objects.get(app_label=app, model=model)
+    for app, model in OBJECT_TYPES
+]
+
+# The state that the deployment wants. The program is **idempotent**: it
+# writes only when the state of the identity differs from the state that
+# the deployment wants, and it reports the state that it found.
+#
+# The permission of the integration is a single object, and the program
+# therefore compares it with the one that the identity already carries.
+# A rerun of the deployment must not recreate it.
+existing = list(ObjectPermission.objects.filter(users=user))
+desired_name = "Read-only access to the prefixes of the analytics path"
+
+changed = False
+
+# The model of the user of NetBox 4.7 carries the flag `is_superuser`
+# and **not** a flag `is_staff`: the staff of the laboratory is an
+# account of the administration of the application, and a service account
+# is never one of them.
+if user.is_superuser:
+    user.is_superuser = False
+    user.save()
+    changed = True
+
+# The permission of the identity is exactly **one**: the read-only
+# access to the prefixes. Every other permission of the identity is
+# removed, and the identity is never left with more than it needs.
+# The types of the objects that the permission covers are compared by
+# their **identity** and not by the instances of the model: the model of
+# the type of an object does not define a hash, and a set of the
+# instances would therefore compare them by their address.
+for permission in existing:
+    covered = sorted(
+        permission.object_types.values_list("app_label", "model")
+    )
+    wanted = sorted((app, model) for app, model in OBJECT_TYPES)
+    if (
+        permission.name != desired_name
+        or sorted(permission.actions) != sorted(ACTIONS)
+        or covered != wanted
+    ):
+        permission.delete()
+        changed = True
+
+if not ObjectPermission.objects.filter(users=user).exists():
+    permission = ObjectPermission.objects.create(
+        name=desired_name,
+        description="The outlet of the analytics path reads the prefixes.",
+        enabled=True,
+        actions=list(ACTIONS),
+    )
+    # The relations of the permission are **many-to-many** relations, and
+    # Django refuses a direct assignment to either side of them. The
+    # relations are therefore set through the method of the relation.
+    permission.object_types.set(types)
+    permission.users.set([user])
+    changed = True
+
+print(
+    ("CHANGED:" if changed else "UNCHANGED:")
+    + USERNAME
+    + "="
+    + ",".join(
+        sorted(
+            ObjectPermission.objects.filter(users=user).values_list(
+                "name", flat=True
+            )
+        )
+    )
+)

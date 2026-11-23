@@ -1,0 +1,162 @@
+---
+# The lifecycle unit of the Compose project.
+#
+# The unit is installed **before** the stack starts, because the role that
+# deploys the stack starts it through the unit. A unit that refers to a
+# program that does not exist yet fails with the status 203, so the
+# read-only preflight is installed together with the unit.
+
+- name: Install the program that verifies the identity of the data filesystem
+  ansible.builtin.copy:
+    src: netbox-mount-verify
+    dest: "{{ flow_netbox_security_mount_verify_program }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]
+
+- name: Install the lifecycle unit of the stack
+  ansible.builtin.template:
+    src: netbox-stack.service.j2
+    dest: "/etc/systemd/system/{{ flow_netbox_security_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload the systemd manager
+    - Restart the NetBox stack
+  tags: [netbox]
+
+- name: Enable the lifecycle unit of the stack
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_security_unit_name }}"
+    enabled: true
+    daemon_reload: true
+  tags: [netbox]
+
+# --- The effective unit --------------------------------------------------------
+#
+# The unit is read back from the running systemd manager, because the role
+# has to prove that the unit on the guest is the unit that the deployment
+# manages, including the parts that the `systemd` module does not write.
+- name: Read the effective lifecycle unit of the stack
+  ansible.builtin.command:
+    cmd: "systemctl cat {{ flow_netbox_security_unit_name }}"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_security_unit
+  tags: [netbox]
+
+- name: Assert that the unit declares the mount dependency of the data disk
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_unit.stdout is search('RequiresMountsFor=' ~ flow_netbox_security_data_root)
+      - flow_netbox_security_unit.stdout is search('AssertPathIsMountPoint=' ~ flow_netbox_security_data_root)
+    fail_msg: >-
+      The unit {{ flow_netbox_security_unit_name }} does not declare the
+      mount dependency of the data filesystem. Without the dependency, a
+      missing data disk would let the containers of NetBox write onto the
+      operating system filesystem. The observed unit:
+      {{ flow_netbox_security_unit.stdout | default('') | trim }}.
+  tags: [netbox]
+
+- name: Read the commands of the lifecycle unit of the stack
+  ansible.builtin.set_fact:
+    # The **commands** of the unit, and not the whole file. The unit
+    # mentions `--volumes` in the comment that forbids it, and a comment
+    # is not a command.
+    flow_netbox_security_unit_commands: >-
+      {{ flow_netbox_security_unit.stdout | default('')
+         | split('\n')
+         | map('trim')
+         | reject('match', '^#')
+         | reject('equalto', '')
+         | list }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the unit forbids the removal of the volumes
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_unit_commands | join(' ') is not search('--volumes')
+    fail_msg: >-
+      The unit {{ flow_netbox_security_unit_name }} removes the volumes of
+      the project. The database of NetBox lives on the dedicated data disk
+      and has to survive the stop of the project, and the deployment never
+      destroys it. The observed commands:
+      {{ flow_netbox_security_unit_commands | join(' ') | trim }}.
+  tags: [netbox]
+
+- name: Assert that the unit does not name the units of the analytics path
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_unit_commands | join(' ') is not search('akvorado-stack')
+      - flow_netbox_security_unit_commands | join(' ') is not search('nfcapd-flow-archive')
+      - flow_netbox_security_unit_commands | join(' ') is not search('flow-collector-capacity')
+      - flow_netbox_security_unit_commands | join(' ') is not search('flow-collector-firewall')
+    fail_msg: >-
+      The unit {{ flow_netbox_security_unit_name }} names a unit of the
+      analytics path. The lifecycle of NetBox is **independent** of the
+      lifecycle of Akvorado: the capacity guard of the analytics path must
+      never suspend NetBox, and the firewall containment of the console
+      must never stop it. The observed commands:
+      {{ flow_netbox_security_unit_commands | join(' ') | trim }}.
+  tags: [netbox]
+
+# --- The independence of the capacity guard and of the containment --------------
+#
+# The guard and the containment are the two components of the analytics path
+# that can stop a receiver. The role reads their effective command lines
+# and proves that neither of them names the unit of NetBox.
+- name: Read the command line of the capacity guard
+  ansible.builtin.command:
+    cmd: systemctl cat flow-collector-capacity.service
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_security_capacity_unit
+  tags: [netbox]
+
+- name: Read the command line of the firewall containment
+  ansible.builtin.command:
+    cmd: systemctl cat flow-collector-firewall-containment.service
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_security_containment_unit
+  tags: [netbox]
+
+- name: Read the commands of the units of the analytics path
+  ansible.builtin.set_fact:
+    # The **commands** of the units, and not the whole files. The units
+    # mention the unit of NetBox in the comments that explain the
+    # independence, and a comment is not a command.
+    flow_netbox_security_capacity_commands: >-
+      {{ flow_netbox_security_capacity_unit.stdout | default('')
+         | split('\n')
+         | map('trim')
+         | reject('match', '^#')
+         | reject('equalto', '')
+         | list }}
+    flow_netbox_security_containment_commands: >-
+      {{ flow_netbox_security_containment_unit.stdout | default('')
+         | split('\n')
+         | map('trim')
+         | reject('match', '^#')
+         | reject('equalto', '')
+         | list }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the analytics path cannot stop the stack of NetBox
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_capacity_commands | join(' ') is not search(flow_netbox_security_unit_name)
+      - flow_netbox_security_containment_commands | join(' ') is not search(flow_netbox_security_unit_name)
+    fail_msg: >-
+      The capacity guard or the firewall containment of the analytics path
+      names the unit {{ flow_netbox_security_unit_name }}. The lifecycle of
+      NetBox is **independent** of the lifecycle of Akvorado, and the
+      deployment refuses to install a configuration in which the capacity
+      guard could suspend NetBox or the containment could stop it.
+  tags: [netbox]

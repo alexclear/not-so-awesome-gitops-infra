@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Print the accounts and the tokens of the NetBox application.
+
+The program runs **inside** the container of the application, through
+the management command of the upstream release. It prints the accounts
+that exist, the permissions of the service identity and the tokens that
+the identity carries.
+
+The program prints one `key=value` pair per line, so that the role can
+read the answer with a plain search. It never prints the plaintext of a
+token: the database of NetBox 4.7 stores an HMAC digest of a v2 token,
+and the plaintext is not recoverable.
+"""
+
+from __future__ import annotations
+
+import os
+
+
+def main() -> int:
+    """Print the accounts and the tokens of the application."""
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "netbox.settings")
+    import django
+
+    django.setup()
+    from users.models import ObjectPermission, Token, User
+
+    print("USERS=" + ",".join(User.objects.values_list("username", flat=True)))
+
+    for username in User.objects.values_list("username", flat=True):
+        user = User.objects.get(username=username)
+        print(f"SUPERUSER:{username}=" + str(user.is_superuser))
+        print(f"ACTIVE:{username}=" + str(user.is_active))
+        # NetBox 4.7 does not carry the attribute `is_staff` on its
+        # model of the user. The permission of the administration is
+        # therefore read through the model of the permissions.
+        print(
+            f"ADMINPERM:{username}="
+            + str(user.has_perm("dcim.add_device"))
+        )
+
+    for username in User.objects.values_list("username", flat=True):
+        user = User.objects.get(username=username)
+        tokens = Token.objects.filter(user=user)
+        for token in tokens:
+            print(
+                f"TOKEN:{username}="
+                f"version={token.version},"
+                f"write_enabled={token.write_enabled},"
+                f"key={token.key},"
+                f"expires={token.expires}"
+            )
+        print(
+            f"TOKENCOUNT:{username}="
+            + str(
+                tokens.filter(version=2, write_enabled=False).count()
+            )
+        )
+        print(
+            f"PERMISSIONS:{username}="
+            + ",".join(
+                sorted(
+                    ObjectPermission.objects.filter(users=user).values_list(
+                        "name", flat=True
+                    )
+                )
+            )
+        )
+        # The **flags** and the **actions** of the permissions of the
+        # identity. The name of a permission is a description that the
+        # operator chooses, and the flags are the authority on what the
+        # identity may really do.
+        actions = set()
+        flags = set()
+        for permission in ObjectPermission.objects.filter(users=user):
+            for action in permission.actions or []:
+                actions.add(action)
+            for flag in ("can_view", "can_add", "can_change", "can_delete"):
+                if getattr(permission, flag, False):
+                    flags.add(flag)
+        print(f"ACTIONS:{username}=" + ",".join(sorted(actions)))
+        print(f"FLAGS:{username}=" + ",".join(sorted(flags)))
+    return 0
+
+
+# The program is executed by the management command of the application,
+# which feeds it over its standard input. The guard of the entry point of
+# a script is therefore not used: the name `__main__` is not defined in
+# the namespace of the command, and the body would never run.
+main()

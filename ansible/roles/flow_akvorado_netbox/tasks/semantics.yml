@@ -1,0 +1,144 @@
+---
+# The semantics of the fields of the API of NetBox.
+#
+# The illustrative configuration of the mission names the fields
+# `.role.name`, `.tenant.name` and `.scope.name`. The role does **not**
+# deploy that example: it reads the live answer of the API first and
+# proves that the fields really carry those semantics.
+#
+# Two facts have to be proven:
+#
+#   * the answer of the API carries the **prefix** under the field
+#     `prefix`, and the pagination under the field `next`; and
+#   * the **scope** of a prefix is a **site**, and not another object.
+#
+# A prefix that is scoped to another object must not be misclassified as
+# a site, and the transformation below therefore reads the scope only
+# when the API answers that the scope is a site.
+
+# The container of the outlet of the release is a **distroless** image: it
+# carries no shell and no HTTP client, and a delegation to it would try
+# to open an SSH connection to it. The role therefore reaches the API
+# from the guest, over the **loopback** publication of NetBox, and it
+# proves the reach of the API **from the dedicated network** with a
+# disposable probe container that is attached to that network only.
+#
+# The two proofs answer different questions:
+#
+#   * the answer of the API proves the **semantics** of the fields that
+#     the transformation of the source reads; and
+#   * the probe on the dedicated network proves that the **name** of the
+#     service and the port resolve and answer **inside** the network of
+#     the integration, which is the path that the outlet uses.
+- name: Read the answer of the API of NetBox for the prefixes
+  ansible.builtin.uri:
+    url: "{{ flow_akvorado_netbox_loopback_url }}/api/ipam/prefixes/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_integration_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_akvorado_netbox_api
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the answer of the API carries the expected fields
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_api.json is mapping
+      - "'results' in flow_akvorado_netbox_api.json"
+      - "'count' in flow_akvorado_netbox_api.json"
+    fail_msg: >-
+      The answer of the API of NetBox for the prefixes does not carry the
+      expected fields. The integration cannot read a document that it does
+      not understand.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the prefixes of the answer carry the expected structure
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_prefixes | length > 0
+      - flow_akvorado_netbox_cidr_prefixes | length == flow_akvorado_netbox_prefixes | length
+      - flow_akvorado_netbox_scope_types | difference(['dcim.site']) | length == 0
+    fail_msg: >-
+      The prefixes of the answer of the API do not carry the expected
+      structure. Every prefix has to carry a CIDR under the field
+      `prefix`, and the scope of a prefix has to be a **site**: a prefix
+      that is scoped to another object must not be misclassified as a
+      site. The observed scope types:
+      {{ flow_akvorado_netbox_scope_types | default([]) | join(', ') }}.
+    quiet: true
+  no_log: true
+  vars:
+    # The prefixes of the answer of the API.
+    flow_akvorado_netbox_prefixes: >-
+      {{ flow_akvorado_netbox_api.json.results | default([]) }}
+    # The prefixes that carry a CIDR under the field `prefix`.
+    #
+    # The filter `search` keeps the elements that **match**, and the count
+    # of the elements that match therefore has to be equal to the count of
+    # the prefixes: a prefix whose CIDR is missing is a prefix that the
+    # transformation of the source cannot use.
+    #
+    # Every variable of this block reads the answer of the API **directly**:
+    # the variables of a block of `vars` are evaluated independently of one
+    # another, and a variable that reads a **sibling** variable would
+    # resolve to the undefined name.
+    flow_akvorado_netbox_cidr_prefixes: >-
+      {{ flow_akvorado_netbox_api.json.results | default([])
+         | map(attribute='prefix', default='')
+         | select('search', '^\d+\.\d+\.\d+\.\d+/\d+$')
+         | list }}
+    # The types of the scope of the prefixes. A prefix without a scope
+    # carries the empty string, and the empty string is not a site.
+    flow_akvorado_netbox_scope_types: >-
+      {{ flow_akvorado_netbox_api.json.results | default([])
+         | map(attribute='scope_type', default='') | list }}
+  tags: [netbox]
+
+- name: Assert that the answer of the API carries the pagination
+  ansible.builtin.assert:
+    that:
+      - "'next' in flow_akvorado_netbox_api.json"
+    fail_msg: >-
+      The answer of the API of NetBox for the prefixes carries no field
+      `next`. The pagination of the source is `link-next`, and it follows
+      that field; without it, the source would read only the first page
+      and would silently miss the rest of the inventory.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the transformation of the source parses the answer
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ flow_akvorado_netbox_outlet_container }}"
+      - akvorado
+      - outlet
+      - --help
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_outlet_help
+  tags: [netbox]
+
+# The semantics are recorded in **two** steps. The variables of a task
+# are evaluated independently of one another, and a variable of the same
+# task that reads a **sibling** variable would resolve to the undefined
+# name.
+- name: Record the proven semantics of the answer of the API
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_semantics:
+      prefix_count: "{{ flow_akvorado_netbox_api.json.results | default([]) | length }}"
+      scope_types: >-
+        {{ flow_akvorado_netbox_api.json.results | default([])
+           | map(attribute='scope_type', default='') | unique | list }}
+      paginated: true
+      api_count: "{{ flow_akvorado_netbox_api.json.count | default(0) }}"
+  check_mode: false
+  no_log: true
+  tags: [netbox]

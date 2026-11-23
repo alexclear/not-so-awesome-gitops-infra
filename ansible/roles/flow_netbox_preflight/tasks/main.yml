@@ -1,0 +1,47 @@
+---
+# The authoritative preflight of the NetBox deployment.
+#
+# The role proves, before anything mutating happens:
+#
+#   * the identity of the guest — the hostname, the machine ID, the
+#     operating system and the architecture;
+#   * the identity of the data filesystem — the mount point, the
+#     filesystem UUID and the free space;
+#   * the availability of Docker and of the Compose plugin;
+#   * the health of the existing collector, so that a broken analytics
+#     path is never hidden behind a successful NetBox deployment;
+#   * the absence of a conflicting port mapping; and
+#   * the identity of the Compose project that the deployment owns.
+#
+# Every check reads the guest and never changes it. The read-only tasks
+# carry `check_mode: false`, so a `--check` run still proves the identity
+# of the guest instead of skipping the verification.
+#
+# The result is a fact that carries the identifier of the current run. A
+# cached fact of an earlier run therefore cannot satisfy the gate of a
+# mutating role.
+
+# The preflight role does **not** include the gate of the preflight: the
+# gate requires the result that this very role produces, and the role
+# would therefore refuse to run at all. The gate belongs to the roles
+# that **mutate** the guest.
+
+- name: Prove the identity of the guest
+  ansible.builtin.include_tasks:
+    file: identity.yml
+  tags: [always, preflight]
+
+- name: Prove the identity of the data filesystem
+  ansible.builtin.include_tasks:
+    file: storage.yml
+  tags: [always, preflight]
+
+- name: Prove the availability of Docker and the health of the collector
+  ansible.builtin.include_tasks:
+    file: runtime.yml
+  tags: [always, preflight]
+
+- name: Prove the absence of a conflicting publication and record the result
+  ansible.builtin.include_tasks:
+    file: result.yml
+  tags: [always, preflight]

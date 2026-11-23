@@ -1,0 +1,23 @@
+---
+# The backup and the restore qualification of the NetBox deployment.
+#
+# The role installs the programs, the systemd units and the timers of the
+# backup, and it verifies that a backup and a restore really work.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Install the programs and the units of the backup
+  ansible.builtin.include_tasks:
+    file: install.yml
+  tags: [netbox]
+
+- name: Verify the backup and the restore
+  ansible.builtin.include_tasks:
+    file: verify.yml
+  tags: [netbox]

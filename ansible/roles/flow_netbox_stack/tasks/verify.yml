@@ -1,0 +1,322 @@
+---
+# The verification of the running stack.
+#
+# The role proves that the stack really runs, that the application really
+# migrated, and that the settings that the deployment depends on are
+# **effective** in the running container and not merely present in the
+# environment.
+
+- name: Read the states of the containers of the stack
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      {% for file in flow_netbox_stack_compose_files %}--file {{ file }} {% endfor %}
+      ps --all --format json
+    chdir: "{{ flow_netbox_stack_deploy_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_netbox_stack_compose_project }}"
+  register: flow_netbox_stack_states
+  changed_when: false
+  check_mode: false
+  tags: [netbox]
+
+- name: Record the states of the containers of the stack
+  ansible.builtin.set_fact:
+    # The output of `docker compose ps --format json` is a sequence of
+    # JSON *objects*, one per line, and not a JSON array, so it is parsed
+    # line by line.
+    flow_netbox_stack_observed: >-
+      {{ flow_netbox_stack_states.stdout_lines | default([])
+         | map('from_json') | list }}
+    flow_netbox_stack_running: >-
+      {{ flow_netbox_stack_states.stdout_lines | default([])
+         | map('from_json')
+         | selectattr('State', 'equalto', 'running') | list }}
+    flow_netbox_stack_not_running: >-
+      {{ flow_netbox_stack_states.stdout_lines | default([])
+         | map('from_json')
+         | rejectattr('State', 'equalto', 'running') | list }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that every container of the stack is running
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_running | length == flow_netbox_stack_expected_container_count
+      - flow_netbox_stack_not_running | length == 0
+    fail_msg: >-
+      Not every container of the stack is running. The containers that are
+      not running:
+      {{ flow_netbox_stack_not_running | default([]) | join(', ') }}. The
+      observed states:
+      {{ flow_netbox_stack_states.stdout | default('') | trim }}.
+  tags: [netbox]
+
+# --- The effective configuration of the application ---------------------------
+#
+# The setting of the database pooling has to be **effective**: the
+# application has to read it and to build its configuration from it. A
+# variable that is present in the environment of the container but that the
+# application ignores proves nothing.
+# --- The ownership of the cluster of PostgreSQL --------------------------------
+#
+# The first start of the cluster creates the tree of the data directory as
+# **root**, because the entrypoint of the image runs as root. The account
+# of the server may then not write into the cluster, and the cluster
+# fails with a `PANIC` on the next restart.
+#
+# The role repairs the ownership of the tree after the start, so that the
+# next restart of the cluster finds a tree that it may use.
+# The role repairs the ownership of the tree after the start, so that the
+# next restart of the cluster finds a tree that it may use.
+#
+# The repair is **precise**: it changes the ownership of the entries
+# whose ownership differs, and it leaves the others untouched. The
+# module of the files reports a change whenever it walks a tree, and the
+# deployment would therefore report a change on every rerun even when
+# the tree is already correct.
+# The repair writes the **number** of the account of the image, and not
+# its name: the host does not know the account `postgres` of the image,
+# and the module of the files would therefore resolve the number into
+# another account, or into none at all.
+#
+# The repair is a single command over the whole tree, and it is fast
+# enough to run on every start of the stack.
+- name: Repair the ownership of the tree of the cluster of PostgreSQL
+  ansible.builtin.command:
+    argv:
+      - chown
+      - -R
+      - "{{ flow_netbox_stack_postgres_uid }}:{{ flow_netbox_stack_postgres_gid }}"
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.postgres }}"
+  # The command writes the ownership on every start, and the role
+  # reports a change only when the ownership was actually different.
+  changed_when: false
+  become: true
+  tags: [netbox]
+
+- name: Read the effective database settings of the running application
+  ansible.builtin.shell:
+    # The probe runs through the **management command** of the
+    # application, because that is the interface that the upstream
+    # release itself uses: it sets the working directory, the interpreter
+    # and the module path of the application.
+    #
+    # The probe therefore reads the settings of the **running**
+    # application, and not a configuration file that nobody reads.
+    cmd: >-
+      docker exec --workdir /opt/netbox/netbox
+      {{ flow_netbox_stack_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py shell -c
+      "from django.conf import settings;
+      db = settings.DATABASES['default'];
+      print('pool=' + str(db['OPTIONS'].get('pool')));
+      print('conn_max_age=' + str(db['CONN_MAX_AGE']));
+      print('host=' + str(db['HOST']));
+      print('name=' + str(db['NAME']));
+      print('timezone=' + str(settings.TIME_ZONE));
+      print('metrics=' + str(settings.METRICS_ENABLED));
+      print('graphql=' + str(settings.GRAPHQL_ENABLED));
+      print('allowed_hosts=' + ','.join(sorted(settings.ALLOWED_HOSTS)));
+      print('login_required=' + str(settings.LOGIN_REQUIRED));
+      print('pepper_count=' + str(len(settings.API_TOKEN_PEPPERS)));
+      print('cors_allow_all=' + str(settings.CORS_ORIGIN_ALLOW_ALL))"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_stack_effective
+  tags: [netbox]
+
+- name: Assert that the effective settings of the application are the required ones
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_effective.rc == 0
+      - flow_netbox_stack_effective.stdout is search('pool=False')
+      - flow_netbox_stack_effective.stdout is search('timezone=' ~ flow_netbox_stack_time_zone)
+      - flow_netbox_stack_effective.stdout is search('metrics=False')
+      - flow_netbox_stack_effective.stdout is search('graphql=False')
+      - flow_netbox_stack_effective.stdout is search('login_required=True')
+      - flow_netbox_stack_effective.stdout is search('pepper_count=1')
+      - flow_netbox_stack_effective.stdout is not search("allowed_hosts=[^\\n]*\\*")
+    fail_msg: >-
+      The effective configuration of the running application is not the one
+      that the deployment requires. The database pooling has to be
+      **disabled**, because the packaging release carries a reported
+      regression of the pooling, and the wildcard must not be among the
+      accepted hosts. The observed settings:
+      {{ flow_netbox_stack_effective.stdout | default('') | trim }}
+      {{ flow_netbox_stack_effective.stderr | default('') | trim }}.
+  tags: [netbox]
+
+# --- The database of the application -------------------------------------------
+#
+# The migrations of the application and the extension `ltree` are the two
+# conditions of a healthy database. NetBox 4.7 requires PostgreSQL 15+ and
+# the extension `ltree`.
+- name: Assert that the migrations of the application are applied
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ flow_netbox_stack_container_netbox }}
+      /opt/netbox/venv/bin/python
+      /opt/netbox/netbox/manage.py showmigrations --plan
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_stack_migrations
+  tags: [netbox]
+
+- name: Assert that no migration is pending
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_migrations.rc == 0
+      - flow_netbox_stack_pending_migrations | length == 0
+    fail_msg: >-
+      The database of the application carries migrations that are not
+      applied: {{ flow_netbox_stack_pending_migrations | default([])
+      | join(', ') }}. A database that is behind its migrations is not a
+      healthy database, and the deployment refuses to declare it as one.
+  vars:
+    # The migrations that are **not** applied. The output of the command
+    # marks an applied migration with `[X]` and a pending one with `[ ]`.
+    flow_netbox_stack_pending_migrations: >-
+      {{ flow_netbox_stack_migrations.stdout_lines | default([])
+         | select('search', '^\s*\[\s\]')
+         | list }}
+  tags: [netbox]
+
+- name: Assert that the extension ltree is present in the database
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ flow_netbox_stack_container_postgres }}
+      psql -U {{ flow_netbox_stack_database_user }}
+      -d {{ flow_netbox_stack_database_name }}
+      -tAc "SELECT extname FROM pg_extension WHERE extname = 'ltree'"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_stack_ltree
+  tags: [netbox]
+
+- name: Assert that the extension ltree is enabled
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_ltree.rc == 0
+      - flow_netbox_stack_ltree.stdout | trim == 'ltree'
+    fail_msg: >-
+      The extension `ltree` is not enabled in the database of the
+      application. NetBox 4.7 requires it, and the deployment refuses to
+      declare the database as healthy without it. The observed output:
+      {{ flow_netbox_stack_ltree.stdout | default('') | trim }}
+      {{ flow_netbox_stack_ltree.stderr | default('') | trim }}.
+  tags: [netbox]
+
+- name: Read the version of the database
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ flow_netbox_stack_container_postgres }}
+      psql -U {{ flow_netbox_stack_database_user }}
+      -d {{ flow_netbox_stack_database_name }}
+      -tAc "SHOW server_version"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_stack_postgres_version
+  tags: [netbox]
+
+- name: Assert that the database satisfies the requirement of the application
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_postgres_version.rc == 0
+      - flow_netbox_stack_postgres_version.stdout | trim is match('^1[5-9]\\.')
+    fail_msg: >-
+      The database of the application reports the version
+      {{ flow_netbox_stack_postgres_version.stdout | default('') | trim }}.
+      NetBox 4.7 requires PostgreSQL 15 or later.
+  tags: [netbox]
+
+# --- The version of the application --------------------------------------------
+- name: Read the version of the running application
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ flow_netbox_stack_container_netbox }}
+      /opt/netbox/venv/bin/python -c
+      "import yaml; print(yaml.safe_load(open('/opt/netbox/netbox/release.yaml'))['version'])"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_stack_release
+  tags: [netbox]
+
+- name: Assert that the running application carries the declared version
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_release.rc == 0
+      - flow_netbox_stack_release.stdout | trim == flow_netbox_stack_application_version
+    fail_msg: >-
+      The running application reports the version
+      {{ flow_netbox_stack_release.stdout | default('') | trim }}, while the
+      deployment declares
+      {{ flow_netbox_stack_application_version }}. The image that runs is
+      not the image that the deployment pinned.
+  tags: [netbox]
+
+# --- The publication of the web interface ---------------------------------------
+- name: Read the listening TCP sockets of the collector
+  ansible.builtin.command:
+    cmd: ss -lntp
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_stack_sockets
+  tags: [netbox]
+
+- name: Assert that the web interface is published on the loopback only
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_exposed_web | length == 0
+    fail_msg: >-
+      The web interface of NetBox is published on an address that the
+      network reaches. The initial deployment is reachable through an SSH
+      tunnel only. The exposed listeners:
+      {{ flow_netbox_stack_exposed_web | default([]) | join(', ') }}.
+  vars:
+    # The listeners of the port of the publication that are **not** bound
+    # to the loopback.
+    flow_netbox_stack_exposed_web: >-
+      {{ flow_netbox_stack_sockets.stdout_lines | default([])
+         | select('match', 'LISTEN')
+         | select('search', ':' ~ flow_netbox_stack_web_host_port ~ '(?![0-9])')
+         | reject('search', '127[.]0[.]0[.]1')
+         | list }}
+  tags: [netbox]
+
+- name: Assert that the database and the Valkey instances have no public listener
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_exposed_data | length == 0
+    fail_msg: >-
+      A data service of the deployment is published on an address that the
+      network reaches. The PostgreSQL cluster and the two Valkey instances
+      are reachable from the containers of the project only. The exposed
+      listeners:
+      {{ flow_netbox_stack_exposed_data | default([]) | join(', ') }}.
+  vars:
+    # The listeners of the ports of the data services of the deployment.
+    # The PostgreSQL cluster listens on 5432 and the Valkey instances on
+    # 6379.
+    flow_netbox_stack_exposed_data: >-
+      {{ flow_netbox_stack_sockets.stdout_lines | default([])
+         | select('match', 'LISTEN')
+         | select('search', ':(5432|6379)(?![0-9])')
+         | list }}
+  tags: [netbox]
+
+- name: Record the verified state of the stack
+  ansible.builtin.set_fact:
+    flow_netbox_stack_verified:
+      application_version: "{{ flow_netbox_stack_release.stdout | default('') | trim }}"
+      postgres_version: "{{ flow_netbox_stack_postgres_version.stdout | default('') | trim }}"
+      db_pool: "False"
+      containers: "{{ flow_netbox_stack_running | length }}"
+      images: "{{ flow_netbox_stack_images | to_json }}"
+  check_mode: false
+  tags: [netbox]

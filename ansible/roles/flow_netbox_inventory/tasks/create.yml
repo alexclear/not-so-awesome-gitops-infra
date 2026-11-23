@@ -1,0 +1,709 @@
+---
+# The creation of the objects that the inventory is missing.
+#
+# Every task is guarded by the lookup of the object: an object that is
+# already there is never created again, and an object that the role
+# created in an earlier run is never overwritten.
+#
+# The role creates the objects in the order of their dependencies: the
+# site, the role and the cluster before the objects that reference them.
+
+- name: Create the site of the homelab
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/sites/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_site.name }}"
+      slug: "{{ flow_netbox_inventory_site.slug }}"
+      description: "{{ flow_netbox_inventory_site.description }}"
+      status: "{{ flow_netbox_inventory_site.status }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_site_created
+  when: not (flow_netbox_inventory_site_present | bool)
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifiers of the site and of the role
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  loop:
+    - url: "{{ flow_netbox_inventory_base_url }}/api/dcim/sites/?name={{ flow_netbox_inventory_site.name }}"
+    - url: "{{ flow_netbox_inventory_base_url }}/api/ipam/roles/?slug={{ flow_netbox_inventory_management_role.slug }}"
+  register: flow_netbox_inventory_site_identifiers
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifiers of the site and of the role
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_site_id: "{{ flow_netbox_inventory_site_identifiers.results[0].json.results[0].id }}"
+    flow_netbox_inventory_role_id: "{{ flow_netbox_inventory_site_identifiers.results[1].json.results[0].id }}"
+  no_log: true
+  tags: [netbox]
+
+- name: Create the role of the management network
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/roles/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_management_role.name }}"
+      slug: "{{ flow_netbox_inventory_management_role.slug }}"
+      description: "{{ flow_netbox_inventory_management_role.description }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_role_created
+  when: not (flow_netbox_inventory_role_present | bool)
+  no_log: true
+  tags: [netbox]
+
+# --- The type of the cluster --------------------------------------------------
+#
+# The cluster of NetBox 4.7 carries the **type** of its hypervisor, and
+# the type is an object of the application: a fresh installation carries
+# **no** type at all, and the cluster cannot be created before the type
+# exists.
+#
+# The type is therefore created first, and the cluster refers to it by
+# its identifier.
+- name: Read the types of the clusters
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/cluster-types/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_cluster_types
+  no_log: true
+  tags: [netbox]
+
+- name: Create the type of the cluster of the homelab
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/cluster-types/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_cluster.type_name }}"
+      slug: "{{ flow_netbox_inventory_cluster.type }}"
+      description: "{{ flow_netbox_inventory_cluster.type_description }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_cluster_type_created
+  when: flow_netbox_inventory_cluster_type_present | bool == false
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifiers of the types of the clusters
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/cluster-types/?slug={{ flow_netbox_inventory_cluster.type }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_cluster_type_identifier
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifier of the type of the cluster
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_cluster_type_id: >-
+      {{ flow_netbox_inventory_cluster_type_identifier.json.results
+         | first | default({}) | json_query('id') | default(0) }}
+  no_log: true
+  tags: [netbox]
+
+- name: Create the cluster of the homelab
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/clusters/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_cluster.name }}"
+      type: "{{ flow_netbox_inventory_cluster_type_id }}"
+      description: "{{ flow_netbox_inventory_cluster.description }}"
+      status: "{{ flow_netbox_inventory_cluster.status }}"
+      site: "{{ flow_netbox_inventory_site_id }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_cluster_created
+  when: not (flow_netbox_inventory_cluster_present | bool)
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifier of the cluster
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/clusters/?name={{ flow_netbox_inventory_cluster.name }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_cluster_identifier
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifier of the cluster
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_cluster_id: "{{ flow_netbox_inventory_cluster_identifier.json.results[0].id }}"
+  no_log: true
+  tags: [netbox]
+
+# --- The type and the role of the virtual machines --------------------------
+#
+# The model of NetBox 4.7 represents a virtual machine as a **device**
+# whose type is `virtual machine`, and the interface of the machine
+# belongs to that device. The type and the role are therefore created
+# before the machines that refer to them.
+- name: Read the types of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-types/?model=virtual%20machine"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_vm_types
+  no_log: true
+  tags: [netbox]
+
+- name: Create the type of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-types/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      model: "{{ flow_netbox_inventory_virtual_machine_type.model }}"
+      slug: "{{ flow_netbox_inventory_virtual_machine_type.slug }}"
+      description: "{{ flow_netbox_inventory_virtual_machine_type.description }}"
+      manufacturer: "{{ flow_netbox_inventory_manufacturer_id }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_vm_type_created
+  when: flow_netbox_inventory_vm_type_present | bool == false
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifier of the type of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-types/?slug={{ flow_netbox_inventory_virtual_machine_type.slug }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_vm_type_identifier
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifier of the type of the virtual machines
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_vm_type_id: >-
+      {{ flow_netbox_inventory_vm_type_identifier.json.results
+         | first | default({}) | json_query('id') | default(0) }}
+  no_log: true
+  tags: [netbox]
+
+- name: Read the roles of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-roles/?slug={{ flow_netbox_inventory_virtual_machine_role.slug }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_vm_role_identifier
+  no_log: true
+  tags: [netbox]
+
+- name: Create the role of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-roles/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_virtual_machine_role.name }}"
+      slug: "{{ flow_netbox_inventory_virtual_machine_role.slug }}"
+      color: "{{ flow_netbox_inventory_virtual_machine_role.color }}"
+      description: "{{ flow_netbox_inventory_virtual_machine_role.description }}"
+      vm_role: true
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_vm_role_created
+  when: flow_netbox_inventory_vm_role_present | bool == false
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifier of the role of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-roles/?slug={{ flow_netbox_inventory_virtual_machine_role.slug }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_vm_role_identifier_after
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifier of the role of the virtual machines
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_vm_role_id: >-
+      {{ flow_netbox_inventory_vm_role_identifier_after.json.results
+         | first | default({}) | json_query('id') | default(0) }}
+  no_log: true
+  tags: [netbox]
+
+# --- The type and the role of the physical device -----------------------------
+#
+# The device of NetBox 4.7 refers to its **type** and to its **role**,
+# and both of them are objects of the application. A fresh installation
+# carries neither of them, and the device cannot be created before they
+# exist.
+- name: Read the manufacturers
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/manufacturers/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_manufacturers
+  no_log: true
+  tags: [netbox]
+
+- name: Create the manufacturer of the physical device
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/manufacturers/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_device.manufacturer }}"
+      slug: "{{ flow_netbox_inventory_device.manufacturer_slug }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_manufacturer_created
+  when: flow_netbox_inventory_manufacturer_present | bool == false
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifier of the manufacturer
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/manufacturers/?slug={{ flow_netbox_inventory_device.manufacturer_slug }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_manufacturer_identifier
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifier of the manufacturer
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_manufacturer_id: >-
+      {{ flow_netbox_inventory_manufacturer_identifier.json.results
+         | first | default({}) | json_query('id') | default(0) }}
+  no_log: true
+  tags: [netbox]
+
+- name: Read the types of the devices
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-types/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_device_types
+  no_log: true
+  tags: [netbox]
+
+- name: Create the type of the physical device
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-types/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      model: "{{ flow_netbox_inventory_device.device_type }}"
+      manufacturer: "{{ flow_netbox_inventory_manufacturer_id }}"
+      slug: "{{ flow_netbox_inventory_device.device_type }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_device_type_created
+  when: flow_netbox_inventory_device_type_present | bool == false
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifiers of the type and of the role of the device
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  loop:
+    - url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-types/?model={{ flow_netbox_inventory_device.device_type }}"
+    - url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-roles/?slug={{ flow_netbox_inventory_device.role_slug }}"
+  register: flow_netbox_inventory_device_identifiers
+  no_log: true
+  tags: [netbox]
+
+- name: Create the role of the physical device
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-roles/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_device.role }}"
+      slug: "{{ flow_netbox_inventory_device.role_slug }}"
+      color: "{{ flow_netbox_inventory_device.role_color }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_device_role_created
+  when: flow_netbox_inventory_device_role_present | bool == false
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifier of the role of the device
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-roles/?slug={{ flow_netbox_inventory_device.role_slug }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_device_role_identifier
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifiers of the type and of the role of the device
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_device_type_id: >-
+      {{ flow_netbox_inventory_device_identifiers.results[0].json.results
+         | first | default({}) | json_query('id') | default(0) }}
+    flow_netbox_inventory_device_role_id: >-
+      {{ flow_netbox_inventory_device_role_identifier.json.results
+         | first | default({}) | json_query('id') | default(0) }}
+  no_log: true
+  tags: [netbox]
+
+- name: Create the physical device of the homelab
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_device.name }}"
+      device_type: "{{ flow_netbox_inventory_device_type_id }}"
+      role: "{{ flow_netbox_inventory_device_role_id }}"
+      status: "{{ flow_netbox_inventory_device.status }}"
+      site: "{{ flow_netbox_inventory_site_id }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_device_created
+  when: not (flow_netbox_inventory_device_present | bool)
+  no_log: true
+  tags: [netbox]
+
+# --- The virtual machines ------------------------------------------------------
+#
+# A virtual machine is represented by the model of the upstream NetBox
+# that describes a virtual machine, and **not** by the model of a
+# physical device. The two are different models with different fields,
+# and the inventory has to use the right one.
+# --- The virtual machines ------------------------------------------------------
+#
+# The model of NetBox 4.7 represents a virtual machine as **two** objects:
+# a **device** of the type `virtual machine`, and a row of the application
+# of the virtualization that refers to the device. The interface of the
+# machine belongs to the device.
+#
+# The role therefore creates the device first, and the virtual machine
+# afterwards.
+- name: Create the devices of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ item.name }}"
+      device_type: "{{ flow_netbox_inventory_vm_type_id }}"
+      role: "{{ flow_netbox_inventory_vm_role_id }}"
+      status: active
+      description: "{{ item.description }}"
+      site: "{{ flow_netbox_inventory_site_id }}"
+      cluster: "{{ flow_netbox_inventory_cluster_id }}"
+    status_code: 201  # noqa literal-compare
+  loop: "{{ flow_netbox_inventory_declared_machines }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: flow_netbox_inventory_device_created
+  when: item.name not in flow_netbox_inventory_existing_machines
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifiers of the devices of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/?name={{ item.name }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  loop: "{{ flow_netbox_inventory_declared_machines }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: flow_netbox_inventory_device_identifiers
+  no_log: true
+  tags: [netbox]
+
+- name: Record the devices of the virtual machines
+  ansible.builtin.set_fact:
+    # The devices of the virtual machines, as the answer of the API
+    # carries them.
+    flow_netbox_inventory_vm_devices: >-
+      {{ flow_netbox_inventory_device_identifiers.results | default([])
+         | map(attribute='json') | map(attribute='results') | map('first')
+         | list }}
+  no_log: true
+  tags: [netbox]
+
+- name: Create the virtual machines of the laboratory
+  ansible.builtin.uri:
+    # The virtual machine refers to the **device** that represents it, and
+    # it carries the resources of the guest.
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/virtual-machines/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ item.item.name }}"
+      device: "{{ item.id }}"
+      site: "{{ flow_netbox_inventory_site_id }}"
+      cluster: "{{ flow_netbox_inventory_cluster_id }}"
+      role: "{{ flow_netbox_inventory_vm_role_id }}"
+      vcpus: "{{ item.item.vcpus }}"
+      memory: "{{ item.item.memory_mib }}"
+      status: active
+    status_code: 201  # noqa literal-compare
+  loop: "{{ flow_netbox_inventory_device_identifiers.results | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: flow_netbox_inventory_machine_created
+  when: item.item.name not in flow_netbox_inventory_existing_machines
+  no_log: true
+  tags: [netbox]
+
+- name: Read the devices of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_machines_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the interfaces of the devices of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/interfaces/?device_id={{ item.id }}&limit=10"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  loop: "{{ flow_netbox_inventory_vm_devices }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: flow_netbox_inventory_existing_interfaces
+  no_log: true
+  tags: [netbox]
+
+- name: Create the interfaces of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/interfaces/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: eth0
+      type: "1000base-t"
+      # The interface of a virtual machine belongs to the **device** that
+      # represents the machine in NetBox 4.7.
+      device: "{{ item.item.id }}"
+      status: active
+    status_code: 201  # noqa literal-compare
+  loop: "{{ flow_netbox_inventory_existing_interfaces.results | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: flow_netbox_inventory_interface_created
+  # The interface is created **only** when the device carries none. A
+  # second run therefore creates nothing.
+  when: item.json.results | length == 0
+  no_log: true
+  tags: [netbox]
+
+- name: Read the interfaces of the virtual machines
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/interfaces/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_interfaces_after
+  no_log: true
+  tags: [netbox]
+
+# --- The addresses of the management path --------------------------------------
+#
+# The addresses are the ones that the live guests report. The role reads
+# the address of the collector from the guest itself, so that the
+# inventory never adopts an address that the guest does not carry.
+- name: Read the address of the collector from the guest
+  ansible.builtin.command:
+    cmd: ip -4 -o addr show dev eth0 scope global
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_inventory_collector_address
+  tags: [netbox]
+
+- name: Assert that the collector carries the declared address
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_inventory_collector_address.stdout is search(flow_netbox_inventory_collector_expected_address)
+    fail_msg: >-
+      The collector does not carry the declared address
+      {{ flow_netbox_inventory_collector_expected_address }}. The observed
+      addresses:
+      {{ flow_netbox_inventory_collector_address.stdout | default('') | trim }}.
+      The inventory never adopts an address that the guest does not carry.
+  tags: [netbox]
+
+- name: Read the interfaces of the virtual machines of the inventory
+  ansible.builtin.uri:
+    # The interfaces of a virtual machine belong to the **device** that
+    # represents it, and the lookup therefore filters by the device.
+    #
+    # The lookup is made by the **name** of the machine and not by the
+    # position: the order of the answers of the API is not the order of
+    # the declaration, and a pairing by position would attach the address
+    # of one guest to the interface of the other.
+    url: >-
+      {{ flow_netbox_inventory_base_url }}/api/dcim/interfaces/?device_id={{ item.id }}&limit=10
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  loop: "{{ flow_netbox_inventory_vm_devices }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: flow_netbox_inventory_machine_interfaces
+  no_log: true
+  tags: [netbox]
+
+- name: Record the interfaces of the virtual machines of the inventory
+  ansible.builtin.set_fact:
+    # The interfaces of the machines, indexed by the **name** of the
+    # machine that owns them.
+    flow_netbox_inventory_interfaces_by_machine: >-
+      {{ dict(flow_netbox_inventory_machine_interfaces.results | default([])
+         | map(attribute='json') | map(attribute='results') | map('first')
+         | list
+         | map(attribute='device') | map(attribute='name') | list
+         | zip(flow_netbox_inventory_machine_interfaces.results | default([])
+         | map(attribute='json') | map(attribute='results') | map('first')
+         | list)) }}
+  no_log: true
+  tags: [netbox]
+
+- name: Create the addresses of the management path
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/ip-addresses/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      # The address of the guest, with the length of the prefix of the
+      # management network.
+      address: "{{ item.address }}/24"
+      status: active
+      # The interface that carries the address. The interface is read by
+      # the **name** of the machine that owns it.
+      interface: >-
+        {{ flow_netbox_inventory_interfaces_by_machine[item.name].id }}
+    status_code: 201  # noqa literal-compare
+  loop: "{{ flow_netbox_inventory_declared_machines }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: flow_netbox_inventory_address_created
+  when: item.address not in flow_netbox_inventory_existing_addresses
+  no_log: true
+  tags: [netbox]
+
+# --- The management prefix ------------------------------------------------------
+- name: Create the management prefix
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/prefixes/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      prefix: "{{ flow_netbox_inventory_management_prefix.prefix }}"
+      description: "{{ flow_netbox_inventory_management_prefix.description }}"
+      status: "{{ flow_netbox_inventory_management_prefix.status }}"
+      role: "{{ flow_netbox_inventory_role_id }}"
+      # The prefix is **scoped** to the site of the homelab. The scope of
+      # an object of NetBox 4.7 is a generic relation, and the scope of
+      # the prefix is what makes the hierarchy of the inventory
+      # consistent: a prefix of the site belongs to the site.
+      scope_type: "dcim.site"
+      scope_id: "{{ flow_netbox_inventory_site_id }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_prefix_created
+  when: not (flow_netbox_inventory_prefix_present | bool)
+  no_log: true
+  tags: [netbox]

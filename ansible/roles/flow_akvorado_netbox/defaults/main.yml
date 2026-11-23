@@ -1,0 +1,156 @@
+---
+# The defaults of the NetBox enrichment of the analytics path.
+#
+# The role connects the outlet of Akvorado to NetBox through the
+# **native** feature of the release: `networks.network-sources`. No
+# custom synchronisation service is installed, and no data is copied
+# between the two systems.
+#
+# The connection runs over a **dedicated** Docker network that is shared
+# by exactly two containers: the web interface of NetBox and the outlet
+# of Akvorado. The PostgreSQL cluster, the Valkey instances and the
+# administrative socket of Docker are **not** on that network.
+
+# The name of the dedicated Docker network of the integration.
+#
+# The network is created by the role and it is **not** the network of the
+# project of NetBox and **not** the network of the project of the
+# analytics path: a shared network would give the outlet of Akvorado
+# access to the database of NetBox.
+flow_akvorado_netbox_network: netbox-akvorado
+
+# The name of the bridge of the dedicated network.
+#
+# The name of the interface of a bridge of Linux is limited to **15**
+# characters, and the daemon of Docker refuses a longer name with the
+# error `numerical result out of range`.
+flow_akvorado_netbox_bridge_name: br-nb-akvorado
+
+# The name of the service of NetBox **inside** the dedicated network.
+#
+# The name is the name of the service of the Compose project of NetBox,
+# and the role proves that it resolves inside the network before the
+# outlet is reconfigured.
+flow_akvorado_netbox_service_name: netbox
+
+# The port of the web interface of NetBox inside the container.
+flow_akvorado_netbox_container_port: 8080
+
+# The URL that the outlet of Akvorado reads.
+flow_akvorado_netbox_url: >-
+  http://{{ flow_akvorado_netbox_service_name }}:{{ flow_akvorado_netbox_container_port }}/api/ipam/prefixes/?limit=500
+
+# The interval between two fetches of the source.
+flow_akvorado_netbox_interval: 10m
+
+# The pagination of the source.
+#
+# The mode `link-next` follows the `next` link that the API of NetBox
+# returns, and it therefore reads **every** page of the answer and not
+# only the first one.
+flow_akvorado_netbox_pagination: link-next
+
+# The transformation of the answer of the API.
+#
+# The transformation maps the fields of the API of NetBox 4.7 onto the
+# fields that the release of Akvorado understands:
+#
+#   prefix  the CIDR of the prefix;
+#   name    the description of the prefix, or the CIDR itself;
+#   role    the name of the role of the prefix, or an empty string;
+#   tenant  the name of the tenant of the prefix, or an empty string;
+#   site    the name of the site of the prefix, or an empty string.
+#
+# The fields that the API answers with `null` become empty strings, so
+# that a prefix without a role, without a tenant or without a site does
+# not break the parsing of the source.
+#
+# The `site` is read from the **scope** of the prefix, and the role
+# proves that the scope of the prefix is a site before the outlet is
+# reconfigured: a prefix that is scoped to another object must not be
+# misclassified as a site.
+flow_akvorado_netbox_transform: |
+  .results[] |
+  {
+    prefix: .prefix,
+    name: (.description // .prefix),
+    role: (.role.name // ""),
+    tenant: (.tenant.name // ""),
+    site: (
+      if .scope_type == "dcim.site" then (.scope.name // "")
+      else "" end
+    )
+  }
+
+# The directory of the configuration of the analytics path.
+flow_akvorado_netbox_config_dir: /srv/flow-data/akvorado/config
+
+# The directory of the configuration **inside** the containers of the
+# analytics path. The Compose project mounts the directory of the
+# configuration of the guest on that path, and the pinned application
+# reads the declaration from there.
+flow_akvorado_netbox_container_config_dir: /etc/akvorado
+
+# The Compose files and the project of the analytics path.
+flow_akvorado_netbox_compose_project: akvorado
+flow_akvorado_netbox_compose_root: /srv/flow-data/akvorado
+flow_akvorado_netbox_compose_files:
+  - /srv/flow-data/akvorado/docker-compose.yml
+  - /srv/flow-data/akvorado/docker-compose-lab.yml
+
+# The container of the outlet of the analytics path.
+flow_akvorado_netbox_outlet_container: akvorado-akvorado-outlet-1
+
+# The container of the orchestrator of the analytics path. The container
+# carries the pinned image of the release and it parses the configuration
+# of the project, so it is the authority on the validity of the
+# configuration.
+flow_akvorado_netbox_orchestrator_container: akvorado-akvorado-orchestrator-1
+
+# The unit that owns the lifecycle of the analytics path. The role
+# restarts the project **through** the unit, so that the containers of the
+# project are never left running behind a stopped unit.
+flow_akvorado_netbox_lifecycle_unit_name: akvorado-stack.service
+
+# The prefix that the laboratory declared statically before the
+# integration. The integration does not replace it: the static definition
+# and the remote source coexist, and the role records the precedence.
+flow_akvorado_netbox_static_prefix: 192.168.50.0/24
+flow_akvorado_netbox_static_name: lab-internal
+flow_akvorado_netbox_static_role: internal
+flow_akvorado_netbox_static_tenant: laboratory
+
+# The **loopback** publication of the API of NetBox on the guest.
+#
+# The role reads the answer of the API from the guest, over the
+# publication that binds to the loopback only. The publication is the
+# one that the stack role of NetBox declares, and the role reads the
+# port of it from that declaration.
+flow_akvorado_netbox_loopback_url: >-
+  http://127.0.0.1:{{ flow_netbox_web_host_port }}
+
+# The disposable probe that proves the reach of the API of NetBox over
+# the dedicated network.
+#
+# The container of the outlet of the release is a **distroless** image and
+# it carries no HTTP client, and the probe therefore carries one. The
+# probe is attached to the dedicated network and to **nothing else**, and
+# it is removed again as soon as it has answered.
+flow_akvorado_netbox_probe_name: netbox-akvorado-probe
+flow_akvorado_netbox_probe_image: docker.io/library/alpine:3.21
+
+# The templates of the two projects.
+#
+# The role of the integration renders the Compose override of the
+# analytics path and the Compose file of NetBox, because both of them
+# declare the dedicated network of the integration. The templates are the
+# ones of the roles that **own** the two projects, and the role of the
+# integration never redeclares a service of a project that it does not
+# own.
+flow_akvorado_netbox_collector_compose_template: >-
+  {{ playbook_dir }}/../roles/flow_collector_akvorado/templates/docker-compose-lab.yml.j2
+flow_akvorado_netbox_stack_compose_template: >-
+  {{ playbook_dir }}/../roles/flow_netbox_stack/templates/docker-compose-lab.yml.j2
+
+# The name of the read-only token of the analytics path.
+flow_akvorado_netbox_integration_user: akvorado-enrichment

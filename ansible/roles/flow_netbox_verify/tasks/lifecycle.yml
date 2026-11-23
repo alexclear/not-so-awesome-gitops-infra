@@ -1,0 +1,116 @@
+---
+# The lifecycle independence of the deployment.
+#
+# NetBox has to operate independently of the lifecycle of Akvorado:
+#
+#   * stopping NetBox does not stop Akvorado;
+#   * stopping Akvorado does not stop NetBox; and
+#   * the capacity guard and the firewall containment of the analytics
+#     path can neither suspend nor stop NetBox.
+#
+# The role proves the **static** part of the contract: the units of the
+# analytics path do not name the unit of NetBox, and the unit of NetBox
+# does not name the units of the analytics path.
+#
+# The **dynamic** part of the contract — the stop of one stack and the
+# observation of the other — is exercised by the acceptance of the ACT and
+# is recorded in the execution report. The role therefore does not stop
+# the analytics path of a running laboratory on its own: a stop of the
+# ingestion is a decision of the operator, and the acceptance of the ACT
+# makes it deliberately and records the observed effect.
+
+- name: Read the effective units of the laboratory and of the deployment
+  ansible.builtin.command:
+    cmd: "systemctl cat {{ item }}"
+  loop:
+    - netbox-stack.service
+    - akvorado-stack.service
+    - nfcapd-flow-archive.service
+    - flow-collector-capacity.service
+    - flow-collector-firewall-containment.service
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_verify_units
+  tags: [netbox]
+
+- name: Assert that the unit of NetBox does not name the units of the analytics path
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_verify_netbox_directives is not search('akvorado-stack')
+      - flow_netbox_verify_netbox_directives is not search('nfcapd-flow-archive')
+      - flow_netbox_verify_netbox_directives is not search('flow-collector-capacity')
+      - flow_netbox_verify_netbox_directives is not search('flow-collector-firewall')
+    fail_msg: >-
+      The unit of NetBox names a unit of the analytics path. The lifecycle
+      of NetBox is **independent** of the lifecycle of Akvorado, and the
+      deployment refuses to install a configuration in which NetBox could
+      suspend or stop the analytics path.
+  vars:
+    # The unit of NetBox, read from the answer of the loop above.
+    flow_netbox_verify_netbox_unit: >-
+      {{ flow_netbox_verify_units.results | default([])
+         | selectattr('item', 'equalto', 'netbox-stack.service')
+         | first | default({}) }}
+    # The **directives** of the unit of NetBox. The unit mentions the
+    # units of the analytics path in its comments, and a comment is
+    # not a dependency.
+    flow_netbox_verify_netbox_directives: >-
+      {{ flow_netbox_verify_netbox_unit.stdout | default('')
+         | split('\n')
+         | map('trim')
+         | reject('match', '^#')
+         | reject('equalto', '')
+         | list
+         | join(' ') }}
+  tags: [netbox]
+
+- name: Record the directives of the units of the analytics path
+  ansible.builtin.set_fact:
+    # The **directives** of every unit of the laboratory. The units
+    # mention the unit of NetBox in their comments, and a comment is
+    # not a dependency.
+    flow_netbox_verify_analytics_directives: >-
+      {{ flow_netbox_verify_units.results | default([])
+         | map(attribute='stdout') | list | join('\n')
+         | split('\n') | map('trim')
+         | reject('match', '^#') | reject('equalto', '')
+         | list }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the units of the analytics path do not name the unit of NetBox
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_verify_analytics_directives is not search('netbox-stack')
+    fail_msg: >-
+      A unit of the analytics path names the unit of NetBox. The
+      capacity guard of the analytics path must never suspend NetBox,
+      and the firewall containment of the console must never stop it.
+  tags: [netbox]
+- name: Read the state of the units of the laboratory and of the deployment
+  ansible.builtin.command:
+    cmd: "systemctl is-active {{ item }}"
+  loop:
+    - netbox-stack.service
+    - akvorado-stack.service
+    - nfcapd-flow-archive.service
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_verify_unit_states
+  tags: [netbox]
+
+- name: Assert that the deployment and the analytics path run at the same time
+  ansible.builtin.assert:
+    that:
+      - item.stdout | trim == 'active'
+    fail_msg: >-
+      The unit {{ item.item }} is not active. The deployment of NetBox and
+      the analytics path of the laboratory run at the same time, and the
+      verification refuses to declare the deployment healthy while one of
+      them is down.
+  loop: "{{ flow_netbox_verify_unit_states.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [netbox]

@@ -1,0 +1,264 @@
+---
+# The verification of the read-only token of the analytics path.
+#
+# The token was captured **once**, into the SOPS-managed secret of the
+# deployment, because the plaintext of a v2 token is available only at the
+# creation. The role therefore never creates a token: it **reuses** the
+# captured value and proves that it still works and that it is still
+# read-only.
+#
+# The negative controls are part of the verification, because a token that
+# was never refused is a token whose restriction was never proven.
+
+- name: Read the tokens of the service identity
+  ansible.builtin.shell:
+    # The program is fed to the management command over its **standard
+    # input**. The option `-c` of the command does not flush the output of
+    # the program, and the answer of the probe would then be empty.
+    cmd: >-
+      docker cp /usr/local/sbin/netbox-probe-users
+      {{ flow_netbox_security_container_netbox }}:/tmp/netbox-probe-users
+      && docker exec -i --workdir /opt/netbox/netbox
+      {{ flow_netbox_security_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py shell
+      < /usr/local/sbin/netbox-probe-users
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_security_tokens
+  tags: [netbox]
+
+- name: Assert that the service identity carries exactly one v2 read-only token
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_tokens.rc == 0
+      - flow_netbox_security_v2_tokens | length == 1
+      - flow_netbox_security_v2_tokens[0].split(' ') | last == 'False'
+      - flow_netbox_security_v2_tokens[0].split(' ') | first == '2'
+    fail_msg: >-
+      The service identity {{ flow_netbox_security_integration_user }} does
+      not carry exactly one v2 read-only token. A second token would be a
+      second credential that nobody retires, and the deployment refuses to
+      continue. The observed accounts:
+      {{ flow_netbox_security_tokens.stdout | default('') | trim }}
+      {{ flow_netbox_security_tokens.stderr | default('') | trim }}.
+  vars:
+    # The tokens of the service identity, parsed from the output of the
+    # probe. The probe prints one line per token:
+    #
+    #   TOKEN:<user>=version=2,write_enabled=False,key=...,expires=...
+    #
+    # The lines are read with a **multiline** regular expression, because
+    # the scalar of the expression turns the `\n` of a `split` into a real
+    # newline and the expression would then not split at all.
+    flow_netbox_security_token_lines: >-
+      {{ flow_netbox_security_tokens.stdout | default('')
+         | regex_findall('^TOKEN:' ~ flow_netbox_security_integration_user
+                         ~ '=(.*)$', multiline=True) }}
+    # The version and the write flag of every token of the identity.
+    flow_netbox_security_v2_tokens: >-
+      {{ flow_netbox_security_token_lines | default([])
+         | map('regex_replace', '^version=([0-9]+),write_enabled=([A-Za-z]+).*$',
+               '\1 \2')
+         | list }}
+  tags: [netbox]
+
+# --- The negative controls ------------------------------------------------------
+#
+# The controls prove that the restriction of the token is real. A token
+# that was never refused is a token whose restriction was never proven.
+- name: Request the prefixes with the read-only token
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ flow_netbox_security_container_netbox }}"
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --header
+      - "Authorization: Bearer {{ flow_netbox_security_integration_token }}"
+      - --header
+      - "Accept: application/json"
+      - "{{ flow_netbox_security_internal_base_url }}/api/ipam/prefixes/?limit=1"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_security_token_read
+  no_log: true
+  tags: [netbox]
+
+- name: Request the prefixes without a token
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ flow_netbox_security_container_netbox }}"
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --header
+      - "Accept: application/json"
+      - "{{ flow_netbox_security_internal_base_url }}/api/ipam/prefixes/?limit=1"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_security_anonymous
+  tags: [netbox]
+
+- name: Request the prefixes with a wrong token
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ flow_netbox_security_container_netbox }}"
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --header
+      - "Authorization: Bearer {{ flow_netbox_security_integration_token }}x"
+      - --header
+      - "Accept: application/json"
+      - "{{ flow_netbox_security_internal_base_url }}/api/ipam/prefixes/?limit=1"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_security_wrong_token
+  no_log: true
+  tags: [netbox]
+
+- name: Attempt to create a prefix with the read-only token
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ flow_netbox_security_container_netbox }}"
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --request
+      - POST
+      - --header
+      - "Authorization: Bearer {{ flow_netbox_security_integration_token }}"
+      - --header
+      - "Accept: application/json"
+      - --header
+      - "Content-Type: application/json"
+      - --data
+      - '{"prefix": "203.0.113.0/24", "status": "reserved"}'
+      - "{{ flow_netbox_security_internal_base_url }}/api/ipam/prefixes/"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_security_write_denied
+  no_log: true
+  tags: [netbox]
+
+- name: Attempt to modify a prefix with the read-only token
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ flow_netbox_security_container_netbox }}"
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --request
+      - PATCH
+      - --header
+      - "Authorization: Bearer {{ flow_netbox_security_integration_token }}"
+      - --header
+      - "Accept: application/json"
+      - --header
+      - "Content-Type: application/json"
+      - --data
+      - '{"description": "denied by the read-only token"}'
+      - "{{ flow_netbox_security_internal_base_url }}/api/ipam/prefixes/1/"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_security_patch_denied
+  no_log: true
+  tags: [netbox]
+
+- name: Attempt to delete a prefix with the read-only token
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ flow_netbox_security_container_netbox }}"
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --request
+      - DELETE
+      - --header
+      - "Authorization: Bearer {{ flow_netbox_security_integration_token }}"
+      - "{{ flow_netbox_security_internal_base_url }}/api/ipam/prefixes/1/"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_security_delete_denied
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the negative controls refused the unauthorised requests
+  ansible.builtin.assert:
+    that:
+      # NetBox 4.7 answers with the status 403 and not with the status
+      # 401 to a request that carries no credential and to a request that
+      # carries a wrong one. The observation is recorded, and the
+      # deployment requires the refusal and not a specific status.
+      - flow_netbox_security_anonymous.stdout | trim in ['401', '403']
+      - flow_netbox_security_wrong_token.stdout | trim in ['401', '403']
+      - flow_netbox_security_write_denied.stdout | trim == '403'
+      - flow_netbox_security_patch_denied.stdout | trim == '403'
+      - flow_netbox_security_delete_denied.stdout | trim == '403'
+      - flow_netbox_security_token_read.stdout | trim == '200'
+    fail_msg: >-
+      The negative controls of the read-only token did not refuse the
+      unauthorised requests. An anonymous request, a request with a wrong
+      token and a request that writes must all be refused. The observed
+      statuses: anonymous
+      {{ flow_netbox_security_anonymous.stdout | default('?') | trim }}, wrong
+      token {{ flow_netbox_security_wrong_token.stdout | default('?') | trim }},
+      create {{ flow_netbox_security_write_denied.stdout | default('?') | trim }},
+      update {{ flow_netbox_security_patch_denied.stdout | default('?') | trim }},
+      delete {{ flow_netbox_security_delete_denied.stdout | default('?') | trim }}.
+  tags: [netbox]
+
+- name: Record the verified identity of the integration
+  ansible.builtin.set_fact:
+    flow_netbox_security_verified:
+      integration_user: "{{ flow_netbox_security_integration_user }}"
+      token_version: 2
+      write_enabled: false
+      token_count: "{{ flow_netbox_security_token_count | int }}"
+      admin: "{{ flow_netbox_security_admin_username }}"
+  check_mode: false
+  vars:
+    # The number of the tokens of the identity that the probe reports.
+    flow_netbox_security_token_count: >-
+      {{ flow_netbox_security_tokens.stdout | default('')
+         | regex_findall('^TOKENCOUNT:' ~ flow_netbox_security_integration_user
+                         ~ '=([0-9]+)$', multiline=True)
+         | first | default('0') }}
+  tags: [netbox]

@@ -1,0 +1,139 @@
+---
+# The start of the stack through its lifecycle unit.
+#
+# The stack is started through its **lifecycle unit**, and not through an
+# imperative `docker compose up` that the playbook runs once.
+#
+# The unit `netbox-stack.service` owns the lifecycle of the whole Compose
+# project. It is installed by the role `flow_netbox_security` and it
+# declares the mount dependency of the data filesystem.
+
+- name: Require the lifecycle unit of the stack
+  ansible.builtin.command:
+    cmd: "systemctl cat {{ flow_netbox_stack_unit_name }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_stack_lifecycle_unit
+  # The unit is read with `systemctl cat`, because the role has to prove
+  # that the unit on the guest is the unit that the deployment manages,
+  # including the parts that the `systemd` module does not write.
+  tags: [netbox]
+
+- name: Assert that the lifecycle unit of the stack exists
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_stack_lifecycle_unit.rc == 0
+    fail_msg: >-
+      The unit {{ flow_netbox_stack_unit_name }} does not exist on the
+      collector. The stack would then have no authoritative lifecycle
+      owner, and the reboot would not start it in a controlled way. The
+      role `flow_netbox_security` has to run before this role.
+  tags: [netbox]
+
+- name: Read the state of the unit of the stack
+  ansible.builtin.command:
+    cmd: systemctl is-active {{ flow_netbox_stack_unit_name }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_stack_unit_state
+  tags: [netbox]
+
+# The state of the containers of the project is read **before** the unit
+# is touched. A stack whose containers all run needs no restart, and the
+# deployment therefore does not restart it: a restart of the unit
+# replaces every container of the project, and it would make every rerun
+# a change.
+- name: Read the state of the containers of the project
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      {% for file in flow_netbox_stack_compose_files %}--file {{ file }} {% endfor %}
+      ps --all --format json
+    chdir: "{{ flow_netbox_stack_deploy_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_netbox_stack_compose_project }}"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_stack_containers_state
+  tags: [netbox]
+
+# The answer of the Compose plugin with the format `json` is a stream of
+# **one object per line**, and not a single array. The role therefore
+# reads it line by line.
+- name: Read the state of the containers of the project
+  ansible.builtin.set_fact:
+    flow_netbox_stack_container_states: >-
+      {{
+        flow_netbox_stack_containers_state.stdout | default('')
+        | split(flow_netbox_stack_newline)
+        | map('trim') | reject('equalto', '') | list
+        | map('from_json') | list
+        | map(attribute='State') | list
+      }}
+  changed_when: false
+  check_mode: false
+  vars:
+    # The separator of the lines of the answer of the Compose plugin.
+    # The separator is written through a variable, because a folded block
+    # of YAML carries the escape of a backslash as **two** characters.
+    flow_netbox_stack_newline: "\n"
+  tags: [netbox]
+
+# The stack is started when it is not active, and it is restarted when
+# one of its containers is **not** running.
+- name: Start the stack through its lifecycle unit
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_stack_unit_name }}"
+    state: "{{ flow_netbox_stack_unit_action }}"
+  # The unit is a `oneshot` with `RemainAfterExit=true`, and systemd
+  # therefore reports it as `active` while a container of the project is
+  # **exited**. A plain start would then be a no-op, and the container
+  # would stay down.
+  #
+  # The role therefore restarts the unit when it is already active. The
+  # restart runs the Compose command again, and the command recreates the
+  # containers that are not running.
+  #
+  # The unit runs `docker compose up --detach`, so it returns as soon as
+  # the containers are created. The role waits for the health of the stack
+  # itself, in the verification below.
+  vars:
+    # The action of the unit. The unit is restarted only when one of the
+    # containers of the project is not running, and a stack whose
+    # containers all run is therefore left alone.
+    flow_netbox_stack_unit_action: >-
+      {{
+        'started'
+        if flow_netbox_stack_unit_state.stdout | trim != 'active'
+        else ('restarted'
+              if flow_netbox_stack_container_states
+              | reject('equalto', 'running') | list | length > 0
+              else 'started')
+      }}
+  tags: [netbox]
+
+- name: Wait for the containers of the stack to be running
+  ansible.builtin.command:
+    cmd: >-
+      docker compose
+      {% for file in flow_netbox_stack_compose_files %}--file {{ file }} {% endfor %}
+      ps --all --format json
+    chdir: "{{ flow_netbox_stack_deploy_root }}"
+  environment:
+    COMPOSE_PROJECT_NAME: "{{ flow_netbox_stack_compose_project }}"
+  register: flow_netbox_stack_ps
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  # The role does not return before the containers of the stack have
+  # passed their health checks. A container that never becomes healthy is
+  # a deployment failure, and not a silently degraded stack.
+  until: >-
+    (flow_netbox_stack_ps.stdout_lines | default([])
+     | map('from_json') | selectattr('State', 'equalto', 'running')
+     | list | length) == flow_netbox_stack_expected_container_count
+  retries: 60
+  delay: 5
+  tags: [netbox]

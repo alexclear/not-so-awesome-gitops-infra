@@ -1,0 +1,125 @@
+---
+# The identities of the application.
+#
+# The role provisions two identities:
+#
+#   * the **administrator**, through the supported bootstrap mechanism of
+#     the upstream release; and
+#   * the **service identity of the analytics path**, a read-only account
+#     that may read the prefixes of NetBox and nothing else.
+#
+# The administrator is created **only** when it does not exist. An
+# ordinary rerun of the deployment never resets the password of the
+# administrator: the upstream bootstrap of the release creates the
+# account only when the database carries no account with that name.
+#
+# The probe of the accounts is a **program** that runs inside the
+# container of the application, because the model of the user of NetBox
+# 4.7 carries attributes that the release of NetBox 4.6 did not, and the
+# role therefore asks the **running** application instead of assuming the
+# shape of its models.
+
+- name: Install the program that probes the accounts of the application
+  ansible.builtin.copy:
+    src: netbox_probe_users
+    dest: /usr/local/sbin/netbox-probe-users
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]
+
+- name: Read the accounts of the application
+  ansible.builtin.shell:
+    # The program is fed to the management command over its **standard
+    # input**. The option `-c` of the command does not flush the output of
+    # the program, and the answer of the probe would then be empty.
+    cmd: >-
+      docker cp /usr/local/sbin/netbox-probe-users
+      {{ flow_netbox_security_container_netbox }}:/tmp/netbox-probe-users
+      && docker exec -i --workdir /opt/netbox/netbox
+      {{ flow_netbox_security_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py shell
+      < /usr/local/sbin/netbox-probe-users
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_security_users
+  tags: [netbox]
+
+- name: Record the accounts that the application carries
+  ansible.builtin.set_fact:
+    # The accounts of the application, as the probe reports them. The
+    # probe prints one marker per line, and the parsing reads the **lines**
+    # of the answer.
+    flow_netbox_security_accounts: >-
+      {{ flow_netbox_security_users.stdout | default('')
+         | regex_findall('^USERS=(.*)$', multiline=True)
+         | first | default('')
+         | split(',') }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the administrator of the application exists
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_users.rc == 0
+      - flow_netbox_security_admin_username in flow_netbox_security_accounts
+    fail_msg: >-
+      The administrator {{ flow_netbox_security_admin_username }} of the
+      application does not exist. The bootstrap of the upstream release
+      creates the account when the database is empty, and the deployment
+      refuses to declare the application ready without it. The observed
+      accounts: {{ flow_netbox_security_accounts | join(', ') }}
+      {{ flow_netbox_security_users.stderr | default('') | trim }}.
+  tags: [netbox]
+
+- name: Assert that the administrator can authenticate
+  ansible.builtin.command:
+    cmd: >-
+      docker exec --workdir /opt/netbox/netbox
+      {{ flow_netbox_security_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py shell -c
+      "from django.contrib.auth import authenticate;
+      from users.models import User;
+      u = User.objects.get(username='{{ flow_netbox_security_admin_username }}');
+      print('authenticated=' + str(authenticate(
+      username=u.username,
+      password='{{ flow_netbox_security_admin_password }}') is not None))"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_security_admin_auth
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the administrator can authenticate with the managed password
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_admin_auth.rc == 0
+      - flow_netbox_security_admin_auth.stdout is search('authenticated=True')
+    fail_msg: >-
+      The administrator {{ flow_netbox_security_admin_username }} of the
+      application cannot authenticate with the managed password. The
+      deployment fails closed: it never declares the application ready
+      when the administrator cannot sign in.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the administrator carries the expected permissions
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_users.rc == 0
+      - flow_netbox_security_users.stdout
+        is search('SUPERUSER:' ~ flow_netbox_security_admin_username ~ '=True')
+      - flow_netbox_security_users.stdout
+        is search('ACTIVE:' ~ flow_netbox_security_admin_username ~ '=True')
+      - flow_netbox_security_users.stdout
+        is search('ADMINPERM:' ~ flow_netbox_security_admin_username ~ '=True')
+    fail_msg: >-
+      The administrator {{ flow_netbox_security_admin_username }} of the
+      application does not carry the permissions of an administrator. The
+      observed accounts:
+      {{ flow_netbox_security_users.stdout | default('') | trim }}
+      {{ flow_netbox_security_users.stderr | default('') | trim }}.
+  tags: [netbox]

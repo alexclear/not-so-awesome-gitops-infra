@@ -1,0 +1,181 @@
+---
+# The Compose override of the NetBox deployment.
+#
+# The file overrides the upstream Compose file of the release
+# {{ flow_netbox_stack_docker_packaging_version }}. It does not recreate the
+# dependencies of the upstream configuration; it pins them, binds them and
+# bounds them.
+#
+# What the override does:
+#
+#   * every image is pinned by its **immutable digest**, so that a mutable
+#     tag cannot change what runs;
+#   * the PostgreSQL cluster and the two Valkey instances are **not**
+#     published on any host port: they are reachable from the containers of
+#     the project only;
+#   * the web interface is published on the **loopback** of the collector
+#     only, and not on the address of the guest;
+#   * every container carries an explicit memory limit, an explicit restart
+#     policy and a bounded log driver;
+#   * the persistent data lives on the dedicated data disk, and the layout
+#     of the data directory of PostgreSQL 18 is the one of the image.
+
+services:
+  netbox:
+    image: "{{ flow_netbox_stack_images.netbox.repository }}@{{ flow_netbox_stack_images.netbox.digest }}"
+    # The restart policy of the containers is `no`, and not
+    # `unless-stopped`.
+    #
+    # `unless-stopped` brings the containers back when the Docker daemon
+    # starts, even after they were stopped on purpose. The lifecycle of the
+    # project is owned by the unit `netbox-stack.service`, which is
+    # *enabled* and therefore starts the project after a reboot.
+    restart: "no"
+    ports:
+      # The web interface of the application is published on the **loopback**
+      # of the collector only.
+      #
+      # The address is named in full: a publication on `0.0.0.0` would also
+      # answer on the address of the guest and on every future interface of
+      # the collector.
+      #
+      # The IPv6 address is **not** published. The laboratory is an IPv4
+      # network, and an unintended IPv6 listener would be a listener that the
+      # firewall of the collector does not describe.
+      - "{{ flow_netbox_stack_web_bind_address }}:{{ flow_netbox_stack_web_host_port }}:{{ flow_netbox_stack_web_container_port }}/tcp"
+    volumes:
+      - "{{ flow_netbox_stack_config_dir }}:/etc/netbox/config:ro"
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.media }}:/opt/netbox/netbox/media:rw"
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.reports }}:/opt/netbox/netbox/reports:rw"
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.scripts }}:/opt/netbox/netbox/scripts:rw"
+    # The health check of the application carries a `start_period` that
+    # matches the timeout of the unit of the project.
+    #
+    # The upstream Compose file declares 90 seconds, and the observation
+    # of the first start on the collector is that the migrations of
+    # NetBox 4.7 take longer than that. The `start_period` is therefore
+    # raised, and the check of the health of the container is not
+    # confused with the failure of the application.
+    healthcheck:
+      start_period: {{ flow_netbox_stack_health_start_period }}
+      timeout: 3s
+      interval: 15s
+    networks:
+      default: {}
+      # The dedicated network of the integration with the analytics path.
+      #
+      # The attachment is declared **here** and not applied by hand: a
+      # manual attachment is lost as soon as the Compose project recreates
+      # the container, and the source of the networks would then never
+      # reach the API.
+      #
+      # The network is `external`: the role of the integration creates it,
+      # and the project of NetBox must not own its lifecycle.
+      {{ flow_netbox_stack_integration_network_name }}: {}
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_netbox_stack_memory_limit_web }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_netbox_stack_log_max_size }}"
+        max-file: "{{ flow_netbox_stack_log_max_file }}"
+
+  netbox-worker:
+    image: "{{ flow_netbox_stack_images.netbox.repository }}@{{ flow_netbox_stack_images.netbox.digest }}"
+    restart: "no"
+    volumes:
+      - "{{ flow_netbox_stack_config_dir }}:/etc/netbox/config:ro"
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.media }}:/opt/netbox/netbox/media:rw"
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.reports }}:/opt/netbox/netbox/reports:rw"
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.scripts }}:/opt/netbox/netbox/scripts:rw"
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_netbox_stack_memory_limit_worker }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_netbox_stack_log_max_size }}"
+        max-file: "{{ flow_netbox_stack_log_max_file }}"
+
+  # The PostgreSQL cluster of the deployment.
+  #
+  # The cluster is **not** published on any host port. It is reachable from
+  # the containers of the project over the private network of the project,
+  # and from nowhere else.
+  postgres:
+    image: "{{ flow_netbox_stack_images.postgres.repository }}@{{ flow_netbox_stack_images.postgres.digest }}"
+    restart: "no"
+    ports: []
+    volumes:
+      # The data directory of PostgreSQL 18 is `/var/lib/postgresql` and
+      # **not** `/var/lib/postgresql/data`. The layout of the image changed
+      # with the major version, and the pre-18 assumption would either hide
+      # the cluster from the mount or leave it on the operating system
+      # filesystem.
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.postgres }}:{{ flow_netbox_stack_postgres_container_data_dir }}:rw"
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_netbox_stack_memory_limit_postgres }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_netbox_stack_log_max_size }}"
+        max-file: "{{ flow_netbox_stack_log_max_file }}"
+
+  # The Valkey instance that carries the background jobs of the
+  # application. It persists its data, because a job that is enqueued and
+  # then lost is a job that never runs.
+  redis:
+    image: "{{ flow_netbox_stack_images.redis.repository }}@{{ flow_netbox_stack_images.redis.digest }}"
+    restart: "no"
+    ports: []
+    volumes:
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.redis }}:/data:rw"
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_netbox_stack_memory_limit_redis }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_netbox_stack_log_max_size }}"
+        max-file: "{{ flow_netbox_stack_log_max_file }}"
+
+  # The Valkey instance that carries the cache of the application. The
+  # cache is **not** persistent: the cache is a cache, and a persistent
+  # cache is a second copy of the data that must never be read.
+  redis-cache:
+    image: "{{ flow_netbox_stack_images.redis.repository }}@{{ flow_netbox_stack_images.redis.digest }}"
+    restart: "no"
+    ports: []
+    volumes:
+      - "{{ flow_netbox_stack_deploy_root }}/{{ flow_netbox_stack_data_directories.redis_cache }}:/data:rw"
+    deploy:
+      resources:
+        limits:
+          memory: {{ flow_netbox_stack_memory_limit_redis }}
+    logging:
+      driver: json-file
+      options:
+        max-size: "{{ flow_netbox_stack_log_max_size }}"
+        max-file: "{{ flow_netbox_stack_log_max_file }}"
+
+# The networks of the project.
+networks:
+  # The network of the project of NetBox. It carries the five containers
+  # of the project and it is **not** published on any address of the
+  # host.
+  default:
+    driver: bridge
+  # The dedicated network of the integration with the analytics path.
+  #
+  # The network is `external`: it is created and owned by the role of the
+  # integration, and the two projects share it without either of them
+  # owning its lifecycle.
+  {{ flow_netbox_stack_integration_network_name }}:
+    external: true
+    name: {{ flow_netbox_stack_integration_network_name }}

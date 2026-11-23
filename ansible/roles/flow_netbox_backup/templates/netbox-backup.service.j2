@@ -1,0 +1,41 @@
+[Unit]
+Description=Logical backup of the NetBox database of the homelab
+Documentation=file:///usr/local/share/doc/netflow-lab-06/backup-restore.md
+# The backup writes onto the dedicated data disk, so the unit declares the
+# mount dependency of the data filesystem: a backup that runs without the
+# mount would write onto the operating system filesystem.
+RequiresMountsFor={{ flow_netbox_backup_data_root }}
+AssertPathIsMountPoint={{ flow_netbox_backup_data_root }}
+After=docker.service netbox-stack.service
+Requires=docker.service
+Wants=netbox-stack.service
+
+[Service]
+# The backup runs once and exits. The unit is a `oneshot`, and the timer
+# activates it.
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory={{ flow_netbox_backup_data_root }}
+ExecStart={{ flow_netbox_backup_program }} --container {{ flow_netbox_backup_container_postgres }} --staging {{ flow_netbox_backup_staging_directory }} --backup {{ flow_netbox_backup_directory }} --keep {{ flow_netbox_backup_retention_count }} --manifest {{ flow_netbox_backup_manifest }} --secret-reference {{ flow_netbox_backup_secret_reference }}
+TimeoutStartSec=1800
+# The backup is a deliberate operation. A failure of the backup is
+# visible in the journal and in the state of the unit.
+SuccessExitStatus=0
+Restart=no
+KillMode=mixed
+FinalKillSignal=SIGKILL
+SendSIGKILL=yes
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ flow_netbox_backup_data_root }}
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

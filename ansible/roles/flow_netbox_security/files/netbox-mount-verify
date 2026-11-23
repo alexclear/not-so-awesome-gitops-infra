@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Verify the identity of the data filesystem of the NetBox deployment.
+
+The unit ``netbox-stack.service`` consults this program before it starts
+the Compose project. The program is **read-only**: it reads the mount
+table and the state of the filesystem, and it exits with a non-zero
+status when the identity of the filesystem does not hold.
+
+The check exists because a directory that exists at the mount point
+without a mounted filesystem is the *operating system* filesystem
+underneath a missing data disk. The database of NetBox must never be
+written onto it: a cluster that is initialised on the operating system
+filesystem is a cluster that the operator believes to be persistent and
+that is not.
+
+The program is deliberately small and it uses only the standard library,
+so that it runs on the guest before anything of the deployment is
+installed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+
+def read_mount_identity(mount_point: str) -> dict:
+    """Read the identity of the filesystem that is mounted at the path."""
+    completed = subprocess.run(
+        [
+            "findmnt",
+            "--noheadings",
+            "--output",
+            "SOURCE,FSTYPE,UUID",
+            "--target",
+            mount_point,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    identity = {
+        "mounted": False,
+        "source": "",
+        "fstype": "",
+        "uuid": "",
+        "error": completed.stderr.strip(),
+    }
+    if completed.returncode != 0:
+        return identity
+    line = completed.stdout.strip()
+    if not line:
+        return identity
+    parts = line.split(None, 2)
+    identity["mounted"] = True
+    identity["source"] = parts[0] if len(parts) > 0 else ""
+    identity["fstype"] = parts[1] if len(parts) > 1 else ""
+    identity["uuid"] = parts[2] if len(parts) > 2 else ""
+    return identity
+
+
+def read_free_bytes(mount_point: str) -> int:
+    """Read the free space of the filesystem in bytes."""
+    stat = os.statvfs(mount_point)
+    return stat.f_bavail * stat.f_frsize
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Verify the identity of the data filesystem of NetBox."
+    )
+    parser.add_argument("--mount-point", required=True)
+    parser.add_argument("--expected-filesystem-uuid", default="")
+    parser.add_argument("--minimum-free-bytes", type=int, default=0)
+    arguments = parser.parse_args(argv)
+
+    identity = read_mount_identity(arguments.mount_point)
+    reasons: list[str] = []
+
+    if not identity["mounted"]:
+        reasons.append(
+            f"the path {arguments.mount_point} is not a mount point; "
+            "the deployment would write onto the operating system filesystem"
+        )
+    if arguments.expected_filesystem_uuid:
+        if identity["uuid"] != arguments.expected_filesystem_uuid:
+            reasons.append(
+                f"the filesystem carries the UUID {identity['uuid']!r} and "
+                f"the deployment expects {arguments.expected_filesystem_uuid!r}"
+            )
+
+    free_bytes = 0
+    if identity["mounted"]:
+        try:
+            free_bytes = read_free_bytes(arguments.mount_point)
+        except OSError as error:
+            reasons.append(f"the free space could not be read: {error}")
+        else:
+            if arguments.minimum_free_bytes and free_bytes < arguments.minimum_free_bytes:
+                reasons.append(
+                    f"the filesystem offers {free_bytes} free bytes and the "
+                    f"deployment requires at least {arguments.minimum_free_bytes}"
+                )
+
+    if reasons:
+        print(
+            "netbox_mount_verify: REFUSED: "
+            + "; ".join(reasons)
+            + ". The Compose project of NetBox is not started.",
+            file=sys.stderr,
+        )
+        return(1)
+
+    print(
+        "netbox_mount_verify: OK: the filesystem "
+        f"{identity['source']} ({identity['fstype']}) is mounted at "
+        f"{arguments.mount_point} with the UUID {identity['uuid']} and "
+        f"offers {free_bytes} free bytes.",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

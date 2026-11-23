@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Create the read-only API token of the analytics path and print it once.
+
+The plaintext of a NetBox v2 API token is available **only** at the
+creation: the database stores an HMAC digest and the identification key,
+and the plaintext cannot be recovered. The token of the integration of the
+analytics path was therefore captured exactly once, into the SOPS-managed
+secret of the deployment.
+
+The program is a **one-time** tool. It is not part of the deployment and
+the deployment never runs it: the deployment reuses the captured value.
+The operator runs it once, by hand, and writes the answer into the
+SOPS-managed secret.
+
+The program takes the administrator credential of the application, it
+creates a v2 token with `write_enabled=false` for the service identity,
+and it prints the plaintext of the token exactly once.
+
+The answer is a secret. It is written into the SOPS-managed secret and it
+never enters a log, an execution report or a diagnostic archive.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import urllib.error
+import urllib.request
+
+
+def api_request(
+    base_url: str,
+    path: str,
+    token: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    method: str = "GET",
+    payload: dict | None = None,
+) -> tuple[int, dict]:
+    """Perform one request against the API of the application."""
+    url = f"{base_url.rstrip('/')}{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(url, data=data, method=method)
+    request.add_header("Accept", "application/json")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    elif username is not None and password is not None:
+        import base64
+
+        encoded = base64.b64encode(f"{username}:{password}".encode("utf-8"))
+        request.add_header(
+            "Authorization", "Basic " + encoded.decode("ascii")
+        )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read().decode("utf-8")
+            return response.status, json.loads(body) if body else {}
+    except urllib.error.HTTPError as error:
+        body = error.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            parsed = {"detail": body}
+        return error.code, parsed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Create the read-only API token of the NetBox integration."
+    )
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--username", required=True)
+    parser.add_argument("--password", required=True)
+    parser.add_argument("--token-user", required=True)
+    parser.add_argument("--expires", default="")
+    parser.add_argument("--description", default="Read-only token of the Akvorado outlet")
+    arguments = parser.parse_args(argv)
+
+    status, session = api_request(
+        arguments.base_url,
+        "/api/users/tokens/provision/",
+        username=arguments.username,
+        password=arguments.password,
+        method="POST",
+        payload={"version": 2, "write_enabled": False},
+    )
+    if status not in (200, 201):
+        print(
+            f"the session could not be created: HTTP {status}: "
+            f"{session.get('detail', session)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    token = session.get("token")
+    if not token:
+        print(
+            "the answer of the API carries no plaintext token",
+            file=sys.stderr,
+        )
+        return 1
+
+    payload = {
+        "user": session["user"]["id"],
+        "version": 2,
+        "write_enabled": False,
+        "description": arguments.description,
+    }
+    if arguments.expires:
+        payload["expires"] = arguments.expires
+
+    status, created = api_request(
+        arguments.base_url,
+        "/api/users/tokens/",
+        token=token,
+        method="POST",
+        payload=payload,
+    )
+    if status not in (200, 201):
+        print(
+            f"the token could not be created: HTTP {status}: "
+            f"{created.get('detail', created)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    plaintext = created.get("token")
+    if not plaintext:
+        print(
+            "the answer of the API carries no plaintext token",
+            file=sys.stderr,
+        )
+        return 1
+
+    # The plaintext is printed **once**, on the standard output, and
+    # nothing else is printed with it. The operator writes it into the
+    # SOPS-managed secret of the deployment.
+    print(plaintext)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

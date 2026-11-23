@@ -1,0 +1,21 @@
+---
+# The backup of the NetBox deployment.
+#
+# The play targets the `flow_collectors` group only. It installs the
+# daily backup of the logical database, the weekly qualification of the
+# restore, and it verifies that both work.
+#
+# The qualification restores into a **disposable** container. The
+# production NetBox and the production PostgreSQL are untouched by it,
+# and the role proves that the identities of the production containers
+# are the same before and after the qualification.
+- name: Back up the NetBox deployment and qualify the restore
+  hosts: flow_collectors
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_netbox_preflight
+    - role: flow_netbox_security
+    - role: flow_netbox_backup

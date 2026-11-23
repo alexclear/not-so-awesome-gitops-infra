@@ -1,0 +1,97 @@
+---
+# The configuration of the application and the environment files.
+#
+# The environment files carry the **values** of the secrets of the
+# deployment. They are written by the role that decrypts the SOPS-managed
+# secret, and they are readable by root only.
+#
+# Every task of this file carries `no_log: true`, because the rendered
+# content of the environment files is a secret.
+
+- name: Install the configuration of the application
+  ansible.builtin.template:
+    src: configuration.py.j2
+    dest: "{{ flow_netbox_stack_config_dir }}/configuration.py"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the NetBox stack
+  tags: [netbox]
+
+- name: Install the environment file of the application
+  ansible.builtin.template:
+    src: netbox.env.j2
+    dest: "{{ flow_netbox_stack_env_dir }}/netbox.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the NetBox stack
+  tags: [netbox]
+
+- name: Install the environment file of the PostgreSQL cluster
+  ansible.builtin.template:
+    src: postgres.env.j2
+    dest: "{{ flow_netbox_stack_env_dir }}/postgres.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the NetBox stack
+  tags: [netbox]
+
+- name: Install the environment file of the Valkey instance of the tasks
+  ansible.builtin.template:
+    src: redis.env.j2
+    dest: "{{ flow_netbox_stack_env_dir }}/redis.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the NetBox stack
+  tags: [netbox]
+
+- name: Install the environment file of the Valkey instance of the cache
+  ansible.builtin.template:
+    src: redis-cache.env.j2
+    dest: "{{ flow_netbox_stack_env_dir }}/redis-cache.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the NetBox stack
+  tags: [netbox]
+
+# --- The permissions of the environment files ----------------------------------
+#
+# The environment files hold the values of the secrets of the deployment.
+# The role proves that only root may read them, because a file that the
+# account `ubuntu` may read is a secret that is not a secret.
+- name: Check the permissions of the environment files
+  ansible.builtin.stat:
+    path: "{{ flow_netbox_stack_env_dir }}/{{ item }}"
+    get_attributes: true
+  loop:
+    - netbox.env
+    - postgres.env
+    - redis.env
+    - redis-cache.env
+  register: flow_netbox_stack_env_files
+  tags: [netbox]
+
+- name: Assert that the environment files are readable by root only
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.mode == '0600'
+      - item.stat.pw_name == 'root'
+    fail_msg: >-
+      The environment file {{ item.item }} is not readable by root only. Its
+      mode is {{ item.stat.mode | default('absent') }} and its owner is
+      {{ item.stat.pw_name | default('absent') }}. The file holds the values
+      of the secrets of the deployment, and it must not be readable by any
+      other account.
+  loop: "{{ flow_netbox_stack_env_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [netbox]

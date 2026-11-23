@@ -1,0 +1,30 @@
+---
+# The initial inventory of the homelab.
+#
+# The role creates the objects of the first inventory through the API of
+# NetBox. Every object is **looked up before it is created**, so that a
+# second run creates nothing and an object that an operator manages by
+# hand is never overwritten.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Read the objects that the inventory already carries
+  ansible.builtin.include_tasks:
+    file: lookup.yml
+  tags: [netbox]
+
+- name: Create the objects that the inventory is missing
+  ansible.builtin.include_tasks:
+    file: create.yml
+  tags: [netbox]
+
+- name: Verify the inventory through the API
+  ansible.builtin.include_tasks:
+    file: verify.yml
+  tags: [netbox]

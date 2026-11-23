@@ -1,0 +1,21 @@
+---
+# The isolated restore qualification of the NetBox backup.
+#
+# The play targets the `flow_collectors` group only. It restores the
+# **latest** backup into a disposable container and it proves that the
+# production deployment is untouched.
+#
+# The play is separate from `netbox_backup.yml`, because the restore
+# qualification is a **decision**: it creates a container, it restores a
+# database into it and it removes it again. The operator runs it when a
+# restore has to be proven, and not on every deployment.
+- name: Qualify the restore of the NetBox backup in isolation
+  hosts: flow_collectors
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_netbox_preflight
+    - role: flow_netbox_security
+    - role: flow_netbox_backup

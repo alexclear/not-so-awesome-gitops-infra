@@ -1,0 +1,67 @@
+---
+# The NetBox enrichment of the analytics path.
+#
+# The role connects the outlet of Akvorado to NetBox through the native
+# `networks.network-sources` feature of the release, over a dedicated
+# Docker network that is shared by exactly two containers.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+# The role renders the Compose override of the analytics path, because
+# the override declares the dedicated network of the integration on the
+# outlet. The template of that override reads the variables of the roles
+# that own the project, and the role therefore loads their defaults.
+#
+# The defaults are loaded with `include_vars` and not with
+# `include_role`: a role that is included would run its own tasks, and
+# the role of the integration must not deploy the analytics path or the
+# stack of NetBox on its own.
+#
+# The order of the loading follows the order of the dependencies of the
+# roles: a default that refers to another default has to find it.
+- name: Load the defaults of the role of the base of the laboratory
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../flow_collector_base/defaults/main.yml"
+  tags: [always]
+
+- name: Load the defaults of the role of the console of the laboratory
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../flow_collector_lan_console/defaults/main.yml"
+  tags: [always]
+
+- name: Load the defaults of the role of the analytics path
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../flow_collector_akvorado/defaults/main.yml"
+  tags: [always]
+
+- name: Load the defaults of the role of the stack of NetBox
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../flow_netbox_stack/defaults/main.yml"
+  tags: [always]
+
+
+- name: Prove that the fields of the API of NetBox carry the expected semantics
+  ansible.builtin.include_tasks:
+    file: semantics.yml
+  tags: [netbox]
+
+- name: Create the dedicated network of the integration
+  ansible.builtin.include_tasks:
+    file: network.yml
+  tags: [netbox]
+
+- name: Configure the source of the networks in the outlet
+  ansible.builtin.include_tasks:
+    file: configure.yml
+  tags: [netbox]
+
+- name: Verify the enrichment and the tolerance of an outage
+  ansible.builtin.include_tasks:
+    file: verify.yml
+  tags: [netbox]

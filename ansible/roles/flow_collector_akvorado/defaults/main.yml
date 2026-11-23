@@ -237,6 +237,14 @@ flow_collector_akvorado_memory_limit_traefik: 256m
 flow_collector_akvorado_log_max_size: 10m
 flow_collector_akvorado_log_max_file: "3"
 
+# The name of the dedicated network of the enrichment with NetBox.
+#
+# The network carries **exactly two** containers: the outlet of the
+# analytics path and the web interface of NetBox. The network is declared
+# in the Compose files of the two projects as `external`, and the role of
+# the integration creates it.
+flow_collector_akvorado_netbox_integration_network: netbox-akvorado
+
 # --- The ownership of the container data -------------------------------------
 #
 # The images of the stack do **not** share one numeric user identity:

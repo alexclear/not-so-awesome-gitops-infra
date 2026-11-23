@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Take the logical backup of the NetBox database of the laboratory.
+
+The backup is a **logical** dump of the database, taken with the
+`pg_dump` of the **same major version** as the cluster that runs. A dump
+of another version is not guaranteed to restore, and the program therefore
+asks the cluster for its version and uses the `pg_dump` of the container
+of the database.
+
+The program publishes the backup **atomically**: the dump is written into
+a staging directory and it is renamed into the backup directory only
+after the program has verified that it is a complete and readable dump.
+An interrupted run therefore never leaves a half-written file that a
+later run would mistake for a successful backup.
+
+The backup carries:
+
+  * the logical dump of the database;
+  * the manifest of the images and of the versions of the deployment;
+  * the restore metadata, and
+  * the references to the SOPS-managed secrets of the deployment, without
+    exporting the secrets themselves.
+
+The program never prints the value of a secret and never writes one into
+the backup.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Run a command and return its result, without raising."""
+    return subprocess.run(command, capture_output=True, text=True, check=False, **kwargs)
+
+
+def container_version(container: str) -> str:
+    """Read the version of the PostgreSQL server of the container."""
+    completed = run(
+        [
+            "docker",
+            "exec",
+            container,
+            "psql",
+            "-U",
+            "netbox",
+            "-d",
+            "netbox",
+            "-tAc",
+            "SHOW server_version",
+        ]
+    )
+    return completed.stdout.strip()
+
+
+def take_dump(container: str, target: Path) -> tuple[bool, str]:
+    """Take the logical dump of the database into the target path.
+
+    The dump is a **binary** archive, and the program therefore captures
+    the standard output as bytes and not as text.
+    """
+    completed = subprocess.run(
+        [
+            "docker",
+            "exec",
+            container,
+            "pg_dump",
+            "-U",
+            "netbox",
+            "-d",
+            "netbox",
+            "--format=custom",
+            "--no-owner",
+            "--no-privileges",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if completed.returncode != 0:
+        return False, completed.stderr.decode("utf-8", errors="replace").strip()
+    target.write_bytes(completed.stdout)
+    return True, ""
+
+
+def verify_dump(container: str, path: Path) -> tuple[bool, str]:
+    """Verify that the dump is a readable archive of the cluster.
+
+    The dump is copied into the container of the cluster, because the
+    program `pg_restore` reads a **file** and not its standard input.
+    The copy is removed afterwards, so that the container of the
+    production deployment carries no leftover of the qualification.
+    """
+    copied = run(["docker", "cp", str(path), f"{container}:/tmp/netbox-verify.dump"])
+    if copied.returncode != 0:
+        return False, copied.stderr.strip()
+    try:
+        completed = run(
+            [
+                "docker",
+                "exec",
+                container,
+                "pg_restore",
+                "--list",
+                "/tmp/netbox-verify.dump",
+            ]
+        )
+        if completed.returncode != 0:
+            return False, completed.stderr.strip()
+        if "TABLE DATA" not in completed.stdout:
+            return False, "the archive carries no table data"
+        return True, ""
+    finally:
+        run(["docker", "exec", container, "rm", "-f", "/tmp/netbox-verify.dump"])
+
+
+def checksum(path: Path) -> str:
+    """Return the SHA-256 of a file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def prune(directory: Path, keep: int) -> list[str]:
+    """Remove the oldest backups, so that the accumulation is bounded."""
+    removed: list[str] = []
+    if keep <= 0:
+        return removed
+    entries = sorted(
+        (path for path in directory.iterdir() if path.is_dir()),
+        key=lambda path: path.name,
+        reverse=True,
+    )
+    for path in entries[keep:]:
+        shutil.rmtree(path, ignore_errors=True)
+        removed.append(path.name)
+    return removed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Take the logical backup of the NetBox database."
+    )
+    parser.add_argument("--container", required=True)
+    parser.add_argument("--staging", required=True)
+    parser.add_argument("--backup", required=True)
+    parser.add_argument("--keep", type=int, default=7)
+    parser.add_argument("--manifest", default="")
+    parser.add_argument("--secret-reference", default="")
+    arguments = parser.parse_args(argv)
+
+    staging = Path(arguments.staging)
+    backup_root = Path(arguments.backup)
+    staging.mkdir(parents=True, exist_ok=True)
+    backup_root.mkdir(parents=True, exist_ok=True)
+
+    # The staging area is **emptied** before the backup starts. A backup
+    # that was interrupted leaves its staging directory behind, and the
+    # area would then carry a directory that is not a published backup.
+    for leftover in staging.iterdir():
+        if leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
+        else:
+            leftover.unlink(missing_ok=True)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    work = staging / f"netbox-{stamp}"
+    work.mkdir(parents=True, exist_ok=True)
+
+    version = container_version(arguments.container)
+    if not version:
+        print(
+            "netbox_backup: REFUSED: the version of the database could not "
+            "be read; the backup is not taken with a dump of an unknown "
+            "version.",
+            file=sys.stderr,
+        )
+        return 1
+
+    dump = work / "netbox.dump"
+    succeeded, message = take_dump(arguments.container, dump)
+    if not succeeded:
+        print(
+            f"netbox_backup: REFUSED: the dump failed: {message}",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    succeeded, message = verify_dump(arguments.container, dump)
+    if not succeeded:
+        print(
+            f"netbox_backup: REFUSED: the dump is not a readable archive: "
+            f"{message}",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    manifest = {
+        "created": stamp,
+        "database_version": version,
+        "dump": dump.name,
+        "dump_sha256": checksum(dump),
+        "dump_bytes": dump.stat().st_size,
+    }
+    if arguments.manifest and Path(arguments.manifest).is_file():
+        manifest["images"] = json.loads(
+            Path(arguments.manifest).read_text(encoding="utf-8")
+        )
+    (work / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    # The restore metadata carries the **references** of the secrets and
+    # not their values. The plaintext of a secret never enters a backup.
+    restore = {
+        "database": "netbox",
+        "database_user": "netbox",
+        "postgres_version": version,
+        "restore_command": "pg_restore --no-owner --no-privileges --dbname netbox",
+        "required_extensions": ["ltree"],
+        "secret_references": arguments.secret_reference.split(",")
+        if arguments.secret_reference
+        else [],
+    }
+    (work / "restore.json").write_text(
+        json.dumps(restore, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    # The publication is atomic: the staging directory is renamed into the
+    # backup directory, and a reader of the backup directory never sees a
+    # partial backup.
+    published = backup_root / f"netbox-{stamp}"
+    shutil.rmtree(published, ignore_errors=True)
+    os.rename(work, published)
+
+    removed = prune(backup_root, arguments.keep)
+    print(
+        json.dumps(
+            {
+                "backup": published.name,
+                "database_version": version,
+                "dump_bytes": manifest["dump_bytes"],
+                "dump_sha256": manifest["dump_sha256"],
+                "pruned": removed,
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

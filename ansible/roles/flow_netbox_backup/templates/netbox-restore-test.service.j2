@@ -1,0 +1,40 @@
+[Unit]
+Description=Isolated restore qualification of the NetBox backup of the homelab
+Documentation=file:///usr/local/share/doc/netflow-lab-06/backup-restore.md
+# The qualification restores a backup into a **disposable** container. It
+# never touches the volumes of the production project, and it never
+# connects to the container of the production database.
+RequiresMountsFor={{ flow_netbox_backup_data_root }}
+AssertPathIsMountPoint={{ flow_netbox_backup_data_root }}
+After=docker.service netbox-stack.service
+Requires=docker.service
+Wants=netbox-stack.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory={{ flow_netbox_backup_data_root }}
+# The qualification reads the **latest** backup of the directory. The
+# program creates its own disposable container, and it removes it when it
+# ends.
+ExecStart={{ flow_netbox_backup_restore_program }} --backup {{ flow_netbox_backup_directory }}/latest --image {{ flow_netbox_backup_postgres_image }} --password {{ flow_netbox_backup_restore_password }}
+TimeoutStartSec=1800
+SuccessExitStatus=0
+Restart=no
+KillMode=mixed
+FinalKillSignal=SIGKILL
+SendSIGKILL=yes
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ flow_netbox_backup_data_root }}
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

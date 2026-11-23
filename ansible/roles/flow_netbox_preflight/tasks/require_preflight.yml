@@ -1,0 +1,55 @@
+---
+# The gate that every mutating NetBox role includes as its first task.
+#
+# The role is included with `include_tasks` at the *top* of the mutating
+# role, so the check runs before the first task of that role. The check
+# refuses a run in which the authoritative preflight result of the current
+# run is absent.
+#
+# The check cannot be satisfied by a cached fact:
+#
+#   * the fact `flow_netbox_preflight_result` is only ever set by the
+#     `flow_netbox_preflight` role, and
+#   * it carries the identifier of the run that produced it, so a fact that
+#     was cached by an earlier run does not carry the identifier of this
+#     run.
+#
+# The playbook therefore cannot bypass the preflight: a run with
+# `--tags netbox` still executes this check, because the check carries the
+# `always` tag and the preflight role itself is included by the playbook
+# before every other role.
+
+# The gate compares the recorded result with the **declaration of the
+# group scope**, and not with the defaults of the role that owns the
+# preflight: the defaults of a role have a lower precedence than the
+# variables of the group, but a role that is invoked directly sees only
+# its own defaults. The declaration therefore lives in the group scope,
+# and the gate reads it from there.
+- name: Require the authoritative preflight result of the current run
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_result is defined
+      - flow_netbox_preflight_result is mapping
+      - flow_netbox_preflight_result.verified | default(false) | bool
+      - flow_netbox_preflight_result.run_id | default('') | length > 0
+      # The identity of the guest, as the **live** guest reports it. The
+      # comparison is against the facts of the current run and not against
+      # a declaration: the gate has to prove that the preflight ran
+      # against **this** guest.
+      - flow_netbox_preflight_result.machine_id | default('')
+        == ansible_facts.machine_id | default('')
+      - flow_netbox_preflight_result.hostname | default('')
+        == ansible_facts.hostname | default('')
+      # The identity of the data filesystem, as the **live** guest
+      # reports it. The preflight has to have read the very filesystem
+      # that the guest has mounted now.
+      - flow_netbox_preflight_result.data_filesystem_uuid | default('')
+        == flow_netbox_preflight_live_filesystem_uuid | default('')
+    fail_msg: >-
+      This role refuses to run without the authoritative preflight of the
+      current run. The `flow_netbox_preflight` role has to run first and has
+      to prove that this guest is the collector and that the data
+      filesystem carries the UUID that it declares. A cached fact of an
+      earlier run is not accepted: the preflight is part of the same run,
+      and nothing is mutated before it has passed.
+  tags: [always, preflight]

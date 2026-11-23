@@ -1,0 +1,208 @@
+---
+# The verification of the inventory.
+#
+# The role reads the inventory back through the API. The verification
+# proves that every declared object is present **exactly once**, and that
+# no duplicate was created.
+
+- name: Read the sites of the application after the creation
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/sites/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_sites_after
+  no_log: true
+  tags: [netbox]
+
+- name: Read the virtual machines of the application after the creation
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_machines_after
+  no_log: true
+  tags: [netbox]
+
+- name: Read the prefixes of the application after the creation
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/prefixes/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_prefixes_after
+  no_log: true
+  tags: [netbox]
+
+- name: Read the devices of the application after the creation
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_devices_after
+  no_log: true
+  tags: [netbox]
+
+- name: Read the clusters of the application after the creation
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/clusters/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_clusters_after
+  no_log: true
+  tags: [netbox]
+
+- name: Record the names of the virtual machines of the declaration
+  ansible.builtin.set_fact:
+    # The names of the virtual machines that the declaration carries.
+    #
+    # The declaration is a **list of mappings**, and the names are
+    # therefore read with the filter of the mapping.
+    flow_netbox_inventory_declared_machine_names: >-
+      {{ flow_netbox_inventory_declared_machines | default([])
+         | map(attribute='name') | list }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Record the counts of the objects of the inventory
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_counts:
+      sites: >-
+        {{ flow_netbox_inventory_sites_after.json.results | default([])
+           | selectattr('name', 'equalto', flow_netbox_inventory_site.name)
+           | list | length }}
+      clusters: >-
+        {{ flow_netbox_inventory_clusters_after.json.results | default([])
+           | selectattr('name', 'equalto', flow_netbox_inventory_cluster.name)
+           | list | length }}
+      devices: >-
+        {{ flow_netbox_inventory_devices_after.json.results | default([])
+           | selectattr('name', 'equalto', flow_netbox_inventory_device.name)
+           | list | length }}
+      prefixes: >-
+        {{ flow_netbox_inventory_prefixes_after.json.results | default([])
+           | selectattr('prefix', 'equalto',
+                        flow_netbox_inventory_management_prefix.prefix)
+           | list | length }}
+      virtual_machines: >-
+        {{ flow_netbox_inventory_machines_after.json.results | default([])
+           | selectattr('name', 'in', flow_netbox_inventory_declared_machine_names)
+           | list | length }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the objects of the inventory are present exactly once
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_inventory_counts.sites | int == 1
+      - flow_netbox_inventory_counts.clusters | int == 1
+      - flow_netbox_inventory_counts.devices | int == 1
+      - flow_netbox_inventory_counts.prefixes | int == 1
+      - flow_netbox_inventory_counts.virtual_machines | int
+        == flow_netbox_inventory_declared_machine_names | length
+    fail_msg: >-
+      The inventory of the laboratory does not match the declaration. Every
+      declared object has to be present exactly once. The observed counts:
+      site {{ flow_netbox_inventory_counts.sites | default('?') }}, cluster
+      {{ flow_netbox_inventory_counts.clusters | default('?') }}, device
+      {{ flow_netbox_inventory_counts.devices | default('?') }}, prefix
+      {{ flow_netbox_inventory_counts.prefixes | default('?') }}, virtual
+      machines {{ flow_netbox_inventory_counts.virtual_machines | default('?') }}.
+  vars:
+    flow_netbox_inventory_site_count: >-
+      {{ flow_netbox_inventory_sites_after.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_site.name)
+         | list | length }}
+    flow_netbox_inventory_cluster_count: >-
+      {{ flow_netbox_inventory_clusters_after.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_cluster.name)
+         | list | length }}
+    flow_netbox_inventory_device_count: >-
+      {{ flow_netbox_inventory_devices_after.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_device.name)
+         | list | length }}
+    flow_netbox_inventory_prefix_count: >-
+      {{ flow_netbox_inventory_prefixes_after.json.results | default([])
+         | selectattr('prefix', 'equalto', flow_netbox_inventory_management_prefix.prefix)
+         | list | length }}
+    flow_netbox_inventory_machine_count: >-
+      {{ flow_netbox_inventory_machines_after.json.results | default([])
+         | selectattr('name', 'in', flow_netbox_inventory_declared_machine_names)
+         | list | length }}
+
+  tags: [netbox]
+
+- name: Read the virtual machines of the application after the creation
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/virtual-machines/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_virtual_machines_after
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the virtual machines carry the declared resources
+  ansible.builtin.assert:
+    that:
+      - item.vcpus | int == flow_netbox_inventory_declared_vcpus[item.name]
+      - item.memory | int == flow_netbox_inventory_declared_memory[item.name]
+    fail_msg: >-
+      The virtual machine {{ item.name }} does not carry the declared
+      resources. The observed vCPUs are {{ item.vcpus }} and the
+      observed memory is {{ item.memory }} MiB.
+  loop: "{{ flow_netbox_inventory_virtual_machines_after.json.results | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name in flow_netbox_inventory_declared_machine_names
+  vars:
+    # the declaration carries.
+    # The declared resources of every virtual machine, as the mapping
+    # that the declaration carries.
+    flow_netbox_inventory_declared_vcpus: >-
+      {{ flow_netbox_inventory_declared_machines | default([])
+         | items2dict(key_name='name', value_name='vcpus') }}
+    flow_netbox_inventory_declared_memory: >-
+      {{ flow_netbox_inventory_declared_machines | default([])
+         | items2dict(key_name='name', value_name='memory_mib') }}
+  tags: [netbox]
+
+- name: Assert that the prefix carries the declared role
+  ansible.builtin.assert:
+    that:
+      - item.role is defined
+      - item.role.name == flow_netbox_inventory_management_role.name
+    fail_msg: >-
+      The management prefix does not carry the declared role. The observed
+      role: {{ item.role | default('none') }}.
+  loop: "{{ flow_netbox_inventory_prefixes_after.json.results | default([]) }}"
+  loop_control:
+    label: "{{ item.prefix }}"
+  when: item.prefix == flow_netbox_inventory_management_prefix.prefix
+  tags: [netbox]
+
+- name: Record the verified inventory
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_verified:
+      sites: "{{ flow_netbox_inventory_counts.sites | int }}"
+      clusters: "{{ flow_netbox_inventory_counts.clusters | int }}"
+      devices: "{{ flow_netbox_inventory_counts.devices | int }}"
+      virtual_machines: "{{ flow_netbox_inventory_counts.virtual_machines | int }}"
+      prefixes: "{{ flow_netbox_inventory_counts.prefixes | int }}"
+  check_mode: false
+  tags: [netbox]

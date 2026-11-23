@@ -107,6 +107,258 @@ flow_collector_lan_console_username: ""
 flow_collector_lan_console_htpasswd: ""
 flow_collector_lan_console_clear_password: ""
 
+# --- The NetBox deployment (ACT-NETFLOW-LAB-06) ---------------------------
+#
+# NetBox is the IPAM and the infrastructure source of truth of the
+# homelab. It is deployed as its own Docker Compose project on the same
+# collector guest, and it is **independent** of the lifecycle of Akvorado:
+# the capacity guard of the analytics path must never suspend NetBox, and
+# the firewall containment of the console must never stop it.
+#
+# The variables below are the contract between the roles of this ACT. They
+# are declared here, in the scope of the group, so that the preflight, the
+# storage role, the stack role and the verification role read **one** source
+# of truth.
+
+# The version contract of the deployment.
+#
+# The application version and the packaging version are declared
+# separately, because the image of NetBox is published as the combination
+# of the two:
+#
+#   netboxcommunity/netbox:v4.7.5-5.1.2
+#
+# The digest is the identity of the image. The tag is only its name, and a
+# tag can be moved by the publisher at any moment, so the deployment pins
+# the digest and never the tag.
+flow_netbox_application_version: "4.7.5"
+flow_netbox_docker_packaging_version: "5.1.2"
+
+# The pinned images of the deployment.
+#
+# The digests were resolved from the registry on 2026-11-23 for the
+# `linux/amd64` platform of the guest, and they were verified on the guest
+# itself: `docker pull <repository>@<digest>` succeeded and the image
+# reported the expected NetBox release (`4.7.5`), PostgreSQL `18.7` and
+# Valkey `9.1.4`.
+flow_netbox_images:
+  netbox:
+    repository: docker.io/netboxcommunity/netbox
+    tag: "v{{ flow_netbox_application_version }}-{{ flow_netbox_docker_packaging_version }}"
+    digest: "sha256:a521748a89c8966565bbf7832fd01caef2a122f46a21ccf7a7b7682dd3428839"
+  postgres:
+    repository: docker.io/library/postgres
+    tag: "18-alpine"
+    digest: "sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+  redis:
+    repository: docker.io/valkey/valkey
+    tag: "9.1-alpine"
+    digest: "sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0"
+
+# The name of the Compose project. It is the prefix of every container,
+# every network and every volume of the deployment.
+#
+# The project is **separate** from the project of the analytics path
+# (`akvorado`), so that the two stacks never share a container, a network
+# or a volume, and so that the stop of one of them cannot touch the other.
+flow_netbox_compose_project: netbox
+
+# The root of the Compose deployment of NetBox.
+flow_netbox_deploy_root: /srv/flow-data/netbox
+
+# The directories of the deployment on the dedicated data disk.
+#
+# The PostgreSQL 18 image mounts its data directory at `/var/lib/postgresql`
+# and not at `/var/lib/postgresql/data`: the layout of the image changed
+# with the major version, and the pre-18 assumption would leave the
+# cluster on the operating system filesystem or would hide it from the
+# mount. The role verifies the layout of the image before it creates the
+# directories.
+flow_netbox_postgres_dir: /srv/flow-data/netbox/postgres
+flow_netbox_redis_dir: /srv/flow-data/netbox/redis
+flow_netbox_redis_cache_dir: /srv/flow-data/netbox/redis-cache
+flow_netbox_media_dir: /srv/flow-data/netbox/media
+flow_netbox_reports_dir: /srv/flow-data/netbox/reports
+flow_netbox_scripts_dir: /srv/flow-data/netbox/scripts
+flow_netbox_config_dir: /srv/flow-data/netbox/config
+flow_netbox_backup_staging_dir: /srv/flow-data/netbox/backup-staging
+
+# The directory that holds the runtime configuration of the application.
+#
+# The configuration is **not** secret: it carries the *names* of the
+# secrets and the addresses of the services. The values of the secrets
+# live in the environment files of the Compose project, in a directory that
+# only root may read.
+flow_netbox_env_dir: /srv/flow-data/netbox/env
+
+# The directory that holds the secrets of the deployment.
+#
+# It is outside the data disk, because the data disk is mounted into the
+# containers of the project and into the outlet of the analytics path.
+flow_netbox_secret_dir: /etc/netbox
+
+# The Compose files of the deployment.
+flow_netbox_compose_files:
+  - /srv/flow-data/netbox/docker-compose.yml
+  - /srv/flow-data/netbox/docker-compose-lab.yml
+
+# --- The lifecycle unit -----------------------------------------------------
+#
+# The unit that owns the lifecycle of the Compose project of NetBox. It
+# is **separate** from `akvorado-stack.service`, and the capacity guard
+# and the firewall containment of the analytics path never name it.
+flow_netbox_unit_name: netbox-stack.service
+
+# The unit that runs the daily backup, and its timer.
+flow_netbox_backup_unit_name: netbox-backup.service
+flow_netbox_backup_timer_name: netbox-backup.timer
+
+# The unit that runs the isolated restore qualification, and its timer.
+#
+# The restore qualification restores into a **disposable** project, and it
+# never touches the volumes of the production project.
+flow_netbox_restore_unit_name: netbox-restore-test.service
+flow_netbox_restore_timer_name: netbox-restore-test.timer
+
+# The mount point of the dedicated data filesystem, and the filesystem UUID
+# that the mount point has to carry.
+#
+# The unit and the preflight both verify the UUID, so that a missing data
+# disk can never be mistaken for the data disk.
+flow_netbox_data_root: /srv/flow-data
+flow_netbox_expected_filesystem_uuid: "{{ flow_collector_data_disk_uuid }}"
+
+# --- The resources of the deployment ----------------------------------------
+#
+# The memory ceilings of the containers. They are the **laboratory limits**
+# of the capacity plan, and not the observed requirements of NetBox: the
+# deployment measures the real consumption and records it in the capacity
+# report.
+flow_netbox_memory_limit_web: 1536m
+flow_netbox_memory_limit_worker: 1024m
+flow_netbox_memory_limit_postgres: 1536m
+flow_netbox_memory_limit_redis: 512m
+
+# The bounds of the log driver of every container.
+flow_netbox_log_max_size: 10m
+flow_netbox_log_max_file: "3"
+
+# The bounded shutdown of the containers.
+flow_netbox_stop_timeout_seconds: 60
+flow_netbox_start_timeout_seconds: 300
+
+# --- The publication of the web interface ----------------------------------
+#
+# NetBox is published on the **loopback** of the collector only, and it is
+# reachable exclusively through an SSH tunnel. The LAN publication of
+# NetBox is a separate ACT with its own access control and its own TLS
+# qualification.
+flow_netbox_web_bind_address: 127.0.0.1
+flow_netbox_web_host_port: 18082
+flow_netbox_web_container_port: 8080
+
+# The hosts that the application accepts. The wildcard is **forbidden**:
+# the loopback address and the name of the service inside the Compose
+# network are the only accepted hosts.
+flow_netbox_allowed_hosts: "127.0.0.1 localhost netbox"
+
+# The time zone of the application. The laboratory records everything in
+# UTC, and the application has to agree with the archive and with the
+# ClickHouse rows.
+flow_netbox_time_zone: UTC
+
+# The database-pooling regression of the packaging release 5.1.2.
+#
+# The release carries a reported regression of the database pooling that
+# answers some requests with an HTTP 500 and a `RecursionError`. The
+# deployment therefore disables the pool through the **supported**
+# mechanism of the release (`DB_POOL`), and it verifies that the setting
+# is *effective* in the running container and not merely present in the
+# environment.
+flow_netbox_db_pool: "False"
+
+# The metrics endpoint of the application stays disabled until it is
+# specifically tested.
+flow_netbox_metrics_enabled: "False"
+
+# The graph of the application is not needed by the integration of the
+# analytics path, and the endpoint is not part of the qualification.
+flow_netbox_graphql_enabled: "False"
+
+# --- The service identity of the analytics path -----------------------------
+#
+# The account that the outlet of Akvorado uses to read the prefixes of
+# NetBox. It is a **read-only** identity: it may read the prefixes and
+# their metadata, and nothing else.
+flow_netbox_integration_user: akvorado-enrichment
+
+# The lifetime of the read-only token of the analytics path.
+flow_netbox_integration_token_expires_days: 365
+
+# The URL that the outlet of the analytics path reads.
+#
+# The name of the service is the name of the service **inside** the
+# dedicated Docker network that the deployment creates for the
+# integration, and the deployment verifies that the name resolves.
+flow_netbox_integration_network: netbox-akvorado
+flow_netbox_integration_service_name: netbox
+flow_netbox_integration_url: >-
+  http://{{ flow_netbox_integration_service_name }}:{{ flow_netbox_web_container_port }}/api/ipam/prefixes/?limit=500
+flow_netbox_integration_interval: 10m
+flow_netbox_integration_pagination: link-next
+
+# --- The backup --------------------------------------------------------------
+#
+# The retention of the local backups. The backups are written onto the
+# data disk of the collector, and they are **bounded**: an unbounded
+# accumulation of logical dumps would consume the very filesystem that the
+# capacity guard of the analytics path protects.
+flow_netbox_backup_retention_count: 7
+flow_netbox_backup_directory: /srv/flow-data/netbox/backups
+
+# The schedule of the daily backup.
+flow_netbox_backup_schedule: daily
+flow_netbox_backup_schedule_hour: 3
+flow_netbox_backup_schedule_minute: 17
+
+# --- The capacity of the deployment -----------------------------------------
+#
+# The free space that the data filesystem has to offer before the
+# deployment starts, and the memory that the guest has to expose.
+flow_netbox_minimum_free_bytes: 2147483648
+flow_netbox_minimum_ram_mib: 4096
+
+# The minimum number of free inodes on the data filesystem. The archive
+# path of the laboratory writes one file every five minutes, and the
+# PostgreSQL cluster writes a file per relation.
+flow_netbox_minimum_free_inodes: 100000
+
+# --- The names of the secrets ------------------------------------------------
+#
+# The names of the entries of the SOPS-managed secret. They are declared
+# here, and the role that decrypts the secret publishes the values under
+# exactly these names.
+flow_netbox_secret_file: "{{ playbook_dir }}/../secrets/netbox-credentials.sops.yaml"
+
+# The bootstrap administrator of the application.
+flow_netbox_admin_username: admin
+flow_netbox_admin_email: admin@netflow-lab.invalid
+
+# --- The initial inventory of the homelab ------------------------------------
+#
+# The declaration of the objects of the first inventory lives in the role
+# `flow_netbox_inventory`, because every object is a mapping that carries
+# its own metadata. The group scope would otherwise override the mapping
+# of the role with a partial one.
+#
+# The objects are created from **verified** facts only: the facts that the
+# OpenTofu declaration carries, the facts that the live guests report and
+# the facts that the bridge of the hypervisor carries.
+#
+# The inventory is **minimal** on purpose. NetBox must not become a
+# database of invented data: a rack that nobody measured, a serial number
+# that nobody read and a VLAN that nobody declared are all absent.
+
 # --- Minimum free space on the data disk ---------------------------------
 #
 # The guest refuses to declare the collector ready when the data disk

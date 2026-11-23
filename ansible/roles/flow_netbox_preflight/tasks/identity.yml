@@ -1,0 +1,62 @@
+---
+# The identity of the guest that carries the deployment of NetBox.
+#
+# The NetBox deployment shares the collector guest with the two collection
+# paths of the laboratory. A wrong guest therefore reached a mutating role
+# before anybody had proved which guest it was, and the identity is proved
+# **before** the first change.
+
+- name: Gather the facts of the collector for the NetBox preflight
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+      - hardware
+  changed_when: false
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Assert that passwordless sudo is available
+  ansible.builtin.command:
+    cmd: sudo -n true
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_sudo_check
+  tags: [always, preflight]
+
+- name: Assert that the guest is the declared operating system and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == flow_netbox_preflight_expected_os
+      - ansible_facts.distribution_version == flow_netbox_preflight_expected_os_version
+      - ansible_facts.architecture == flow_netbox_preflight_expected_architecture
+    fail_msg: >-
+      Unsupported guest: {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}/{{ ansible_facts.architecture }}.
+      The NetBox deployment supports Ubuntu
+      {{ flow_netbox_preflight_expected_os_version }}
+      {{ flow_netbox_preflight_expected_architecture }} only.
+  tags: [always, preflight]
+
+- name: Assert that the guest carries the expected hostname
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.hostname == flow_netbox_preflight_expected_hostname
+    fail_msg: >-
+      This guest is not the collector. Its hostname is
+      {{ ansible_facts.hostname | default('') }}, while the collector is
+      {{ flow_netbox_preflight_expected_hostname }}. Nothing is changed on a
+      guest that carries the wrong name.
+  tags: [always, preflight]
+
+- name: Assert that the guest carries the expected machine ID
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.machine_id == flow_netbox_preflight_expected_machine_id
+    fail_msg: >-
+      This guest is not the collector that OpenTofu provisioned. Its machine
+      ID is {{ ansible_facts.machine_id | default('') }}, while the collector
+      is {{ flow_netbox_preflight_expected_machine_id }}. The machine ID is
+      the SMBIOS UUID that Proxmox assigned to the VM, so it proves the
+      identity of the guest rather than its name.
+  when: flow_netbox_preflight_expected_machine_id | length > 0
+  tags: [always, preflight]

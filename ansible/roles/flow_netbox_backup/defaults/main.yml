@@ -1,0 +1,96 @@
+---
+# The defaults of the backup and of the restore qualification of NetBox.
+#
+# The role installs the daily backup of the logical database and the
+# weekly qualification of the restore.
+#
+# The backup of the database is written onto the data disk of the
+# collector, and the accumulation is **bounded**: an unbounded
+# accumulation of logical dumps would consume the very filesystem that
+# the capacity guard of the analytics path protects.
+
+# The unit that runs the backup, and its timer.
+flow_netbox_backup_unit_name: netbox-backup.service
+flow_netbox_backup_timer_name: netbox-backup.timer
+
+# The unit that runs the restore qualification, and its timer.
+flow_netbox_backup_restore_unit_name: netbox-restore-test.service
+flow_netbox_backup_restore_timer_name: netbox-restore-test.timer
+
+# The programs of the role.
+flow_netbox_backup_program: /usr/local/sbin/netbox-backup
+flow_netbox_backup_restore_program: /usr/local/sbin/netbox-restore-test
+
+# The directory of the backups, and the directory of the staging area.
+#
+# The staging area is **separate** from the directory of the backups: a
+# backup is written into the staging area and it is renamed into the
+# directory of the backups only when it is complete. A reader of the
+# directory of the backups therefore never sees a partial backup.
+flow_netbox_backup_directory: /srv/flow-data/netbox/backups
+flow_netbox_backup_staging_directory: /srv/flow-data/netbox/backup-staging
+
+# The number of the backups that the role keeps.
+flow_netbox_backup_retention_count: 7
+
+# The mount point of the dedicated data filesystem.
+flow_netbox_backup_data_root: /srv/flow-data
+
+# The container of the database and the container of the application.
+flow_netbox_backup_container_postgres: netbox-postgres-1
+flow_netbox_backup_container_netbox: netbox-netbox-1
+
+# The image that the restore qualification uses for its disposable
+# container. It is the **same** image as the cluster of the production,
+# and therefore the same major version: a dump of a version restores only
+# into a cluster of the same major version.
+flow_netbox_backup_postgres_image: >-
+  docker.io/library/postgres@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+
+# The schedule of the daily backup.
+flow_netbox_backup_schedule: daily
+flow_netbox_backup_schedule_hour: 3
+flow_netbox_backup_schedule_minute: 17
+
+# The schedule of the weekly restore qualification.
+flow_netbox_backup_restore_schedule: weekly
+flow_netbox_backup_restore_schedule_hour: 4
+flow_netbox_backup_restore_schedule_minute: 23
+flow_netbox_backup_restore_schedule_weekday: Sun
+
+# The version contract of the deployment.
+#
+# The manifest of the images carries the versions, so that a restore knows
+# what it has to deploy.
+flow_netbox_backup_compose_project: netbox
+
+# The password of the **disposable** container of the restore
+# qualification. The role that decrypts the secret of the deployment
+# publishes it, and the role of the backup reads it.
+flow_netbox_backup_restore_password: ""
+flow_netbox_backup_application_version: "4.7.5"
+flow_netbox_backup_docker_packaging_version: "5.1.2"
+
+# The pinned images of the deployment.
+flow_netbox_backup_images:
+  netbox:
+    repository: docker.io/netboxcommunity/netbox
+    tag: "v{{ flow_netbox_backup_application_version }}-{{ flow_netbox_backup_docker_packaging_version }}"
+    digest: "sha256:a521748a89c8966565bbf7832fd01caef2a122f46a21ccf7a7b7682dd3428839"
+  postgres:
+    repository: docker.io/library/postgres
+    tag: "18-alpine"
+    digest: "sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+  redis:
+    repository: docker.io/valkey/valkey
+    tag: "9.1-alpine"
+    digest: "sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0"
+
+# The manifest of the images of the deployment. The backup carries it, so
+# that a restore knows what it has to deploy.
+flow_netbox_backup_manifest: /srv/flow-data/netbox/backups/manifest.json
+
+# The names of the SOPS-managed secret of the deployment. The backup
+# carries the **references** of the secret and not its values.
+flow_netbox_backup_secret_reference: >-
+  ansible/secrets/netbox-credentials.sops.yaml
