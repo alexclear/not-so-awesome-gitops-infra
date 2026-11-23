@@ -254,6 +254,14 @@ ExecStart=/usr/bin/systemctl stop akvorado-stack.service
 ExecStartPost=/bin/sh -c 'systemctl is-active akvorado-stack.service >/dev/null 2>&1 && { echo "flow-collector: the publisher of the console is still active." >&2; exit 1; }; echo "flow-collector: the publisher of the console is stopped."'
 ```
 
+The unit is **transient**: it carries no `RemainAfterExit=`, exactly
+like the unit of the revalidation. A unit that stays active is not
+started again by the manager of systemd, and the containment would
+therefore contain the **first** incident only. The second incident — a
+restriction that vanishes after a recovery — would be detected and
+reported, and it would **not** be contained, and the console would stay
+published without its restriction.
+
 The `ExecStop` of the unit of the analytics path runs
 `docker compose down`, and the container of the reverse proxy — the one
 that holds the published port — is removed with it. The listener on the
@@ -296,6 +304,55 @@ The verification compares the **first effective rule** of the chain, and
 not a rule that is found **among** the rules of the chain. A rule that
 is preceded by a rule that accepts the traffic protects nothing, and it
 is rejected.
+
+### The conservation of the rules that the laboratory does not own
+
+A repair of the policy **never** erases the firewall policy of another
+application. The invariant of the writer is a simple one:
+
+> The writer may add, reorder and remove only the rules that belong to
+> the NetFlow laboratory. It never deletes the rules of another
+> application.
+
+The chain `DOCKER-USER` belongs to Docker and to **every other
+application** of the host, and the chain `FLOW-COLLECTOR-LAN` belongs to
+the operator. The laboratory owns **one** rule in the first chain and
+**one** in the second, and every other rule of both chains survives a
+repair — whether it accepts the traffic, refuses it, or jumps into the
+chain of another application.
+
+The writer performs **no** removal of the rules that precede the
+restriction, and the absence is deliberate. The removal was
+**unnecessary** as well as destructive: the rule of the laboratory and
+the jump into its chain are inserted at the **first** position of their
+chain, and the kernel evaluates the rules of a chain in their order. The
+restriction is therefore the first rule that the packet meets, and the
+rules that follow it cannot weaken it.
+
+The **only** rules that the writer removes are the **obsolete** rules
+that the laboratory owns — a duplicate of the restriction, or a stale
+copy of the jump. They are removed **after** the installation of the
+replacement, so that the effective restriction of the console survives
+the transaction.
+
+The ownership of a rule is decided by an **exact** comparison of the
+**value** of its comment with the comment of the laboratory. A
+**substring** search would claim the rules whose comment merely
+contains the comment of the laboratory:
+
+```text
+-A DOCKER-USER -s 10.40.0.0/16 -m comment \
+    --comment not-flow-collector-lan-console -j ACCEPT
+```
+
+That rule belongs to another application, and a substring search would
+delete it. The defect was found by the live qualification
+ACT-NETFLOW-LAB-05A-LIVE-QUAL-01.
+
+The error of a deletion is **not** suppressed. The script fails closed:
+a deletion that fails reports the rule that it could not remove and
+stops with a non-zero status, instead of leaving an obsolete rule in
+place while it reports a success.
 
 The package `iptables-persistent` is **not** used: it **conflicts** with
 `ufw` on Ubuntu 24.04, and the two packages would remove each other on

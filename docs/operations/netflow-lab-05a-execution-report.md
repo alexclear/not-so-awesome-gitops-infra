@@ -34,6 +34,18 @@ collector**:
 | The completeness of the verification | **accepted** an `ACCEPT` that preceded the intended `DROP` | **rejected** the counterexample of the review, with the status `1` |
 | The containment of a vanished restriction | detection only, the console stayed published | the publisher is **stopped** and the console is **not** published |
 
+The **second** review of the correction found **two P0 defects** in it,
+and they are corrected as well. The verdict is unchanged, and the
+reason is unchanged: the **reboot qualification** of the collector is
+separate pending work, and this correction does not claim it.
+
+| Area | Before the second correction | After the second correction |
+| --- | --- | --- |
+| The repeatability of the containment | the unit carried `RemainAfterExit=true`, so the containment ran **once** and a second incident was **uncontained** | the unit is **transient**, and **two** incidents are contained independently |
+| The conservation of the rules of the other applications | the repair removed **every** rule that preceded the restriction, and it deleted the rules of `DOCKER-USER` that it did not own | the repair performs **no** removal of the rules that precede the restriction, and it **preserves every** rule of the other applications |
+| The failure of a deletion | the error was swallowed with `|| true`, and the script reported a success | the error is reported and the script **fails closed** |
+| The claim of the exposure | the report claimed that the live test "does not open an access window" | the claim is **withdrawn**: the test proved **eventual containment**, and the window is recorded |
+
 ### The three defects of the review, reproduced first
 
 The review reported the defects against the source. They were **reproduced
@@ -217,10 +229,15 @@ OnFailure=flow-collector-firewall-containment.service
 ```ini
 [Service]
 Type=oneshot
-RemainAfterExit=true
 ExecStart=/usr/bin/systemctl stop akvorado-stack.service
 ExecStartPost=/bin/sh -c 'systemctl is-active akvorado-stack.service >/dev/null 2>&1 && { echo "flow-collector: the publisher of the console is still active." >&2; exit 1; }; echo "flow-collector: the publisher of the console is stopped."'
 ```
+
+The unit is **transient**. It carries no `RemainAfterExit=`, and the
+reason is the same one that the unit of the revalidation carries: a
+unit that stays active is not started again, and the containment would
+therefore have contained the **first** incident only. The correction of
+that defect is recorded in *The second review* above.
 
 The containment is a **separate** unit and not a command of the
 revalidation: the failure of a read-only check of the firewall is not a
@@ -246,6 +263,176 @@ absent **fails** and the Compose project never starts. The capacity guard
 is a recurring controller that reconciles the receivers, and it does
 restart a receiver that it finds stopped — the containment therefore
 **depends** on the startup gate, and the gate was proven live.
+
+## The second review — two P0 defects of the correction
+
+The correction above was reviewed again, and the review found **two P0
+defects** in it. Both of them are **source-level** defects, and both of
+them are corrected below. The verdict of the ACT remains `PARTIAL`, and
+the reason is unchanged: the **reboot qualification** is separate
+pending work, and this correction does not claim it.
+
+### The P0 — the containment was executed only once
+
+The unit of the containment carried `RemainAfterExit=true`:
+
+```ini
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/bin/systemctl stop akvorado-stack.service
+```
+
+After the first successful containment, systemd considers that unit
+`active (exited)` for the rest of the boot, and a later activation of
+it does **not** run `ExecStart` again. The `OnFailure=` handler of the
+revalidation therefore contained the **first** incident and no other.
+
+The sequence that the defect hid is the ordinary life of a collector:
+
+1. the restriction disappears, the revalidation fails, and the
+   containment stops the publisher;
+2. the restriction is restored and the publisher is started again; and
+3. the restriction disappears **again**, the revalidation fails again,
+   and the containment does **nothing** — because the unit is still
+   `active (exited)` from the first incident.
+
+The second incident was therefore **detected and reported**, and it was
+**not** contained: the console stayed published without its restriction,
+and no unit stopped it.
+
+The correction removes `RemainAfterExit=true` from the unit. The
+containment is now **transient**, exactly like the unit of the
+revalidation: it completes, it becomes inactive, and the next
+activation of the `OnFailure=` handler runs `ExecStart` again.
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl stop akvorado-stack.service
+ExecStartPost=/bin/sh -c 'systemctl is-active akvorado-stack.service >/dev/null 2>&1 && { echo "flow-collector: the publisher of the console is still active." >&2; exit 1; }; echo "flow-collector: the publisher of the console is stopped."'
+```
+
+The regression is proved by `ContainmentRepeatabilityTests`. The test
+**simulates the manager of systemd** — it honours `RemainAfterExit=`,
+because that directive is the whole of the defect — and it observes
+whether the second incident is contained. The test does **not** reset
+the unit between the two incidents: a test that reset it would prove
+nothing, because the defect is that the unit cannot be started again
+**because** it is still active.
+
+The control was executed against the defective unit: **3 of the 3**
+tests of the class fail, and the second incident is not contained.
+
+### The P0 — the repair could delete the rules of another application
+
+The function that removed the rules that precede the restriction
+removed **every** rule that preceded the expected one, whatever its
+owner was:
+
+```bash
+remove_preceding "${CHAIN}" "$(expected_drop)"
+remove_preceding "${DOCKER_CHAIN}" "$(expected_jump)"
+```
+
+The chain `DOCKER-USER` belongs to Docker and to **every other
+application** of the host. When the jump of the laboratory was absent,
+every rule of that chain was "preceding" it, and every one of them was
+deleted:
+
+```text
+-A DOCKER-USER -s 10.0.0.0/8 -j DROP
+-A DOCKER-USER -j RETURN
+```
+
+Both rules are the firewall policy of another application, and the ACT
+requires the **conservation** of the rules that the laboratory does not
+own. A repair that deleted them was a violation of that contract.
+
+#### The second review of the correction — the narrowing was not enough
+
+The first correction of this ACT narrowed the removal to the rules that
+**weaken** the restriction, and it preserved the rules that refuse the
+traffic. The second review found that the narrowing was **still
+wrong**: the classification is made by the **verdict** of the rule, and
+the verdict says nothing about **whose** rule it is. A rule that accepts
+the traffic of **another application** weakens nothing of the laboratory,
+and it was deleted all the same:
+
+```text
+-A DOCKER-USER -s 10.20.0.0/16 -p tcp --dport 443 -j ACCEPT
+-A DOCKER-USER -s 10.30.0.0/16 -j OTHER-APPLICATION
+```
+
+Neither rule has anything to do with the console of the laboratory, and
+both were deleted.
+
+The defect is simpler than the classification. **There is no reason to
+delete any unrelated rule that precedes the restriction**, because the
+repair already inserts the rules of the laboratory at the **first**
+position of their chain:
+
+```bash
+"${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1 "${DROP_RULE[@]}"
+"${IPTABLES}" -t "${TABLE}" -I "${DOCKER_CHAIN}" 1 "${JUMP_RULE[@]}"
+```
+
+The kernel evaluates the rules of a chain in their order, so the
+restriction is the first rule that the packet meets, and the rules that
+follow it cannot weaken it — whether they accept the traffic, refuse
+it, or jump into the chain of another application.
+
+The final correction therefore **removes** the `remove_preceding()`
+function, the `weakening_rule()` classifier and their two calls. The
+writer performs **no** removal of the rules that precede the
+restriction, and it needs no firewall-rule classifier at all. The
+invariant is a simple one:
+
+> The writer may add, reorder and remove only the rules that belong to
+> the NetFlow laboratory. It never deletes the rules of another
+> application.
+
+The obsolete rules that the laboratory **owns** — a duplicate of the
+restriction, or a stale copy of the jump — are still removed by
+`remove_owned`, **after** the installation of the replacement, so that
+the effective restriction of the console survives the transaction.
+
+The errors of the deletions are **not** suppressed. The predecessor of
+this correction appended `|| true` to every deletion, and a deletion
+that failed left the rule in place while the script reported a success.
+The script is documented to fail closed, and a failure that is swallowed
+is not a failure that is closed:
+
+```bash
+if ! "${IPTABLES}" -t "${TABLE}" -D "${chain}" "${words[@]}"; then
+  echo "flow-collector: the obsolete rule '${specification}' of the laboratory" \
+       "in the chain '${chain}' could not be removed." >&2
+  exit 1
+fi
+```
+
+The negative controls are **executable**: they render the policy of the
+laboratory, they run it against a **simulated kernel**
+(`ansible/tests/simulated_iptables.py`), and they observe the rules
+that the kernel really carries afterwards. A string assertion about the
+script cannot prove the conservation, because the conservation is a
+property of the *effect* of the script.
+
+The class `FirewallConservationTests` seeds an unrelated `ACCEPT`, an
+unrelated jump to the chain of another application, an unrelated
+`RETURN` and an unrelated `DROP`, and it requires that **all four**
+survive unchanged, in the same relative order, after the owned jump is
+inserted.
+
+The control was executed against the defective script: **8 of the 11**
+tests of the class fail — the unrelated rules are deleted, and a failed
+deletion is swallowed.
+
+### The correction of the P1 — the exposure window
+
+The claim of the first version of this report that the live test of the
+containment "does not open an access window" was **wrong**, and the
+correction of that claim is recorded in *Proof 4* below.
 
 ## The four proofs of the closure gate
 
@@ -346,9 +533,56 @@ verify rc=0
 The test is the one that the first version of the ACT did not execute,
 and it was executed in the **safe** direction: the restriction was
 removed while the publisher was running, and the observation is that the
-publisher was **stopped** and the console was **not** published. The
-test does not open an access window, because the console is not
-published at the end of it.
+publisher was **stopped** and the console was **not** published.
+
+> **The correction of the review of this section.** The first version
+> of this section claimed that "the test does not open an access window,
+> because the console is not published at the end of it". That claim
+> was **wrong**, and its own evidence contradicts it: between T1 and T3
+> the console was **published** and its source restriction was
+> **absent**. The HTTP BasicAuth still provided an authentication, but
+> the **LAN isolation** was absent, and an authentication is not a
+> source restriction.
+>
+> The experiment therefore proves **eventual containment**, and not
+> **continuous isolation**. The exposure is bounded by the **detection
+> latency** of the timer, and it is not zero. The duration that was
+> observed is recorded below, and the section no longer claims that the
+> test opened no window at all.
+
+The window that the test opened is the interval between the removal of
+the restriction and the completion of the containment. The evidence of
+the run gives its bounds and its observed duration:
+
+```text
+T1   the restriction disappears; the console is still LISTENING on
+     192.168.50.69:18443
+T2   09:18:10Z  the timer detects the vanished restriction
+T3   09:18:14Z  the containment stops the publisher
+```
+
+The detection was at `09:18:10Z` and the containment had completed at
+`09:18:14Z`. The interval between the disappearance of the restriction
+and the completion of the containment is therefore **bounded by the
+interval of the timer plus the duration of the stop**, and it was
+**observed** in the interval of four seconds between the detection and
+the completion of the containment. The interval between the
+disappearance of the restriction and the detection was not instrumented
+in that run, and it is therefore bounded by the interval of the timer
+— **one minute** — and not measured more precisely.
+
+The exposure of that window was **bounded** by the BasicAuth of the
+console, and not by the firewall: an unauthenticated request was
+refused, and an authenticated request from an untrusted source would
+have been served. The console is not published without the
+authentication, and the console **is** published without the source
+restriction for the duration of the window.
+
+A **destructive** test of that kind should not remove the restriction of
+the live console at all. The future qualification has to use an
+**independent temporary block** — a rule that blocks the port of the
+console for every source and that the test removes by itself — so that
+the exercise of the guard cannot itself expose the service.
 
 ```text
 --- T0: the state before ---
@@ -403,14 +637,188 @@ $ ss -lntup | grep 18443
 NO LISTENER on 18443 - the console is not published
 ```
 
-The console was therefore **not** published at any moment after the
-restriction disappeared, and the capacity guard could not bring it back.
+The console was therefore **not** published after the containment had
+completed, and the capacity guard could not bring it back while the
+restriction was absent.
+
+The statement of the first version of this report — "the console was
+therefore **not** published at any moment after the restriction
+disappeared" — was **too strong**, and it is corrected above: the
+console was published during the window that the detection and the
+containment closed, and the claim that it was not is withdrawn.
 
 The collector was restored immediately afterwards: the policy script
 wrote the policy again (`rc=0`), the verification returned `0`, and the
 analytics path was started through its lifecycle unit (`rc=0`). The
 eight containers were healthy again, and the trusted client answered
 with `401` for an anonymous request.
+
+## The live qualification — ACT-NETFLOW-LAB-05A-LIVE-QUAL-01
+
+The correction above was qualified against the **real** kernel and the
+**real** manager of systemd on the collector `192.168.50.69`. The
+evidence is stored outside Git, under `/root/act05a-live-qual` on the
+collector, with the permissions of `root`.
+
+### The containment is repeatable — the two incidents
+
+Both incidents used the **real** timer, the **real** unit of the
+revalidation, the **real** `OnFailure=` handler and the **real**
+lifecycle of Akvorado. The simulated manager of systemd was **not**
+used.
+
+| Observation | Incident A | Incident B |
+| --- | --- | --- |
+| The injection | 07:27:08 | 07:31:17 |
+| The revalidation failed | 07:27:18 | 07:31:27 |
+| The invocation of the revalidation | `7ddcc7a1d39c4c7d91ff754eeba75cc6` | `90fa0ea86f0942048e3caef6eeaf21d0` |
+| The invocation of the containment | `4780d42668d849859a933ae0114579c6` | `ccc83e88b4264df38aea7e35354a1a62` |
+| The result of the containment | `success` | `success` |
+| The publisher | **stopped** | **stopped** |
+| The listener on 18443 | **absent** | **absent** |
+| The state of the containment afterwards | `inactive (dead)` | `inactive (dead)` |
+| The restoration | 07:30:24 | 07:32:45 |
+
+The two invocation IDs of the containment are **distinct**, and the
+containment of the second incident ran **without any manual reset** of
+the unit. The journal proves the causal chain of both incidents:
+
+```text
+07:31:27 systemd[1]: flow-collector-firewall-revalidate.service: Failed with result 'exit-code'.
+07:31:27 systemd[1]: flow-collector-firewall-revalidate.service: Triggering OnFailure= dependencies.
+07:31:27 systemd[1]: Starting flow-collector-firewall-containment.service ...
+07:31:27 systemd[1]: Stopping akvorado-stack.service ...
+07:31:32 sh[1480129]: flow-collector: the publisher of the console is stopped.
+07:31:32 systemd[1]: flow-collector-firewall-containment.service: Deactivated successfully.
+```
+
+### The state migration of the containment unit
+
+The unit of the containment carried `RemainAfterExit=true` when the
+correction was installed, and it was therefore `active (exited)` with
+the invocation of its **first** containment, on 2026-11-20. systemd
+preserves that runtime state across a change of the unit file, and it
+does **not** start a unit that is already active. The **first** live
+incident therefore triggered the `OnFailure=` handler and the handler
+did **nothing**:
+
+```text
+07:27:18 systemd[1]: flow-collector-firewall-revalidate.service: Triggering OnFailure= dependencies.
+(no journal entry of the containment: the unit was already active)
+```
+
+The state was cleared **once**, with `systemctl stop` of the unit, and
+the unit became `inactive (dead)`. Every incident after that was
+contained. The correction is **not** defective: the unit file on the
+collector carried no `RemainAfterExit=` at the moment of the incidents,
+and the state was the residue of the **predecessor** unit.
+
+### The independent protection during the injection
+
+The injection of a fault removes the restriction of the console, and it
+therefore opens an exposure. The qualification used an **independent**
+block, in the table `mangle`, and it was effective for the whole
+duration of both incidents:
+
+```bash
+iptables -t mangle -I PREROUTING 1 -i eth0 -d 192.168.50.69 \
+  -p tcp --dport 18443 -m comment --comment act05a-live-qual-safety -j DROP
+```
+
+The hook of the table `mangle` is visited **before** the translation of
+the destination of Docker and **before** the chain of the laboratory, so
+the block is independent of the policy that the qualification removes.
+The console answered `000` (the connection was refused) from the client
+of the trusted LAN during **both** incidents, and the counter of the
+block grew from 11 to 33 packets.
+
+The block was removed **only** under the contract of the cleanup: the
+policy of the laboratory is verified effective, or the publisher of the
+console is verified absent. The mechanism was proven to **fail closed**:
+with the policy absent and the publisher active, the cleanup refused to
+remove the block and logged the reason.
+
+### The conservation of the rules of the other applications
+
+The chain of the laboratory carries **no** rule of another application,
+so the conservation was proven against the **simulated** kernel, where
+the adversarial rule sets are seeded. The live proof is the no-op: the
+writer performed **zero** mutations on three consecutive executions.
+
+```text
+writer_rc:             0 / 0 / 0
+filter ruleset:        IDENTICAL / IDENTICAL / IDENTICAL
+NAT ruleset:           IDENTICAL / IDENTICAL / IDENTICAL
+owned_jump_packets:    421 -> 421   (a reinsertion would reset it to 0)
+owned_drop_packets:    0 -> 0
+owned rule count:      DOCKER-USER=1  FLOW-COLLECTOR-LAN=1
+```
+
+The counter of the owned rule is the decisive witness: a reinsertion
+resets it, and it was preserved.
+
+### The P2 ownership collision — found and corrected
+
+The qualification added the narrow ownership control that the ACT
+allows, and it found a **real** defect. The ownership of a rule was
+decided by a **substring** search of the comment of the laboratory:
+
+```bash
+grep -F -- "${COMMENT}"
+```
+
+A rule of another application whose comment **contains** the comment of
+the laboratory was therefore claimed by the laboratory and deleted:
+
+```text
+-A DOCKER-USER -s 10.40.0.0/16 -m comment \
+    --comment not-flow-collector-lan-console -j ACCEPT
+```
+
+The ownership is now decided by an **exact** comparison of the value of
+the comment, and the comparison is a dedicated function `owned_rule`.
+The correction is a targeted ownership check, and it is not a redesign
+of the writer.
+
+The correction also introduced a defect of its own, which the live
+deployment observed: the function was defined **after** its first use,
+and the writer therefore reported `owned_rule: command not found` on
+every run **and exited with the status 0**. The function is now defined
+before its first use, the ordering is asserted by the suite, and the
+live no-op is clean:
+
+```text
+run1 rc=0 counter=1368->1368 stderr=[]
+run2 rc=0 counter=1368->1368 stderr=[]
+run3 rc=0 counter=1368->1368 stderr=[]
+```
+
+### The conservation of the protected workloads
+
+| Component | Observation |
+| --- | --- |
+| The archive path | `nfcapd` was **never stopped**: its start time is unchanged since 2026-11-19, and it kept rotating through both incidents (1132 → 1138 files) |
+| The ingestion | the flow count grew from 829348 to 832425, and it grew during the measurement window (832359 → 832425 in 30 s) |
+| The capacity guard | active, `Result=success`, the same mount UUID and the same thresholds |
+| The console | the anonymous request is refused with `401`, the authenticated request answers `200` and the flow query returns the exporters and a live rate |
+| The LAN isolation | a client with the source `10.99.0.7`, outside the trusted network, is **refused**, and the counter of the production rule moved from 0 to 7 packets |
+| VM 200 | PolyStrata is `active` and its health endpoint answers `200`; the temporary address of the test was removed |
+| Proxmox | both VMs are running and the bridge `vmbr0` is unchanged |
+
+### The interruption of the ingestion
+
+The two authorized incidents interrupted the analytics path, and the
+interruption is **measured** and not denied:
+
+| Incident | The publisher was stopped | The restoration completed | The interruption |
+| --- | --- | --- | --- |
+| A | 07:29:22 | 07:30:24 | **62 s** |
+| B | 07:31:27 | 07:32:45 | **78 s** |
+
+The archive path was never interrupted: `nfcapd` was running
+throughout, and the flows that the analytics path missed are in the
+archive. The archive is therefore the record of the interruption, and
+the ingestion of the analytics path resumes with a small backlog.
 
 ## The regression suite
 
@@ -419,12 +827,13 @@ and the model of the packet and of the conntrack is
 `ansible/tests/packet_model.py`.
 
 ```text
-ansible/tests/test_flow_collector_lan_console_05a.py   108 tests, OK
-ansible/tests/test_flow_collector_lan_console_05a.py + the whole suite   802 tests, OK
+ansible/tests/test_flow_collector_lan_console_05a.py   129 tests, OK
+ansible/tests/test_flow_collector_lan_console_05a.py + the whole suite   823 tests, OK
 ```
 
-The suite carries three new classes that correspond to the three defects
-of the review, and one class for the containment:
+The suite carries three classes that correspond to the three defects of
+the first review, one class for the containment, and two classes for the
+two P0 defects of the second review:
 
 | Class | What it proves |
 | --- | --- |
@@ -432,6 +841,38 @@ of the review, and one class for the containment:
 | `FirewallIdempotenceTests` | the policy reads the effective policy **before** it writes, it exits without writing when the policy is already effective, and it installs the replacement **before** it removes the stale rule |
 | `FirewallVerificationCompletenessTests` | the verification compares the **first effective rule** with the **complete** expected specification |
 | `FirewallContainmentTests` | the revalidation carries the `OnFailure=` handler, the containment stops the publisher, proves the stop, does not repair the policy, and is installed before the unit that refers to it |
+| `ContainmentRepeatabilityTests` | the containment is **transient**, and **two** incidents are contained independently, without a manual reset of the unit between them |
+| `FirewallConservationTests` | a repair **never** erases the rules of another application, the owned jump is installed at the first position, a deletion that fails is **not** swallowed, and the ownership is an **exact** comparison of the comment |
+
+The two new classes are **executable**, and not string assertions about
+the source:
+
+* `ContainmentRepeatabilityTests` **simulates the manager of systemd**,
+  and it honours `RemainAfterExit=` because that directive is the whole
+  of the defect. It observes whether the second incident is contained;
+* `FirewallConservationTests` renders the policy of the laboratory, it
+  runs the script against a **simulated kernel**
+  (`ansible/tests/simulated_iptables.py`), and it observes the rules
+  that the kernel really carries afterwards.
+
+The **RED** controls of the two new classes were executed against the
+defective artefacts:
+
+| Class | Against the defect | Against the correction |
+| --- | --- | --- |
+| `ContainmentRepeatabilityTests` | **3 of 3** fail | 3 of 3 pass |
+| `FirewallConservationTests` | **8 of 11** fail | 11 of 11 pass |
+
+The control of `FirewallConservationTests` was executed against the
+**second** defect as well — the version that narrowed the removal to
+the rules that *weaken* the restriction, and that therefore preserved
+the unrelated `DROP` and `RETURN` while it deleted the unrelated
+`ACCEPT` and the unrelated jump. The **8** failures are that version.
+
+The three tests of `FirewallConservationTests` that pass against the
+defective script are the guards against a **regression** of the
+correction: the no-op of an effective policy, the position of the owned
+jump, and the position of the restriction.
 
 The assertions read the **effective directives** of the units and not
 their text. A unit explains its own decisions in comments, and a naive
@@ -455,6 +896,10 @@ The five lint violations are **pre-existing**: the entry HEAD produces the
 None of them is in a role that this correction touched, and this
 correction added **no** violation. The lint configuration was **not**
 relaxed. No suppression was added.
+
+The second correction was measured the same way: the branch carries the
+**same** five violations as the entry HEAD, and the file that it added
+(the simulated kernel of the tests) produces **none**.
 
 ## The conservation
 
@@ -488,7 +933,28 @@ relaxed. No suppression was added.
    while the restriction is absent. That is the intended behaviour: the
    console is a part of the analytics path, and the exposure of a
    vanished restriction is worse than a pause of the ingestion.
-5. The **reboot qualification** of the collector is separate pending
+
+   The trade-off is deliberate, and it is worth stating plainly: a
+   **LAN console firewall incident also causes telemetry loss**. The
+   unit that owns the publication is the unit that owns the whole
+   Compose project, and the console cannot be unpublished without
+   taking the inlet down with it. In the longer term, separating the
+   lifecycle of the **web publisher** from the lifecycle of the
+   **inlet** would remove that coupling, and it would let the
+   containment close the exposure of the console without interrupting
+   the collection of the flows. That is a change of the architecture of
+   the analytics path, and it is **not** a bounded correction of this
+   ACT.
+5. The **exposure window** of a vanished restriction is bounded by the
+   detection latency of the timer, and it is not zero. The live test
+   of the containment opened that window on purpose, and the claim
+   that it opened none is withdrawn in *Proof 4*. The authentication of
+   the console bounded the window, and the source restriction of the
+   firewall did not exist during it. The next destructive qualification
+   has to use an **independent temporary block** instead of the removal
+   of the live restriction, so that the exercise of the guard cannot
+   itself expose the service.
+6. The **reboot qualification** of the collector is separate pending
    work. The correction does not claim it, and the verdict remains
    `PARTIAL`.
 
@@ -523,15 +989,25 @@ The four defects are corrected, the regression suite is green, and the
 live collector is healthy. The **LAN source isolation is proven** by a
 client that reaches the collector from outside the trusted network.
 
-The verdict is `PARTIAL` and not `GO` for one reason: the **live
-firewall-failure injection** that removes the only working restriction
-while the console is published was **not executed** on the live
-collector. The equivalent control was executed in the isolated chain of
-the laboratory, and the live gate was proven in the safe direction (the
-console refused to start while the policy was absent, and the collector
-was restored afterwards). The direction that was **not** executed live is
-the *removal* of the restriction while the console stays published: that
-test opens an access window, and the ACT forbids opening one.
+The **live firewall-failure injection** that removes the only working
+restriction while the console is published **was** executed by the
+correction above, and the publisher was stopped by the containment. The
+second review found that the containment was **not repeatable** and that
+the repair of the policy could **erase the rules of another
+application**; both defects are corrected above, and both are proved by
+**executable** controls.
+
+The verdict is `PARTIAL` and not `GO` for one reason: the **reboot
+qualification** of the collector is separate pending work, and this
+correction does not claim it.
+
+One property is proven **partially**, and it is stated explicitly
+below: the live test of the containment proves **eventual containment**
+and not **continuous isolation**. The console was published without its
+source restriction between the disappearance of the restriction and the
+completion of the containment, and the duration of that window is
+recorded in *Proof 4*. The authentication of the console bounded the
+window, and the firewall did not.
 
 Every other requirement of the ACT is met, and the unproven property is
 stated explicitly below.
@@ -1142,13 +1618,49 @@ halt. The NAT rules of Docker are never deleted by hand.
    — **executed** by the correction, in the safe direction.
 2. ~~Bind the **stop of the publisher** to the **failure of the
    revalidation**~~ — **executed** by the correction.
-3. Repeat the qualification of the **untrusted source** after a
+3. ~~Make the containment **repeatable**, and prove two complete
+   failure/recovery/failure cycles~~ — **executed** by the second
+   correction, and proved by `ContainmentRepeatabilityTests`.
+4. ~~Remove the destructive handling of the rules that the laboratory
+   does not own in `DOCKER-USER`, and test the recovery when the owned
+   jump is absent and the rules of other applications are present~~ —
+   **executed** by the second correction, and proved by
+   `FirewallConservationTests`.
+4a. ~~Remove the **narrowed** removal of the rules that precede the
+   restriction, and prove that **every** rule that the laboratory does
+   not own survives, whatever its verdict is~~ — **executed** by the
+   third correction.
+5. ~~Stop suppressing the errors of the deletions that affect the
+   correctness~~ — **executed** by the second correction.
+6. ~~Correct the claim of the zero exposure of the live test~~ —
+   **executed** by the second correction.
+7. **Execute the live two-incident cycle on the collector.** The
+   correction proved the repeatability of the containment **offline**,
+   with a simulation of the manager of systemd. The live cycle — the
+   first incident, the recovery, and the second incident — has to be
+   executed on the collector, and it has to observe that the publisher
+   is stopped on **both** incidents. The deployment of the corrected
+   templates has to be preceded by **two** Ansible runs that report
+   **no change**, so that the no-op of the writer is proven on the
+   live collector as well.
+8. **Verify the rules of the other applications on the live chain.**
+   The real `DOCKER-USER` of the collector has to be listed before and
+   after the repair, and every rule that the laboratory does not own
+   has to be **identical** on the two listings.
+9. **Use an independent temporary block for the destructive tests.** The
+   live test of the containment removed the live restriction of the
+   console, and the console was published without its source
+   restriction during the window that the detection closed. The next
+   destructive test has to block the port of the console with a rule of
+   its own, and it has to remove that rule by itself, so that the
+   exercise of the guard cannot itself expose the service.
+10. Repeat the qualification of the **untrusted source** after a
    scheduled restart of the gateway, so that the path from
    `10.95.0.56` is proven again on a fresh routing table. The gateway
    was not reachable with the keys of the control host during the
    correction, and the counter of the drop rule was therefore not
    observed again.
-4. Add the **IPv6** path to the qualification of the console, so that
-   the restriction of the IPv6 table is proven and not only assumed.
-5. Execute the **reboot qualification** of the collector. It is the
-   reason why the verdict of the ACT remains `PARTIAL`.
+11. Add the **IPv6** path to the qualification of the console, so that
+    the restriction of the IPv6 table is proven and not only assumed.
+12. Execute the **reboot qualification** of the collector. It is the
+    reason why the verdict of the ACT remains `PARTIAL`.
