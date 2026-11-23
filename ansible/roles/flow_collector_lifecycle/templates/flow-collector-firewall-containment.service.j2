@@ -36,8 +36,36 @@ Requires=docker.service
 #
 # The stop is a **stop**, and not a restart: the publisher of the console
 # must not come back while the restriction of the console is absent.
+#
+# The unit is **transient**, exactly like the unit of the revalidation.
+# `RemainAfterExit=` is deliberately **not** set.
+#
+# The defect is not hypothetical. The unit of the first version of this
+# ACT carried `RemainAfterExit=true`, and the containment therefore
+# happened **once**. systemd documents that a service with
+# `RemainAfterExit=yes` "stays around forever" in the `active (exited)`
+# state, and a unit that is already active is not started again by a
+# subsequent activation. The `OnFailure=` handler of the revalidation
+# therefore ran the containment on the **first** incident only, and every
+# later incident was contained by nothing at all.
+#
+# The sequence that the defect hid is the ordinary life of a collector:
+#
+#   1. the restriction disappears, the revalidation fails, and the
+#      containment stops the publisher;
+#   2. the restriction is restored and the publisher is started again;
+#   3. the restriction disappears **again**, the revalidation fails
+#      again, and the containment does nothing — because the unit is
+#      still `active (exited)` from the first incident.
+#
+# The second incident was therefore **uncontained**: the console stayed
+# published without its restriction, and nothing stopped it.
+#
+# A transient unit completes and it becomes inactive, and the next
+# activation of the `OnFailure=` handler runs `ExecStart` again. The
+# containment is therefore **repeatable**, and a second incident is
+# contained exactly like the first one.
 Type=oneshot
-RemainAfterExit=true
 ExecStart=/usr/bin/systemctl stop {{ flow_collector_lifecycle_akvorado_unit_name }}
 # The unit proves that the publisher is **gone**. The check reads the
 # state of the unit and it fails when the unit is still active: a

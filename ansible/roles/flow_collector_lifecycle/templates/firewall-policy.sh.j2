@@ -167,6 +167,48 @@ if ! "${IPTABLES}" -m conntrack -h 2>&1 | grep -q -- '--ctorigdst'; then
   exit 1
 fi
 
+# --- The ownership of a rule ---------------------------------------------------
+#
+# A rule belongs to the laboratory when its comment is **exactly** the
+# comment of the laboratory. The comparison is an **exact** comparison of
+# the value of the comment, and not a search of the text of the rule.
+#
+# The distinction matters. A **substring** search of the comment of the
+# laboratory claims the rules whose comment *contains* it:
+#
+#   -A DOCKER-USER -s 10.40.0.0/16 -m comment \
+#       --comment not-flow-collector-lan-console -j ACCEPT
+#
+# That rule belongs to another application, and a substring search would
+# delete it. The rule would be deleted by `remove_owned`, and the
+# conservation of the rules that the laboratory does not own would be
+# violated by the very function that is supposed to enforce it.
+#
+# The comparison therefore reads the **value** of the option `--comment`
+# and compares it with the comment of the laboratory. The value is the
+# word that follows the option, and the kernel prints it without the
+# quotes.
+owned_rule() {
+  local specification="$1"
+  local -a words
+  local word
+  local previous=""
+  local value=""
+
+  read -r -a words <<< "${specification}"
+  for word in "${words[@]}"; do
+    if [ "${previous}" = "--comment" ]; then
+      value="${word}"
+      break
+    fi
+    previous="${word}"
+  done
+
+  [ -n "${value}" ] || return 1
+  [ "${value}" = "${COMMENT}" ] || return 1
+  return 0
+}
+
 # --- The reading of the effective policy --------------------------------------
 #
 # The functions below read the **effective** policy of the kernel and
@@ -194,9 +236,16 @@ observed_policy() {
     count=$((count + 1))
   done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | grep -E '^-A ' || true)
 
-  # The rules of the laboratory, in their order.
+  # The rules of the laboratory, in their order. A rule belongs to the
+  # laboratory when its comment is **exactly** the comment of the
+  # laboratory, and the comparison is an exact comparison of the value of
+  # the comment.
   if [ "${count}" -gt 0 ]; then
-    printf '%s\n' "${owned[@]}" | grep -F -- "${COMMENT}" || true
+    for specification in "${owned[@]}"; do
+      if owned_rule "${specification}"; then
+        printf '%s\n' "${specification}"
+      fi
+    done
   fi
 }
 
@@ -286,63 +335,48 @@ fi
 
 # --- The rules that precede the restriction ------------------------------------
 #
-# The chain `FLOW-COLLECTOR-LAN` belongs to the **operator**, and not to
-# Docker. The laboratory therefore owns the **order** of the rules of that
-# chain, and not only the rules that it marks with its comment.
+# There is **no** removal of the rules that precede the restriction, and
+# the absence is a deliberate decision.
 #
-# A rule that precedes the restriction of the laboratory and that accepts
-# the traffic defeats the restriction: the kernel evaluates the rules of
-# a chain in their order, and the first rule that matches decides the
-# fate of the packet. Such a rule is removed by the policy, and the
-# removal is **announced**, because a rule that nobody expected to be
-# there is a fact that the operator has to know about.
+# The predecessor of this ACT removed **every** rule that preceded the
+# restriction, whatever its owner was. The chain `DOCKER-USER` belongs to
+# Docker and to **every other application** of the host, and a repair
+# that treated the absence of the jump of the laboratory as a licence to
+# delete the whole chain erased the firewall policy of third parties:
 #
-# The rules that follow the restriction are **left alone**: they do not
-# weaken it, and the chain of the operator may carry rules that the
-# laboratory does not know about.
+#   -A DOCKER-USER -s 10.20.0.0/16 -p tcp --dport 443 -j ACCEPT
+#   -A DOCKER-USER -s 10.30.0.0/16 -j OTHER-APPLICATION
 #
-# The expectation is a **parameter**, and not a constant: the chain of
-# the laboratory carries the rule of the restriction, and the chain of
-# Docker carries the jump into it. A comparison of the rules of the chain
-# of Docker against the rule of the restriction would never match, and the
-# function would remove the jump of the laboratory on every run.
-remove_preceding() {
-  local chain="$1"
-  local expected="$2"
-  local specification
-  local -a words
-  local -a preceding
-  local count=0
-  local index=0
-  local chain_name=""
-
-  # The rules that precede the restriction of the laboratory.
-  while IFS= read -r specification; do
-    [ -n "${specification}" ] || continue
-    if [ "$(canonical "${specification}")" = "${expected}" ]; then
-      break
-    fi
-    preceding+=("${specification}")
-    count=$((count + 1))
-  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | grep -E '^-A ' || true)
-
-  index=0
-  while [ "${index}" -lt "${count}" ]; do
-    specification="${preceding[$index]}"
-    read -r -a words <<< "${specification}"
-    # The name of the chain is the first word after `-A`, and the rest of
-    # the specification is the rule itself.
-    chain_name="${words[1]:-}"
-    if [ -z "${chain_name}" ]; then
-      index=$((index + 1))
-      continue
-    fi
-    "${IPTABLES}" -t "${TABLE}" -D "${chain_name}" "${words[@]:2}" || true
-    echo "flow-collector: the rule '${specification}' preceded the restriction" \
-         "of the laboratory in the chain '${chain}' and has been removed." >&2
-    index=$((index + 1))
-  done
-}
+# Neither rule has anything to do with the console of the laboratory, and
+# both were deleted.
+#
+# The first correction of this ACT narrowed the removal to the rules
+# that **weaken** the restriction, and it preserved the rules that
+# refuse the traffic. That was an improvement, and it was still wrong:
+# a rule that accepts the traffic of **another application** weakens
+# nothing of the laboratory, and it was deleted all the same. The
+# classification of a rule by its verdict is not the question that the
+# ACT asks. The question is a simpler one: **whose rule is it?**
+#
+# The answer is the invariant of the writer:
+#
+#   The writer may add, reorder and remove only the rules that belong
+#   to the NetFlow laboratory. It never deletes the rules of another
+#   application.
+#
+# The removal is therefore **unnecessary** as well as **destructive**,
+# and the script does not perform it. The reason is the **position** of
+# the insertion: the rule of the laboratory and the jump into its chain
+# are inserted at the **first** position of their chain, and the kernel
+# evaluates the rules of a chain in their order. The restriction is
+# therefore the first rule that the packet meets, whatever the rules
+# that follow it are, and the rules that follow it cannot weaken it.
+#
+# The rules that the laboratory owns and that are **obsolete** — a
+# duplicate of the restriction, or a stale copy of the jump — are still
+# removed, and only those. The removal is the work of `remove_owned`,
+# which identifies them by the comment of the laboratory and which runs
+# **after** the installation of the replacement.
 
 # --- The removal of the rules that the laboratory owns ------------------------
 #
@@ -385,19 +419,41 @@ remove_owned() {
       kept=1
       continue
     fi
-    "${IPTABLES}" -t "${TABLE}" -D "${chain}" "${words[@]}" || true
-  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | grep -F -- "${COMMENT}" | sed -e 's/^-A [^ ]* //')
+    # The deletion **fails the script** when it fails. The predecessor
+    # of this correction suppressed the error with `|| true`, and a
+    # deletion that failed left an obsolete rule of the laboratory in
+    # place while the script reported a success. The script is
+    # documented to fail closed, and the readback at the end of the
+    # script would have reported the leftover anyway -- but the error of
+    # the deletion is the diagnosis of the fault, and it is not lost.
+    if ! "${IPTABLES}" -t "${TABLE}" -D "${chain}" "${words[@]}"; then
+      echo "flow-collector: the obsolete rule '${specification}' of the laboratory" \
+           "in the chain '${chain}' could not be removed." >&2
+      exit 1
+    fi
+  done < <("${IPTABLES}" -t "${TABLE}" -S "${chain}" 2>/dev/null | while IFS= read -r specification; do
+    if owned_rule "${specification}"; then
+      printf '%s\n' "${specification#-A * }"
+    fi
+  done)
 }
 
 # --- The installation of the policy ------------------------------------------
 #
-# The rules that precede the restriction of the laboratory are removed
-# **first**: the restriction has to be the first effective rule of the
-# chain, and a rule that accepts the traffic before it defeats it. The
-# removal does not touch the restriction itself when it is already there.
-remove_preceding "${CHAIN}" "$(expected_drop)"
-remove_preceding "${DOCKER_CHAIN}" "$(expected_jump)"
-
+# **Nothing is removed before the insertion.** The rule of the laboratory
+# and the jump into its chain are inserted at the **first** position of
+# their chain, and the kernel evaluates the rules of a chain in their
+# order. The restriction is therefore the first rule that the packet
+# meets, and the rules that follow it cannot weaken it — whether they
+# accept the traffic, refuse it, or jump into the chain of another
+# application.
+#
+# The rules of the laboratory that are **obsolete** are removed **after**
+# the installation of the replacement, and they are the only rules that
+# the script ever removes. The rules of the other applications are
+# never touched: the writer may add, reorder and remove only the rules
+# that belong to the NetFlow laboratory.
+#
 # The rule of the chain is inserted at the **first** position, so that
 # it is evaluated before every other rule of the chain.
 "${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1 "${DROP_RULE[@]}"

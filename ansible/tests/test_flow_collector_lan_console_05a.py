@@ -30,9 +30,12 @@ never matches the traffic that it is meant to control.
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -611,8 +614,22 @@ class FirewallConvergenceTests(unittest.TestCase):
                 )
 
     def test_the_policy_removes_only_the_rules_that_it_owns(self) -> None:
-        """The policy removes the rules that it owns, and only those."""
-        self.assertIn('grep -F -- "${COMMENT}"', self.script)
+        """The policy removes the rules that it owns, and only those.
+
+        The ownership is decided by an **exact** comparison of the value
+        of the comment of the rule, and not by a substring search of the
+        text of the rule. A substring search claims the rules whose
+        comment contains the comment of the laboratory, and it deletes
+        them.
+        """
+        self.assertIn("owned_rule()", self.script)
+        self.assertIn(
+            '[ "${value}" = "${COMMENT}" ] || return 1',
+            self.script,
+            "the ownership must be an exact comparison of the value of the "
+            "comment: a substring search claims the rules of the other "
+            "applications whose comment contains the marker",
+        )
         self.assertIn(
             'remove_owned "${CHAIN}"', self.script
         )
@@ -1254,35 +1271,65 @@ class FirewallIdempotenceTests(unittest.TestCase):
             "earlier is the effective restriction of the console",
         )
 
-    def test_the_policy_removes_the_rules_that_precede_the_restriction(self) -> None:
-        """The policy removes a rule that precedes the restriction.
+    def test_the_policy_removes_no_rule_that_precedes_the_restriction(
+        self,
+    ) -> None:
+        """The policy removes **no** rule that precedes the restriction.
 
-        The chain of the laboratory belongs to the operator, and a rule
-        that accepts the traffic before the restriction defeats it.
+        The chain of the laboratory belongs to the operator, and the
+        chain of Docker belongs to Docker and to every other application
+        of the host. A rule that precedes the restriction is therefore
+        **not** a rule that the laboratory may delete.
+
+        The removal was **unnecessary** as well as destructive: the
+        rule of the laboratory and the jump into its chain are inserted
+        at the **first** position of their chain, and the kernel
+        evaluates the rules of a chain in their order. The restriction
+        is the first rule that the packet meets, and the rules that
+        follow it cannot weaken it.
         """
-        self.assertIn("remove_preceding", self.script)
-        self.assertIn('remove_preceding "${CHAIN}" "$(expected_drop)"', self.script)
-        self.assertIn(
-            'remove_preceding "${DOCKER_CHAIN}" "$(expected_jump)"', self.script
-        )
-
-    def test_the_expectation_of_the_removal_is_a_parameter(self) -> None:
-        """The expectation of the removal is a parameter.
-
-        The chain of the laboratory carries the rule of the restriction,
-        and the chain of Docker carries the jump into it. A comparison of
-        the rules of the chain of Docker against the rule of the
-        restriction would never match, and the function would remove the
-        jump of the laboratory on **every** run.
-        """
-        self.assertIn(
-            'local expected="$2"',
+        self.assertNotIn(
+            "remove_preceding",
             self.script,
-            "the expectation of the removal must be a parameter: the two "
-            "chains carry two different rules",
+            "the policy must not remove the rules that precede the "
+            "restriction: the rules of the other applications are not the "
+            "rules of the laboratory",
+        )
+        self.assertNotIn(
+            "weakening_rule",
+            self.script,
+            "the policy must not classify the rules of the other "
+            "applications by their verdict: an `ACCEPT` of another "
+            "application weakens nothing of the laboratory",
+        )
+
+    def test_the_policy_inserts_at_the_first_position(self) -> None:
+        """The policy inserts its rules at the **first** position.
+
+        The insertion at the first position is what makes the removal of
+        the preceding rules unnecessary: the restriction is evaluated
+        before every other rule of the chain.
+        """
+        self.assertIn('"${IPTABLES}" -t "${TABLE}" -I "${CHAIN}" 1', self.script)
+        self.assertIn(
+            '"${IPTABLES}" -t "${TABLE}" -I "${DOCKER_CHAIN}" 1', self.script
+        )
+
+    def test_the_removal_keeps_only_the_rules_that_the_laboratory_owns(
+        self,
+    ) -> None:
+        """The only removal of the policy is the removal of **owned** rules.
+
+        The rules that the laboratory owns are identified by the
+        comment of the laboratory, and only those are removed.
+        """
+        self.assertIn("owned_rule()", self.script)
+        self.assertIn(
+            'remove_owned "${CHAIN}" "$(expected_drop)"',
+            self.script,
         )
         self.assertIn(
-            '[ "$(canonical "${specification}")" = "${expected}" ]',
+            'remove_owned "${DOCKER_CHAIN}" "$(expected_jump)"',
             self.script,
         )
 
@@ -1520,6 +1567,55 @@ class FirewallContainmentTests(unittest.TestCase):
                 f"restoration, and not of the containment",
             )
 
+    def test_the_containment_is_transient(self) -> None:
+        """The containment does not stay active after its first run.
+
+        This is the defect that the review of the ACT found. The unit
+        carried `RemainAfterExit=true`, and it therefore stayed
+        `active (exited)` after the first containment. systemd does not
+        start a unit that is already active, and the `OnFailure=`
+        handler of the revalidation therefore ran the containment on the
+        **first** incident only. Every later incident was contained by
+        nothing at all: the console stayed published without its
+        restriction, and no unit stopped it.
+
+        The assertion reads the **effective directives** of the unit and
+        not its text: the unit explains in a comment why the directive
+        is absent, and the comment must not be mistaken for the
+        directive.
+        """
+        directives = _effective_directives(self.containment)
+        self.assertNotIn(
+            "RemainAfterExit",
+            directives,
+            "the unit of the containment must not carry `RemainAfterExit=`: "
+            "a unit that stays active is not started again by a later "
+            "`OnFailure=` activation, and the second incident would be "
+            "uncontained",
+        )
+
+    def test_the_containment_is_a_oneshot(self) -> None:
+        """The containment is a `oneshot`, and it completes."""
+        self.assertIn("Type=oneshot", self.containment)
+
+    def test_the_containment_does_not_reset_itself(self) -> None:
+        """The containment never resets its own state.
+
+        A unit that resets itself at the end of its run would stay
+        `active (exited)` between two incidents, and the second
+        activation would be a no-op. The containment therefore carries
+        no `ExecStopPost=` that resets the unit, and no directive that
+        keeps it alive.
+        """
+        for forbidden in ("ExecStopPost", "RemainAfterExit"):
+            self.assertNotIn(
+                forbidden,
+                _effective_directives(self.containment),
+                f"the containment must not carry '{forbidden}': the "
+                f"containment has to be repeatable, and a unit that keeps "
+                f"its own state is contained only once",
+            )
+
     def test_the_containment_is_not_started_by_a_target(self) -> None:
         """The containment is not wanted by a target.
 
@@ -1565,6 +1661,743 @@ class FirewallContainmentTests(unittest.TestCase):
             "that refers to it with `OnFailure=`: a unit that refers to a "
             "unit that does not exist fails to start, and the guard would "
             "then never run",
+        )
+
+
+# --- The repeatability of the containment --------------------------------------
+#
+# The review of the ACT found the defect that follows from
+# `RemainAfterExit=yes`: the containment stopped the publisher on the
+# **first** incident, and it did nothing on the second one.
+#
+# The test below is the **RED** control of the correction. It does not
+# assert on the text of the unit: it **simulates** the manager of systemd
+# and it observes whether the second incident is contained. The
+# simulator honours `RemainAfterExit=`, because that directive is the
+# whole of the defect: a unit that stays active is not started again.
+
+
+class _SystemdSimulator:
+    """A minimal model of the manager of systemd.
+
+    The model knows the two directives that decide the defect:
+
+    * `Type=oneshot` with `RemainAfterExit=yes` leaves the unit in the
+      state `active (exited)` after it has run, and a later activation
+      of that unit does **nothing**; and
+    * a unit without `RemainAfterExit=` completes and it becomes
+      inactive, and a later activation runs it again.
+
+    The model executes the `ExecStart=` of the unit, and it records the
+    invocations that the unit made. The `ExecStart=` of the containment
+    of the laboratory stops the publisher of the console, and the model
+    observes that stop.
+    """
+
+    def __init__(self, unit: str) -> None:
+        self.unit = unit
+        self.directives = _effective_directives(unit)
+        self.remain_after_exit = "RemainAfterExit" in self.directives
+        self.active = False
+        self.starts: list[str] = []
+        self.stops: list[str] = []
+        self._exec_start = ""
+        for line in unit.splitlines():
+            text = line.strip()
+            if text.startswith("ExecStart="):
+                self._exec_start = text.split("=", 1)[1]
+                break
+
+    def activate(self) -> bool:
+        """Activate the unit, and return whether it really ran.
+
+        The return value answers the question that the review asked: did
+        this activation execute the `ExecStart=` of the unit, or did the
+        manager consider the unit to be already active?
+        """
+        if self.active and self.remain_after_exit:
+            # The manager does not start a unit that is already active.
+            return False
+        self.active = True
+        self.starts.append(self._exec_start)
+        # The `ExecStart=` of the containment stops the publisher.
+        if "systemctl stop" in self._exec_start:
+            self.stops.append(self._exec_start)
+        if not self.remain_after_exit:
+            # A transient unit completes and it becomes inactive.
+            self.active = False
+        return True
+
+
+class ContainmentRepeatabilityTests(unittest.TestCase):
+    """Two incidents, and both of them are contained.
+
+    The unit of the containment is the unit that the `OnFailure=`
+    handler of the revalidation starts when the restriction of the
+    console has vanished. The containment therefore has to be
+    **repeatable**: the ordinary life of a collector is a first incident,
+    a recovery, and a second incident.
+
+    The defect of `RemainAfterExit=yes` hid the second incident. The
+    unit stayed `active (exited)` after the first containment, and the
+    manager of systemd does not start a unit that is already active. The
+    second incident was therefore detected and reported, and it was
+    **not** contained: the console stayed published without its
+    restriction.
+    """
+
+    def setUp(self) -> None:
+        defaults = lifecycle_defaults()
+        self.containment = render(
+            LIFECYCLE
+            / "templates"
+            / "flow-collector-firewall-containment.service.j2",
+            {
+                "flow_collector_lifecycle_akvorado_unit_name": defaults[
+                    "flow_collector_lifecycle_akvorado_unit_name"
+                ],
+            },
+        )
+        self.publisher = defaults["flow_collector_lifecycle_akvorado_unit_name"]
+
+    def test_the_second_incident_stops_the_publisher(self) -> None:
+        """The second incident is contained, exactly like the first one.
+
+        The test does **not** reset the unit between the two incidents.
+        A test that reset it would prove nothing: the defect is that the
+        unit cannot be started again **because** it is still active.
+        """
+        manager = _SystemdSimulator(self.containment)
+
+        # --- The first incident ---
+        self.assertTrue(
+            manager.activate(),
+            "the first containment must run: the revalidation failed and "
+            "the handler started the unit",
+        )
+        self.assertEqual(
+            len(manager.stops),
+            1,
+            "the first incident must stop the publisher of the console",
+        )
+
+        # --- The recovery ---
+        # The operator restores the restriction and starts the publisher
+        # again. The unit of the containment is **not** reset: nothing
+        # resets it, and that is the whole of the defect.
+
+        # --- The second incident ---
+        self.assertTrue(
+            manager.activate(),
+            "the second containment must run: the unit of the containment "
+            "must not stay active after its first run, or the second "
+            "incident is uncontained and the console stays published "
+            "without its restriction",
+        )
+        self.assertEqual(
+            len(manager.stops),
+            2,
+            "the second incident must stop the publisher of the console "
+            "as well: the exposure of a vanished restriction is bounded "
+            "by the detection, and not only reported by it",
+        )
+
+    def test_the_containment_runs_on_every_incident(self) -> None:
+        """The containment runs on **every** incident.
+
+        The unit is exercised five times, and every activation has to
+        execute the `ExecStart=` that stops the publisher.
+        """
+        manager = _SystemdSimulator(self.containment)
+        for incident in range(1, 6):
+            self.assertTrue(
+                manager.activate(),
+                f"the containment of the incident {incident} must run",
+            )
+        self.assertEqual(
+            len(manager.starts),
+            5,
+            "the containment must run on every incident: a containment "
+            "that runs once contains only one incident",
+        )
+
+    def test_the_unit_does_not_stay_active(self) -> None:
+        """The unit of the containment does not stay active.
+
+        The state of the unit after a successful containment is
+        `inactive (dead)`, and not `active (exited)`.
+        """
+        manager = _SystemdSimulator(self.containment)
+        manager.activate()
+        self.assertFalse(
+            manager.active,
+            "the unit of the containment must complete and become "
+            "inactive: a unit that stays active is not started again by "
+            "the `OnFailure=` handler of the revalidation",
+        )
+
+
+# --- The conservation of the rules that the laboratory does not own -----------
+#
+# The review of the ACT found the defect of the reconciliation: the
+# function that removed the rules that precede the restriction removed
+# **every** rule that preceded it, whatever its owner was. The chain
+# `DOCKER-USER` carries the rules of Docker and the rules of **every
+# other application** of the host, and a repair that treated the absence
+# of the jump of the laboratory as a licence to delete the whole chain
+# would silently erase the firewall policy of third parties.
+#
+# The tests below are **executable**: they render the policy of the
+# laboratory, they run it against a **simulated kernel**, and they
+# observe the rules that the kernel really carries afterwards. A string
+# assertion about the script cannot prove the conservation, because the
+# conservation is a property of the *effect* of the script.
+
+
+class _SimulatedKernel:
+    """A model of the part of the kernel that the policy uses.
+
+    The model keeps the rules of every chain of the table, it honours
+    the order of the rules, and it implements the four operations that
+    the policy performs: `-S` (the listing), `-I` (the insertion at a
+    position), `-D` (the deletion of a rule) and `-N` (the creation of
+    a chain).
+
+    The model is a **fake `iptables`**: the policy is rendered, the
+    binary is replaced by the fake, and the script is executed. The
+    test therefore observes the effect of the real script and not a
+    restatement of it.
+    """
+
+    def __init__(self) -> None:
+        self.chains: dict[str, list[list[str]]] = {}
+        self.state: Path | None = None
+
+    def install(self, root: Path) -> Path:
+        """Return the path of the fake `iptables` of the suite.
+
+        The fake is a **program** of the repository, and not a string
+        of the test: the policy is executed against it, and a program
+        that the suite really runs is a program that the suite really
+        proves.
+        """
+        fake = root / "iptables"
+        source = Path(__file__).resolve().parent / "simulated_iptables.py"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+            "from simulated_iptables import main\n"
+            "sys.exit(main(sys.argv[1:]))\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        return fake
+
+    def seed(self, chain: str, rules: list[list[str]]) -> None:
+        """Give a chain the rules that it carries."""
+        self.chains.setdefault(chain, [])
+        self.chains[chain] = [list(rule) for rule in rules]
+        self.persist()
+
+    def persist(self) -> None:
+        """Write the state of the simulated kernel to its file.
+
+        The fake `iptables` reads the state of the kernel from that
+        file, and the file is therefore the **only** channel between the
+        test and the program that the test executes. A state that the
+        test kept in memory would never reach the fake, and the test
+        would observe a kernel that the script never saw.
+        """
+        if self.state is None:
+            raise AssertionError("the simulated kernel has no state file")
+        self.state.write_text(
+            json.dumps({"filter": self.chains}), encoding="utf-8"
+        )
+
+    def rules(self, chain: str) -> list[list[str]]:
+        """Return the rules of a chain."""
+        return self.chains.get(chain, [])
+
+    def contains(self, chain: str, rule: list[str]) -> bool:
+        """Return whether a chain carries a rule."""
+        return rule in self.chains.get(chain, [])
+
+
+class FirewallConservationTests(unittest.TestCase):
+    """The writer never erases the policy of another application.
+
+    The invariant of the writer is a simple one:
+
+        The writer may add, reorder and remove only the rules that
+        belong to the NetFlow laboratory. It never deletes the rules of
+        another application.
+
+    The chain `DOCKER-USER` belongs to Docker and to **every other
+    application** of the host, and the chain `FLOW-COLLECTOR-LAN`
+    belongs to the operator. The laboratory owns **one** rule in the
+    first chain and **one** in the second, and every other rule of both
+    chains has to survive a repair of the laboratory — whatever its
+    verdict is, and whatever it matches.
+
+    The predecessor of this ACT removed **every** rule that preceded
+    the restriction, and it therefore erased the rules of the other
+    applications. The first correction narrowed the removal to the
+    rules that *weaken* the restriction, and it preserved the rules
+    that refuse the traffic. That was an improvement, and it was still
+    wrong: a rule that accepts the traffic of **another application**
+    weakens nothing of the laboratory, and it was deleted all the
+    same.
+
+    The removal is not merely narrowed: it is **gone**. The rule of the
+    laboratory and the jump into its chain are inserted at the **first**
+    position of their chain, and the kernel evaluates the rules of a
+    chain in their order. The restriction is therefore the first rule
+    that the packet meets, and the rules that follow it cannot weaken
+    it — whatever they accept, refuse, or jump to.
+
+    The tests below are **executable**: they render the policy of the
+    laboratory, they run it against a **simulated kernel**, and they
+    observe the rules that the kernel really carries afterwards. A string
+    assertion about the script cannot prove the conservation, because
+    the conservation is a property of the *effect* of the script.
+    """
+
+    # The four kinds of rule that another application may own. The
+    # chain of the laboratory must carry all of them, and the repair
+    # must leave every one of them alone.
+    UNRELATED_ACCEPT = ["-s", "10.20.0.0/16", "-p", "tcp", "--dport", "443", "-j", "ACCEPT"]
+    UNRELATED_JUMP = ["-s", "10.30.0.0/16", "-j", "OTHER-APPLICATION"]
+    UNRELATED_RETURN = ["-j", "RETURN"]
+    UNRELATED_DROP = ["-s", "10.0.0.0/8", "-j", "DROP"]
+
+    def setUp(self) -> None:
+        self.directory = Path(tempfile.mkdtemp(prefix="flow-collector-policy-"))
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.state = self.directory / "kernel.json"
+        self.kernel = _SimulatedKernel()
+        self.kernel.state = self.state
+
+    def run_policy(self, fail_deletion_at: int = 0) -> subprocess.CompletedProcess:
+        """Render the policy and run it against the simulated kernel."""
+        binary = self.kernel.install(self.directory)
+        script = rendered_policy()
+        script = script.replace(
+            'IPTABLES="/usr/sbin/iptables"', f'IPTABLES="{binary}"'
+        )
+        script = (
+            f"export FAKE_IPTABLES_STATE='{self.state}'\n"
+            f"export FAKE_IPTABLES_FAIL_DELETION='{fail_deletion_at}'\n"
+            + script
+        )
+        program = self.directory / "policy.sh"
+        program.write_text(script, encoding="utf-8")
+        program.chmod(0o755)
+        completed = subprocess.run(
+            ["/bin/bash", str(program)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if self.state.exists():
+            data = json.loads(self.state.read_text(encoding="utf-8"))
+            self.kernel.chains = data.get("filter", {})
+        return completed
+
+    def owned_jump(self) -> list[str]:
+        """Return the jump of the laboratory, as the policy declares it."""
+        return [
+            "-m",
+            "comment",
+            "--comment",
+            POLICY_COMMENT,
+            "-j",
+            POLICY_CHAIN,
+        ]
+
+    def test_every_unrelated_rule_survives_a_missing_owned_jump(self) -> None:
+        """A missing owned jump does not authorise a single deletion.
+
+        The chain carries the four kinds of rule that another
+        application may own, and it does **not** carry the jump of the
+        laboratory. The repair installs the jump, and it leaves every
+        one of the four rules alone, in the same relative order.
+        """
+        unrelated = [
+            list(self.UNRELATED_ACCEPT),
+            list(self.UNRELATED_JUMP),
+            list(self.UNRELATED_RETURN),
+            list(self.UNRELATED_DROP),
+        ]
+        self.kernel.seed(DOCKER_CHAIN, unrelated)
+        self.kernel.seed(POLICY_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        rules = self.kernel.rules(DOCKER_CHAIN)
+        self.assertEqual(
+            rules[1:],
+            unrelated,
+            "every rule that the laboratory does not own must survive the "
+            "repair, in the same relative order: the writer may add, "
+            "reorder and remove only the rules that belong to the NetFlow "
+            "laboratory",
+        )
+
+    def test_the_unrelated_accept_of_another_application_survives(self) -> None:
+        """The unrelated `ACCEPT` of another application survives.
+
+        The rule accepts the traffic of `10.20.0.0/16` on the port
+        `443`, and it has nothing to do with the console of the
+        laboratory. The first correction of this ACT deleted it, because
+        it classified every `ACCEPT` as a rule that weakens the
+        restriction.
+        """
+        self.kernel.seed(DOCKER_CHAIN, [list(self.UNRELATED_ACCEPT)])
+        self.kernel.seed(POLICY_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        self.assertTrue(
+            self.kernel.contains(DOCKER_CHAIN, list(self.UNRELATED_ACCEPT)),
+            "the rule of another application must survive the repair: it "
+            "matches other traffic and it weakens nothing of the "
+            "laboratory",
+        )
+
+    def test_the_unrelated_jump_of_another_application_survives(self) -> None:
+        """The unrelated jump of another application survives.
+
+        The rule jumps into the chain of another application, and the
+        laboratory has no business in that chain. The first correction
+        of this ACT deleted it, because it classified every jump into
+        another chain as a rule that weakens the restriction.
+        """
+        self.kernel.seed(DOCKER_CHAIN, [list(self.UNRELATED_JUMP)])
+        self.kernel.seed(POLICY_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        self.assertTrue(
+            self.kernel.contains(DOCKER_CHAIN, list(self.UNRELATED_JUMP)),
+            "the rule of another application must survive the repair: the "
+            "laboratory does not own the chain that the rule jumps into",
+        )
+
+    def test_the_unrelated_return_survives(self) -> None:
+        """The unrelated `RETURN` survives."""
+        self.kernel.seed(DOCKER_CHAIN, [list(self.UNRELATED_RETURN)])
+        self.kernel.seed(POLICY_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        self.assertTrue(
+            self.kernel.contains(DOCKER_CHAIN, list(self.UNRELATED_RETURN)),
+            "the rule of another application must survive the repair",
+        )
+
+    def test_the_unrelated_drop_survives(self) -> None:
+        """The unrelated `DROP` survives."""
+        self.kernel.seed(DOCKER_CHAIN, [list(self.UNRELATED_DROP)])
+        self.kernel.seed(POLICY_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        self.assertTrue(
+            self.kernel.contains(DOCKER_CHAIN, list(self.UNRELATED_DROP)),
+            "the rule of another application must survive the repair",
+        )
+
+    def test_the_unrelated_rules_of_the_chain_of_the_laboratory_survive(
+        self,
+    ) -> None:
+        """The unrelated rules of the chain of the laboratory survive.
+
+        The chain `FLOW-COLLECTOR-LAN` belongs to the operator, and the
+        rules that the operator put in it are not the rules of the
+        laboratory. An `ACCEPT` of the operator weakens the restriction
+        only when it **precedes** it, and the repair inserts the
+        restriction at the **first** position, so the acceptance ends up
+        behind the restriction and it cannot weaken it.
+        """
+        unrelated = [
+            list(self.UNRELATED_ACCEPT),
+            list(self.UNRELATED_JUMP),
+            list(self.UNRELATED_DROP),
+        ]
+        self.kernel.seed(POLICY_CHAIN, unrelated)
+        self.kernel.seed(DOCKER_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        rules = self.kernel.rules(POLICY_CHAIN)
+        self.assertEqual(
+            rules[1:],
+            unrelated,
+            "every rule that the laboratory does not own must survive the "
+            "repair, in the same relative order",
+        )
+
+    def test_the_owned_jump_is_installed_at_the_first_position(self) -> None:
+        """The owned jump is installed **before** the rules of others.
+
+        A jump that is evaluated after a rule that accepts the traffic
+        protects nothing, and the jump therefore has to be the first
+        rule of the chain.
+        """
+        self.kernel.seed(
+            DOCKER_CHAIN,
+            [
+                list(self.UNRELATED_ACCEPT),
+                list(self.UNRELATED_DROP),
+            ],
+        )
+        self.kernel.seed(POLICY_CHAIN, [])
+        self.run_policy()
+
+        rules = self.kernel.rules(DOCKER_CHAIN)
+        self.assertTrue(rules, "the chain of Docker must not be empty")
+        self.assertEqual(
+            rules[0],
+            self.owned_jump(),
+            "the jump of the laboratory must be the first rule of the "
+            "chain: a jump that is evaluated after a rule that accepts "
+            "the traffic protects nothing",
+        )
+
+    def test_the_restriction_is_installed_at_the_first_position(self) -> None:
+        """The restriction is the first rule of the chain of the laboratory.
+
+        The acceptance of the operator ends up **behind** the
+        restriction, and it therefore cannot weaken it.
+        """
+        self.kernel.seed(POLICY_CHAIN, [list(self.UNRELATED_ACCEPT)])
+        self.kernel.seed(DOCKER_CHAIN, [])
+        self.run_policy()
+
+        rules = self.kernel.rules(POLICY_CHAIN)
+        self.assertTrue(rules, "the chain of the laboratory must not be empty")
+        self.assertEqual(
+            rules[0][-1],
+            "DROP",
+            "the restriction of the laboratory must be the first rule of "
+            "the chain: a rule that accepts the traffic before it defeats "
+            "it",
+        )
+
+    def test_a_rule_whose_comment_contains_the_marker_survives(self) -> None:
+        """A rule whose comment **contains** the marker is not owned.
+
+        The ownership of a rule is decided by an **exact** comparison of
+        the value of its comment. A substring search claims the rules
+        whose comment contains the comment of the laboratory:
+
+          -A DOCKER-USER -s 10.40.0.0/16 -m comment \
+              --comment not-flow-collector-lan-console -j ACCEPT
+
+        That rule belongs to another application, and a substring search
+        would delete it. The defect was found by the live qualification
+        ACT-NETFLOW-LAB-05A-LIVE-QUAL-01, and it violated the
+        conservation of the rules that the laboratory does not own.
+        """
+        unrelated = [
+            [
+                "-s",
+                "10.40.0.0/16",
+                "-m",
+                "comment",
+                "--comment",
+                "not-" + POLICY_COMMENT,
+                "-j",
+                "ACCEPT",
+            ]
+        ]
+        self.kernel.seed(DOCKER_CHAIN, unrelated)
+        self.kernel.seed(POLICY_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        self.assertTrue(
+            self.kernel.contains(DOCKER_CHAIN, unrelated[0]),
+            "a rule whose comment merely contains the comment of the "
+            "laboratory is not a rule of the laboratory: the ownership is "
+            "decided by an exact comparison of the value of the comment",
+        )
+
+    def test_a_rule_without_a_comment_is_not_owned(self) -> None:
+        """A rule that carries no comment is not owned."""
+        unrelated = [["-s", "10.50.0.0/16", "-j", "ACCEPT"]]
+        self.kernel.seed(DOCKER_CHAIN, unrelated)
+        self.kernel.seed(POLICY_CHAIN, [])
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the repair must succeed: {completed.stderr}",
+        )
+        self.assertTrue(
+            self.kernel.contains(DOCKER_CHAIN, unrelated[0]),
+            "a rule that carries no comment at all is not a rule of the "
+            "laboratory, and it must survive the repair",
+        )
+
+    def test_the_ownership_function_is_defined_before_its_first_use(self) -> None:
+        """The ownership function is defined **before** it is called.
+
+        The shell resolves a function when the script **runs** it, and a
+        function that is defined after its first call is not found. The
+        defect was observed on the live collector by the qualification
+        ACT-NETFLOW-LAB-05A-LIVE-QUAL-01: the writer reported
+        "owned_rule: command not found" on every run, and the exit
+        status of the script was still `0`, because the failure of a
+        command substitution inside a pipeline is not a failure of the
+        script.
+        """
+        script = rendered_policy()
+        definition = script.index("owned_rule() {")
+        first_use = script.index('if owned_rule "${specification}"; then')
+        self.assertLess(
+            definition,
+            first_use,
+            "the ownership function must be defined before its first use: "
+            "the shell does not resolve a function that is called before "
+            "it is defined",
+        )
+
+    def test_the_policy_never_removes_an_unrelated_rule(self) -> None:
+        """The policy never removes a rule that it does not own.
+
+        The assertion is on the **script** and not only on its effect:
+        the script must not carry a deletion that is not restricted to
+        the rules of the laboratory.
+        """
+        script = rendered_policy()
+        self.assertNotIn(
+            "remove_preceding",
+            script,
+            "the policy must not remove the rules that precede the "
+            "restriction: the rules of the other applications are not "
+            "the rules of the laboratory, and the insertion at the first "
+            "position makes the removal unnecessary",
+        )
+        self.assertNotIn(
+            "weakening_rule",
+            script,
+            "the policy must not classify the rules of the other "
+            "applications: the question that the ACT asks is whose rule "
+            "it is, and not what its verdict is",
+        )
+
+    def test_a_failed_deletion_fails_the_script(self) -> None:
+        """A deletion that fails is **not** swallowed.
+
+        The predecessor of this correction appended `|| true` to every
+        deletion. A deletion that failed therefore left the obsolete
+        rule in place while the script reported a success, and the
+        script was documented to fail closed.
+        """
+        self.kernel.seed(
+            POLICY_CHAIN,
+            [
+                ["-m", "comment", "--comment", POLICY_COMMENT, "-j", POLICY_CHAIN],
+                ["-m", "comment", "--comment", POLICY_COMMENT, "-j", POLICY_CHAIN],
+            ],
+        )
+        self.kernel.seed(DOCKER_CHAIN, [])
+        completed = self.run_policy(fail_deletion_at=2)
+
+        self.assertNotEqual(
+            completed.returncode,
+            0,
+            "a deletion that fails must fail the script: the script is "
+            "documented to fail closed, and a failure that is swallowed "
+            "is not a failure that is closed",
+        )
+        self.assertIn(
+            "could not be removed",
+            completed.stderr,
+            "the failure of the deletion must be reported: the error of "
+            "the deletion is the diagnosis of the fault",
+        )
+
+    def test_the_repair_of_an_effective_policy_writes_nothing(self) -> None:
+        """The repair is a genuine no-op when the policy is effective.
+
+        The conservation is not only a property of a repair: it is a
+        property of a policy that is already in place, and it must not
+        be rewritten on every run.
+        """
+        drop = [
+            "-i",
+            "eth0",
+            "!",
+            "-s",
+            TRUSTED_CIDR,
+            "-p",
+            "tcp",
+            "-m",
+            "conntrack",
+            "--ctdir",
+            "ORIGINAL",
+            "--ctorigdst",
+            COLLECTOR_ADDRESS,
+            "--ctorigdstport",
+            str(LAN_PORT),
+            "-m",
+            "comment",
+            "--comment",
+            POLICY_COMMENT,
+            "-j",
+            "DROP",
+        ]
+        jump = self.owned_jump()
+        self.kernel.seed(POLICY_CHAIN, [drop])
+        self.kernel.seed(DOCKER_CHAIN, [jump])
+        before = json.dumps(self.kernel.chains, sort_keys=True)
+
+        completed = self.run_policy()
+
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"the policy must succeed: {completed.stderr}",
+        )
+        after = json.dumps(self.kernel.chains, sort_keys=True)
+        self.assertEqual(
+            before,
+            after,
+            "the policy must not touch the rules of the kernel when the "
+            "effective policy is already the policy that the laboratory "
+            "declares",
         )
 
 
