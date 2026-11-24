@@ -1,93 +1,101 @@
 {
-  "act": "ACT-NETFLOW-LAB-06-REPAIR-06",
+  "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-01",
   "authoritative_for_digest": true,
-  "base": "bd2ec5b80802518fff013cb1f4e6585210586db8",
+  "base": "d18f497c5d62dc15b2e241f1897b2599b237aeec",
   "changed_files": [
-    ".factory/gate-summary.json",
-    "ansible/.ansible-lint-ignore",
-    "ansible/playbooks/akvorado_netbox.yml",
-    "ansible/playbooks/akvorado_netbox_qualification.yml",
-    "ansible/roles/flow_akvorado_netbox/defaults/main.yml",
-    "ansible/roles/flow_akvorado_netbox/files/netbox_provenance_flow",
-    "ansible/roles/flow_akvorado_netbox/files/netbox_provenance_send",
-    "ansible/roles/flow_akvorado_netbox/tasks/configure.yml",
-    "ansible/roles/flow_akvorado_netbox/tasks/main.yml",
-    "ansible/roles/flow_akvorado_netbox/tasks/outage.yml",
-    "ansible/roles/flow_akvorado_netbox/tasks/programs.yml",
-    "ansible/roles/flow_akvorado_netbox/tasks/provenance.yml",
-    "ansible/roles/flow_akvorado_netbox/tasks/verify.yml",
-    "ansible/roles/flow_netbox_backup/defaults/main.yml",
-    "ansible/roles/flow_netbox_backup/files/netbox_backup",
-    "ansible/roles/flow_netbox_backup/files/netbox_restore_test",
-    "ansible/roles/flow_netbox_backup/tasks/verify.yml",
-    "ansible/roles/flow_netbox_backup/templates/netbox-backup.service.j2",
-    "ansible/roles/flow_netbox_backup/templates/netbox-backup.timer.j2",
-    "ansible/roles/flow_netbox_backup/templates/netbox-restore-test.service.j2",
-    "ansible/roles/flow_netbox_backup/templates/netbox-restore-test.timer.j2",
-    "ansible/roles/flow_netbox_inventory/defaults/main.yml",
-    "ansible/roles/flow_netbox_inventory/tasks/create.yml",
-    "ansible/roles/flow_netbox_inventory/tasks/lookup.yml",
-    "ansible/tests/acceptance/callback_plugins/record_commands.py",
-    "ansible/tests/acceptance/fake_netbox.py",
-    "ansible/tests/acceptance/library_shim/clickhouse",
-    "ansible/tests/acceptance/library_shim/docker",
-    "ansible/tests/acceptance/library_shim/netbox_provenance_flow",
-    "ansible/tests/acceptance/library_shim/netbox_provenance_send",
-    "ansible/tests/acceptance/library_shim/systemctl",
-    "ansible/tests/acceptance/outage_recovery.yml",
-    "ansible/tests/acceptance/provenance_fixture.yml",
-    "ansible/tests/acceptance/run_outage_recovery.py",
-    "ansible/tests/acceptance/run_provenance_fixture.py",
-    "ansible/tests/netflow_v9.py",
-    "ansible/tests/test_flow_netbox_deployment.py",
-    "ansible/tests/test_flow_netbox_housekeeping.py",
-    "ansible/tests/test_flow_netbox_repair.py",
-    "ansible/tests/test_flow_netbox_repair_03.py",
-    "ansible/tests/test_flow_netbox_repair_04.py",
-    "ansible/tests/test_flow_netbox_repair_05.py",
-    "ansible/tests/test_flow_netbox_repair_06.py",
-    "ansible/tests/test_flow_netbox_repair_07.py",
-    "docs/operations/netflow-lab-06-backup-restore.md",
-    "docs/operations/netflow-lab-06-provenance.md",
-    "scripts/make_gate_summary.py"
+    ".gitignore",
+    "ansible/inventory/homelab.ini",
+    "ansible/playbooks/basalt.yml",
+    "ansible/playbooks/basalt_activate.yml",
+    "ansible/roles/basalt/defaults/main.yml",
+    "ansible/roles/basalt/files/agentic.py",
+    "ansible/roles/basalt/files/build_pack.sh",
+    "ansible/roles/basalt/files/collect.py",
+    "ansible/roles/basalt/files/harness.py",
+    "ansible/roles/basalt/files/make_suite.py",
+    "ansible/roles/basalt/files/verify_pack.sh",
+    "ansible/roles/basalt/handlers/main.yml",
+    "ansible/roles/basalt/meta/main.yml",
+    "ansible/roles/basalt/tasks/activate.yml",
+    "ansible/roles/basalt/tasks/main.yml",
+    "ansible/roles/basalt/templates/basalt.service.j2",
+    "ansible/roles/basalt/templates/basalt_config.json.j2",
+    "ansible/tests/test_basalt_role.py",
+    "docs/operations/basalt-strata-comparison-01.md"
   ],
   "gates": [
     {
-      "name": "P0_COMBINED_PROVENANCE",
+      "name": "PLATFORM_COMPATIBILITY",
       "status": "PASS"
     },
     {
-      "name": "P0_PHASE_SPECIFIC_DISCRIMINATOR",
+      "name": "INCUMBENT_RECOVERY",
       "status": "PASS"
     },
     {
-      "name": "P2_AMBIENT_TRAFFIC_INFORMATIONAL",
+      "name": "BASELINE_ESTABLISHED",
       "status": "PASS"
     },
     {
-      "name": "P1_SECRET_LOGGING",
+      "name": "VERSION_PINNED",
       "status": "PASS"
     },
     {
-      "name": "P2_PATCH_HYGIENE",
+      "name": "MODEL_PROVENANCE",
       "status": "PASS"
     },
     {
-      "name": "P2_EVIDENCE_BINDING",
-      "status": "BOUND"
+      "name": "CONTEXT_131072_QUALIFIED",
+      "status": "PASS"
     },
     {
-      "name": "LIVE_QUALIFICATION",
-      "status": "NOT_EXECUTED"
+      "name": "RAM_RESIDENCY_PROVEN",
+      "status": "PASS"
     },
     {
-      "name": "OFF_HOST_DURABILITY",
-      "status": "NOT_PROVEN"
+      "name": "BENCHMARK_MATRIX_COMPLETE",
+      "status": "PASS"
+    },
+    {
+      "name": "AGENTIC_CORRECTNESS",
+      "status": "PASS"
+    },
+    {
+      "name": "A_B_A_CONTROL",
+      "status": "PASS"
+    },
+    {
+      "name": "STRATA_RESTORED",
+      "status": "PASS"
+    },
+    {
+      "name": "PROVISIONING_VERIFIED",
+      "status": "PASS"
+    },
+    {
+      "name": "EVIDENCE_CHECKSUMS",
+      "status": "PASS"
+    },
+    {
+      "name": "NO_SECRET_EXPOSURE",
+      "status": "PASS"
+    },
+    {
+      "name": "LINT_PRODUCTION_PROFILE",
+      "status": "PASS"
+    },
+    {
+      "name": "UNIT_TESTS",
+      "status": "PASS"
+    },
+    {
+      "name": "BASELINE_FAILURES_UNCHANGED",
+      "status": "PASS"
     }
   ],
-  "generated_at": "2026-11-24T01:08:28Z",
-  "head": "bd2ec5b80802518fff013cb1f4e6585210586db8",
-  "index": "277665bdcd62aacfcce3914514ea2bdfde2dcf9a",
+  "generated_at": "2026-11-24T21:50:16Z",
+  "head": "d18f497c5d62dc15b2e241f1897b2599b237aeec",
+  "index": "df9759ecc7fc249788304094918c9c350afe4d33",
   "overall_status": "available",
   "repository": "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra",
   "source_status": "present",

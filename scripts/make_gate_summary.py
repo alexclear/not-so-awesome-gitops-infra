@@ -187,7 +187,7 @@ def build(gates: list[dict]) -> dict:
     base = revision_of_base()
     index = revision_of_index()
     return {
-        "act": "ACT-NETFLOW-LAB-06-REPAIR-06",
+        "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-01",
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "repository": str(ROOT),
         "base": base,
