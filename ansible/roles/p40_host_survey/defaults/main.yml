@@ -70,3 +70,12 @@ p40_host_survey_env_keys:
   - STRATA_API_KEY
   - STRATA_CACHE_DIAG
   - STRATA_ROUTE_TAIL_SKIP
+
+# The source of the helper that reports the presence of the environment
+# keys. It is embedded in the command and piped to the interpreter on the
+# guest, so that the survey writes nothing to the guest at all.
+#
+# The helper reads `/proc/<pid>/environ` **on the guest** and prints only
+# the presence of the allowlisted keys. The value of a secret-bearing key
+# never crosses the boundary between the guest and the controller.
+p40_host_survey_env_helper_source: "{{ lookup('file', 'env_key_presence.py') }}"

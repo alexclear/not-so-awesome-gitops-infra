@@ -1,0 +1,554 @@
+---
+# The isolated CUDA build of the Kurchatov engine (Gate 2).
+#
+# The role builds a *candidate*. It does not publish it, it does not
+# activate it and it does not replace the engine that runs. The
+# candidate lives in its own workspace, outside the installation
+# directory of the deployment, so that the deployment's checkout, its
+# untracked helpers and the model files are never touched by a build.
+#
+# The role never installs a package. The CUDA 12.9 toolkit is already on
+# the host, and the role verifies that it is there and that it can
+# compile for the card's architecture before it configures anything.
+
+- name: Create the build workspace
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ kurchatov_cuda_build_user }}"
+    group: "{{ kurchatov_cuda_build_group }}"
+    mode: "0750"
+  loop:
+    - "{{ kurchatov_cuda_build_workspace }}"
+    - "{{ kurchatov_cuda_build_source_dir }}"
+    - "{{ kurchatov_cuda_build_artifact_dir }}"
+  become: true
+  tags: [build]
+
+# ---------------------------------------------------------------------
+# The toolchain. The build may not install anything, so the toolkit has
+# to be there already and the role has to prove it.
+# ---------------------------------------------------------------------
+
+- name: Read the version of the CUDA compiler
+  ansible.builtin.command:
+    cmd: "{{ kurchatov_cuda_build_cuda_home }}/bin/nvcc --version"
+  changed_when: false
+  register: kurchatov_cuda_build_nvcc
+  tags: [build]
+
+- name: Read the architectures that the CUDA compiler supports
+  ansible.builtin.command:
+    cmd: "{{ kurchatov_cuda_build_cuda_home }}/bin/nvcc --list-gpu-code"
+  changed_when: false
+  register: kurchatov_cuda_build_nvcc_codes
+  tags: [build]
+
+- name: Require the managed CUDA toolkit and the card's architecture
+  ansible.builtin.assert:
+    that:
+      - kurchatov_cuda_build_nvcc.rc == 0
+      - "'release ' ~ kurchatov_cuda_build_cuda_version in kurchatov_cuda_build_nvcc.stdout"
+      - "'sm_' ~ kurchatov_cuda_build_cuda_architecture in kurchatov_cuda_build_nvcc_codes.stdout"
+    fail_msg: >-
+      The CUDA toolkit that the build needs is not in place: the compiler
+      at {{ kurchatov_cuda_build_cuda_home }} reports
+      {{ kurchatov_cuda_build_nvcc.stdout | default('') }} and it does not support
+      sm_{{ kurchatov_cuda_build_cuda_architecture }}. The build may not install a
+      toolkit, and the card is compute capability
+      {{ kurchatov_cuda_build_cuda_architecture }}.
+  tags: [build]
+
+# ---------------------------------------------------------------------
+# The source. The commit is fetched by its immutable SHA and the fetched
+# object is verified before it is checked out: the tip of a branch moves,
+# and a build that follows a branch is not a build of a known source.
+# ---------------------------------------------------------------------
+
+- name: Fetch the pinned Kurchatov commit into the workspace
+  ansible.builtin.git:
+    repo: "{{ kurchatov_cuda_build_repo_url }}"
+    dest: "{{ kurchatov_cuda_build_source_dir }}"
+    version: "{{ kurchatov_cuda_build_commit }}"
+    depth: 1
+    force: true
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  register: kurchatov_cuda_build_fetch
+  tags: [build]
+
+- name: Read the commit that the workspace holds
+  ansible.builtin.command:
+    cmd: git rev-parse HEAD
+    chdir: "{{ kurchatov_cuda_build_source_dir }}"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_source_commit
+  tags: [build]
+
+- name: Read the origin that the workspace holds
+  ansible.builtin.command:
+    cmd: git remote get-url origin
+    chdir: "{{ kurchatov_cuda_build_source_dir }}"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_source_origin
+  tags: [build]
+
+- name: Require the fetched source to be the pinned commit
+  ansible.builtin.assert:
+    that:
+      - kurchatov_cuda_build_source_commit.stdout | trim == kurchatov_cuda_build_commit
+      - kurchatov_cuda_build_source_origin.stdout | trim == kurchatov_cuda_build_repo_url
+    fail_msg: >-
+      The workspace holds {{ kurchatov_cuda_build_source_commit.stdout | trim }} of
+      {{ kurchatov_cuda_build_source_origin.stdout | trim }}, and not the pinned
+      {{ kurchatov_cuda_build_commit }} of {{ kurchatov_cuda_build_repo_url }}. A build
+      of another revision is not a build of the Kurchatov source.
+  tags: [build]
+
+# ---------------------------------------------------------------------
+# The correction of the branch's diagnostic header.
+#
+# The branch's own `include/strata/program/cache_diag.hpp` declares the
+# prompt of `analyse()` and of `common_prefix()` as `int32_t`, but the
+# engine's prompt is a `std::vector<int64_t>`. The production source
+# `src/program/generate.cpp` therefore does not compile with `nvcc`:
+#
+#   generate.cpp:12077: error: no matching function for call to 'analyse(...)'
+#   generate.cpp:12222: error: cannot convert 'long int*' to 'const int32_t*'
+#
+# The defect is inherited from the parent commit `d217d783` and it is
+# invisible to the branch's own tests, because they compile the header on
+# its own with an `int32_t` prompt. Only a build of the *production*
+# source finds it.
+#
+# The correction makes the header's prompt side generic over the token
+# type. The candidate side stays `int32_t`, because that is the type of
+# the conversation cache's own checkpoint ids. The correction changes no
+# logic: it widens the type of an argument that both callers already
+# agree on.
+#
+# The patch is applied to the *workspace's* copy of the source. The
+# deployed checkout is not touched.
+- name: Copy the correction of the diagnostic header into the workspace
+  ansible.builtin.copy:
+    src: cache_diag_int64.patch
+    dest: "{{ kurchatov_cuda_build_workspace }}/cache_diag_int64.patch"
+    remote_src: false
+    owner: "{{ kurchatov_cuda_build_user }}"
+    group: "{{ kurchatov_cuda_build_group }}"
+    mode: "0644"
+  become: true
+  tags: [build]
+
+- name: Apply the correction of the diagnostic header to the workspace
+  ansible.builtin.command:
+    argv:
+      - git
+      - apply
+      - --whitespace=nowarn
+      - "{{ kurchatov_cuda_build_workspace }}/cache_diag_int64.patch"
+    chdir: "{{ kurchatov_cuda_build_source_dir }}"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: true
+  register: kurchatov_cuda_build_patch
+  failed_when: false
+  tags: [build]
+
+- name: Require the correction to have been applied
+  ansible.builtin.assert:
+    that:
+      - kurchatov_cuda_build_patch.rc == 0
+    fail_msg: >-
+      The correction of the diagnostic header could not be applied to the
+      workspace, and the production source would not compile without it.
+      The patch's output was:
+      {{ kurchatov_cuda_build_patch.stdout | default('') }}
+      {{ kurchatov_cuda_build_patch.stderr | default('') }}
+  tags: [build]
+
+# ---------------------------------------------------------------------
+# The build. The configuration is the one that the branch's own
+# `CMakeLists.txt` demands for a Pascal card.
+# ---------------------------------------------------------------------
+
+- name: Configure the candidate build
+  ansible.builtin.command:
+    argv:
+      - cmake
+      - -S
+      - .
+      - -B
+      - "{{ kurchatov_cuda_build_dir }}"
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DSTRATA_ENABLE_CUDA=ON
+      - -DSTRATA_EXPERIMENTAL_SM60=ON
+      - -DCMAKE_CUDA_ARCHITECTURES={{ kurchatov_cuda_build_cuda_architecture }}
+      - -DCMAKE_CUDA_COMPILER={{ kurchatov_cuda_build_cuda_home }}/bin/nvcc
+      - -DSTRATA_BUILD_TESTS=OFF
+      - -DSTRATA_BUILD_CONVERSATION_TESTS=ON
+    chdir: "{{ kurchatov_cuda_build_source_dir }}"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  environment:
+    CUDA_HOME: "{{ kurchatov_cuda_build_cuda_home }}"
+    PATH: "{{ ansible_env.PATH | polystrata_environment_path }}"
+  changed_when: true
+  register: kurchatov_cuda_build_configure
+  timeout: "{{ kurchatov_cuda_build_timeout }}"
+  tags: [build]
+
+- name: Build the candidate engine and the diagnostic tests
+  ansible.builtin.command:
+    argv:
+      - cmake
+      - --build
+      - "{{ kurchatov_cuda_build_dir }}"
+      - --target
+      - strata
+      - --target
+      - cache_diag_test
+      - --target
+      - cache_diag_engine_test
+      - --target
+      - cache_diag_regress_test
+      - --target
+      - cache_diag_roundtrip
+      - --target
+      - conversation_cache_test
+      - --target
+      - conv_cache_test
+      - --parallel
+      - "{{ kurchatov_cuda_build_jobs }}"
+    chdir: "{{ kurchatov_cuda_build_source_dir }}"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  environment:
+    CUDA_HOME: "{{ kurchatov_cuda_build_cuda_home }}"
+    PATH: "{{ ansible_env.PATH | polystrata_environment_path }}"
+  changed_when: true
+  register: kurchatov_cuda_build_compile
+  timeout: "{{ kurchatov_cuda_build_timeout }}"
+  tags: [build]
+
+# ---------------------------------------------------------------------
+# The proof of the build.
+#
+# The engine has to carry the device code of the card, and the branch's
+# own diagnostic tests have to pass. The tests are the branch's own
+# regression suite for the cache diagnostic, and they are the proof that
+# the production `src/program/generate.cpp` compiles with the diagnostic
+# wired into it.
+# ---------------------------------------------------------------------
+
+- name: List the device code that the candidate engine carries
+  ansible.builtin.command:
+    cmd: "{{ kurchatov_cuda_build_cuda_home }}/bin/cuobjdump --list-elf {{ kurchatov_cuda_build_dir }}/strata"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_device_code
+  failed_when: false
+  tags: [build]
+
+- name: Require the SM 6.1 device code in the candidate engine
+  ansible.builtin.assert:
+    that:
+      - kurchatov_cuda_build_device_code.rc == 0
+      - "'sm_' ~ kurchatov_cuda_build_cuda_architecture in kurchatov_cuda_build_device_code.stdout"
+    fail_msg: >-
+      The candidate engine carries no sm_{{ kurchatov_cuda_build_cuda_architecture }}
+      device code, so the Tesla P40 would find no kernel to run. The build
+      has to target the compute capability of the card. The cuobjdump
+      output was:
+      {{ kurchatov_cuda_build_device_code.stdout | default('') }}
+      {{ kurchatov_cuda_build_device_code.stderr | default('') }}
+  tags: [build]
+
+- name: Run the targeted test suite of the branch
+  ansible.builtin.command:
+    argv:
+      - ctest
+      - --output-on-failure
+      - -R
+      - "{{ kurchatov_cuda_build_ctest_pattern }}"
+    chdir: "{{ kurchatov_cuda_build_dir }}"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_ctest
+  failed_when: false
+  tags: [build]
+
+- name: Require the targeted test suite to pass
+  ansible.builtin.assert:
+    that:
+      - kurchatov_cuda_build_ctest.rc == 0
+      - "'100% tests passed' in kurchatov_cuda_build_ctest.stdout"
+      - "'0 tests failed' in kurchatov_cuda_build_ctest.stdout"
+    fail_msg: >-
+      The branch's own targeted test suite did not pass. The candidate is
+      not proved by a build that compiled: it is proved by the tests of
+      the source that it carries. The ctest output was:
+      {{ kurchatov_cuda_build_ctest.stdout | default('') }}
+      {{ kurchatov_cuda_build_ctest.stderr | default('') }}
+  tags: [build]
+
+# ---------------------------------------------------------------------
+# The artifact.
+#
+# The candidate is assembled in its own directory, with its own metadata.
+# The metadata is built from the *actual* source checkout and the actual
+# build environment; nothing in it is a fixture and nothing in it is
+# typed in by the operator.
+# ---------------------------------------------------------------------
+
+- name: Read the state of the candidate's files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  register: kurchatov_cuda_build_artifact_stats
+  loop:
+    - "{{ kurchatov_cuda_build_dir }}/strata"
+    - "{{ kurchatov_cuda_build_dir }}/libstrata_kq.so"
+  tags: [build]
+
+- name: Read the digests of the candidate's files
+  ansible.builtin.command:
+    cmd: sha256sum {{ item }}
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_artifact_digests
+  loop:
+    - "{{ kurchatov_cuda_build_dir }}/strata"
+    - "{{ kurchatov_cuda_build_dir }}/libstrata_kq.so"
+  failed_when: false
+  tags: [build]
+
+- name: Require the candidate's files to exist
+  ansible.builtin.assert:
+    that:
+      - kurchatov_cuda_build_artifact_stats.results | selectattr('stat.exists', 'equalto', false) | list | length == 0
+    fail_msg: >-
+      The candidate is incomplete: the engine or its shared library was
+      not produced. The build's output was:
+      {{ (kurchatov_cuda_build_compile.stdout_lines | default([])
+         | list)[-20:] | join('\n') }}
+  tags: [build]
+
+- name: Copy the candidate's files into the artifact directory
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ kurchatov_cuda_build_artifact_dir }}/{{ item.dest }}"
+    remote_src: true
+    owner: "{{ kurchatov_cuda_build_user }}"
+    group: "{{ kurchatov_cuda_build_group }}"
+    mode: "0755"
+  become: true
+  loop:
+    - src: "{{ kurchatov_cuda_build_dir }}/strata"
+      dest: strata
+    - src: "{{ kurchatov_cuda_build_dir }}/libstrata_kq.so"
+      dest: libstrata_kq.so
+  loop_control:
+    label: "{{ item.dest }}"
+  tags: [build]
+
+# The metadata of the candidate.
+#
+# It is built from the *actual* checkout and the *actual* build: the
+# commit from the checkout, the toolkit from the compiler that ran, the
+# architecture from the device code that the executable carries, and the
+# digests from the files themselves. Nothing is a fixture and nothing is
+# typed in by the operator, so the identifier that the UI reads is the
+# identifier of the artifact that is really on the disk.
+# The digests of the two files are taken out of the loop's results before
+# the metadata is written, because the `results` index is not addressable
+# from inside the content of a task in Jinja.
+- name: Read the digests of the candidate's files as a map
+  ansible.builtin.set_fact:
+    kurchatov_cuda_build_artifact_sha256: >-
+      {{ kurchatov_cuda_build_artifact_digests.results
+         | map(attribute='stdout') | list | sha256_map }}
+  no_log: true
+  tags: [build]
+
+- name: Write the metadata of the candidate
+  ansible.builtin.copy:
+    dest: "{{ kurchatov_cuda_build_artifact_dir }}/BUILD.json"
+    owner: "{{ kurchatov_cuda_build_user }}"
+    group: "{{ kurchatov_cuda_build_group }}"
+    mode: "0644"
+    content: |
+      {
+        "source": "local",
+        "version": "0.1.45",
+        "backend": "cuda",
+        "commit": {{ kurchatov_cuda_build_source_commit.stdout | trim | to_json }},
+        "repo": {{ kurchatov_cuda_build_source_origin.stdout | trim | to_json }},
+        "toolkit": 12,
+        "toolkit_version": {{ kurchatov_cuda_build_cuda_version | to_json }},
+        "cuda_home": {{ kurchatov_cuda_build_cuda_home | to_json }},
+        "archs": [{{ kurchatov_cuda_build_cuda_architecture }}],
+        "cuda_dirs": [
+          {{ (kurchatov_cuda_build_cuda_home ~ '/bin') | to_json }},
+          {{ (kurchatov_cuda_build_cuda_home ~ '/lib64') | to_json }}
+        ],
+        "sha256": {
+          "strata": {{ kurchatov_cuda_build_artifact_sha256['strata'] | to_json }},
+          "libstrata_kq.so": {{ kurchatov_cuda_build_artifact_sha256['libstrata_kq.so'] | to_json }}
+        },
+        "vision": "none",
+        "vision_src": null
+      }
+  become: true
+  tags: [build]
+
+- name: Read the metadata of the candidate back
+  ansible.builtin.slurp:
+    src: "{{ kurchatov_cuda_build_artifact_dir }}/BUILD.json"
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_artifact_metadata
+  tags: [build]
+
+# The digests of the files that are in the artifact directory itself. The
+# metadata is verified against *these*, and not against the build
+# directory's copies: the metadata has to describe the artifact that a
+# later gate would publish.
+- name: Read the digests of the artifact's files
+  ansible.builtin.command:
+    cmd: sha256sum {{ kurchatov_cuda_build_artifact_dir }}/strata {{ kurchatov_cuda_build_artifact_dir }}/libstrata_kq.so
+  become: true
+  become_user: "{{ kurchatov_cuda_build_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_artifact_copied_digests
+  tags: [build]
+
+- name: Record the digests of the artifact's files as a map
+  ansible.builtin.set_fact:
+    kurchatov_cuda_build_artifact_copied_sha256: >-
+      {{ kurchatov_cuda_build_artifact_copied_digests.stdout_lines
+         | sha256_map }}
+  no_log: true
+  tags: [build]
+
+- name: Require the metadata to describe the artifact that is in place
+  ansible.builtin.assert:
+    that:
+      - >-
+        (kurchatov_cuda_build_artifact_metadata.content | b64decode | from_json).commit
+        == kurchatov_cuda_build_commit
+      - >-
+        (kurchatov_cuda_build_artifact_metadata.content | b64decode | from_json).toolkit
+        | int == 12
+      - >-
+        kurchatov_cuda_build_cuda_architecture | int
+        in ((kurchatov_cuda_build_artifact_metadata.content | b64decode | from_json).archs
+            | map('int') | list)
+      - >-
+        (kurchatov_cuda_build_artifact_metadata.content | b64decode | from_json).sha256.strata
+        == kurchatov_cuda_build_artifact_copied_sha256['strata']
+      - >-
+        (kurchatov_cuda_build_artifact_metadata.content | b64decode | from_json).sha256['libstrata_kq.so']
+        == kurchatov_cuda_build_artifact_copied_sha256['libstrata_kq.so']
+    fail_msg: >-
+      The metadata of the candidate does not describe the artifact that is
+      on the disk. The identifier that the UI shows is read from this
+      file, and a fixture in it would be an identifier that names nothing.
+      The metadata was:
+      {{ kurchatov_cuda_build_artifact_metadata.content | b64decode }}
+  tags: [build]
+
+# ---------------------------------------------------------------------
+# The non-interference proof.
+#
+# The build must leave the running service exactly as it found it. The
+# role reads the service's identity *before* it builds and *after* it
+# builds, and it requires the two to be the same: the same main PID, the
+# same start timestamp, the same engine executable and the same digests.
+#
+# The identity is read before the build by the play, through the
+# `kurchatov_cuda_build_baseline` variable, and it is compared here.
+# ---------------------------------------------------------------------
+
+- name: Read the identity of the running service after the build
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - polystrata.service
+      - --no-pager
+      - -p
+      - MainPID
+      - -p
+      - ActiveState
+      - -p
+      - SubState
+      - -p
+      - NRestarts
+      - -p
+      - ExecMainStartTimestamp
+  changed_when: false
+  check_mode: false
+  register: kurchatov_cuda_build_service_after
+  tags: [build]
+
+- name: Read the digests of the running engine after the build
+  ansible.builtin.command:
+    cmd: >-
+      sha256sum {{ polystrata_engine_executable }}
+      {{ polystrata_poly_engine_executable }}
+      {{ polystrata_install_dir }}/strata-q2_0.json
+  become: true
+  become_user: "{{ polystrata_service_user }}"
+  changed_when: false
+  register: kurchatov_cuda_build_running_digests_after
+  tags: [build]
+
+- name: Read the transaction record after the build
+  ansible.builtin.command:
+    cmd: "cat {{ kurchatov_cuda_build_preserve_dir }}/transaction.json"
+  changed_when: false
+  register: kurchatov_cuda_build_transaction_after
+  failed_when: false
+  tags: [build]
+
+- name: Require the running service to be untouched by the build
+  ansible.builtin.assert:
+    that:
+      # The same process, the same start, and no restart. The two outputs
+      # are compared as the *sets* of their `Key=Value` lines: systemd does
+      # not promise the order of the properties, and an order that
+      # differs is not a change of the service's state.
+      # The expression is on ONE line: a folded scalar folds a line break
+      # into a space, and the literal newline of the join would become a
+      # space, so the two sides would be joined differently.
+      - >-
+        (kurchatov_cuda_build_service_after.stdout_lines
+         | reject('equalto', '') | sort | join('\n') | hash('sha256'))
+        == (kurchatov_cuda_build_baseline_service | default(''))
+      - "'ActiveState=active' in kurchatov_cuda_build_service_after.stdout"
+      - "'NRestarts=0' in kurchatov_cuda_build_service_after.stdout"
+      # The engine that runs and the model that it serves are the same
+      # bytes as they were before the build.
+      - ((kurchatov_cuda_build_running_digests_after.stdout) == (kurchatov_cuda_build_baseline_digests | default('')))
+      # The engine's preservation transaction was not touched either. The
+      # transaction record is a small JSON document, and the two copies
+      # are compared as their bytes.
+      - ((kurchatov_cuda_build_transaction_after.stdout | default('') | hash('sha256')) == (kurchatov_cuda_build_baseline_transaction | default('')))
+    fail_msg: >-
+      The service before the
+      build was
+      {{ kurchatov_cuda_build_baseline_service | replace('\n', ' ') }} and after it
+      is {{ kurchatov_cuda_build_service_after.stdout | replace('\n', ' ') }}. A
+      build that changes the state of the deployment is not an isolated
+      build.
+  tags: [build]

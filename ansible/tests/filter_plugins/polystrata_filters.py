@@ -896,17 +896,47 @@ def json_object(text: str) -> dict[str, Any]:
     return value
 
 
+def sha256_map(lines: Any) -> dict[str, str]:
+    """Map the base name of each file to its SHA-256, from `sha256sum` output.
+
+    The output of `sha256sum` is one line per file, of the form
+    ``<digest>  <path>``. The map is keyed by the **base name** of the
+    path, because that is the name that the deployment's metadata uses
+    for the artifact's files.
+
+    A line that does not carry a digest is skipped: it is not a file's
+    digest, and a digest that is not there must not become a fixture.
+    """
+    if not lines:
+        return {}
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    digests: dict[str, str] = {}
+    for line in lines:
+        match = re.match(r"^([0-9a-f]{64})\s+(.*)$", str(line).strip())
+        if not match:
+            continue
+        digest, path = match.group(1), match.group(2)
+        digests[os.path.basename(path)] = digest
+    return digests
+
+
 def environment_key_names(environ: Any) -> list[str]:
-    """Return the *names* of the environment variables, never their values.
+    """Return the names of the environment variables that are *set*.
 
-    The input is the raw content of ``/proc/<pid>/environ``, whose entries
-    are NUL-separated and of the form ``NAME=VALUE``. A secret-bearing
-    variable is a name like any other, and the survey has to be able to
-    report that the variable is set without reading what it carries, so
-    the value is cut off before anything is returned.
+    The input is either the raw content of ``/proc/<pid>/environ``, whose
+    entries are NUL-separated and of the form ``NAME=VALUE``, or the
+    output of the guest-side helper, whose lines are of the form
+    ``NAME=present`` and ``NAME=absent``.
 
-    The name is taken up to the first ``=``. An entry without a ``=`` is
-    not a variable and is dropped.
+    Only the names of the variables that are actually set are returned, so
+    that the caller can tell a set variable from an absent one. The
+    *value* of a variable is never returned: in the first form it is cut
+    off at the first ``=``, and in the second form there is none.
+
+    A name whose state is ``absent`` is dropped, because the question the
+    caller asks is "which of these keys are set", and an absent key is not
+    one of them.
     """
     if environ is None:
         return []
@@ -918,9 +948,18 @@ def environment_key_names(environ: Any) -> list[str]:
         text = "\n".join(str(part) for part in environ)
     names: list[str] = []
     for entry in text.replace("\x00", "\n").split("\n"):
-        name, separator, _value = entry.partition("=")
-        if separator and name:
+        name, separator, value = entry.partition("=")
+        if not separator or not name:
+            continue
+        # The helper's own form carries the state in the value. The raw
+        # form carries the value of the variable, and the two are told
+        # apart by the state that only the helper ever writes.
+        if value == "absent":
+            continue
+        if value == "present":
             names.append(name)
+            continue
+        names.append(name)
     return names
 
 
@@ -1401,6 +1440,7 @@ class FilterModule:
             "evidence_change_required": evidence_change_required,
             "split_evidence": split_evidence,
             "json_object": json_object,
+            "sha256_map": sha256_map,
             "environment_key_names": environment_key_names,
             "environment_key_presence": environment_key_presence,
             "polystrata_environment_path": environment_path,

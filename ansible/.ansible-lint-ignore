@@ -45,6 +45,21 @@ roles/p40_host_survey/tasks/main.yml command-instead-of-module skip
 # package cannot defeat — and the `systemd` module does not expose the
 # effective `LoadState` of a unit without changing it.
 roles/flow_collector_nfdump/tasks/main.yml command-instead-of-module skip
+# The effective properties of the PolyStrata unit are read with
+# `systemctl show`, because the isolated build has to prove that the
+# running service is untouched before and after the build, and the
+# `systemd` module manages a service instead of reporting the effective
+# state of one.
+roles/kurchatov_cuda_build/tasks/main.yml command-instead-of-module skip
+# The identity of the running service is read with `systemctl show` before
+# the build, for the same reason as above: the non-interference proof
+# compares the effective state of the unit.
+playbooks/kurchatov_cuda_build.yml command-instead-of-module skip
+# The origin of the fetched workspace is read with `git remote get-url`,
+# because the build has to prove that the workspace holds the pinned
+# commit of the pinned repository, and the `git` module does not report
+# the remote of a checkout that it did not create.
+roles/kurchatov_cuda_build/tasks/main.yml command-instead-of-module skip
 # The decrypted API key is published into the variable that the group scope
 # declares, `polystrata_api_key`. That name is the contract between the
 # role that decrypts the secret and the role that installs the credential

@@ -1947,6 +1947,7 @@ class FilterCallSyntaxTests(unittest.TestCase):
         "model_storage_state",
         "environment_key_names",
         "environment_key_presence",
+        "sha256_map",
     )
 
     def _yaml_sources(self) -> list[tuple[Path, str]]:
@@ -9202,6 +9203,34 @@ class EnvironmentKeyTests(unittest.TestCase):
         self.assertEqual(filters.environment_key_names(""), [])
         self.assertEqual(filters.environment_key_names(None), [])
 
+    def test_an_absent_key_is_not_a_set_key(self) -> None:
+        """The helper's output distinguishes a set key from an absent one.
+
+        The helper prints one line per allowlisted key, and the line of an
+        absent key says so. The filter has to keep that distinction: a
+        key that the helper reported as absent is not a set key, and
+        reporting it as one would turn "the diagnostic is off" into "the
+        diagnostic is on".
+        """
+        output = (
+            "STRATA_API_KEY=present\n"
+            "STRATA_CACHE_DIAG=absent\n"
+            "STRATA_ROUTE_TAIL_SKIP=present"
+        )
+        names = filters.environment_key_names(output)
+        self.assertEqual(names, ["STRATA_API_KEY", "STRATA_ROUTE_TAIL_SKIP"])
+        self.assertEqual(
+            filters.environment_key_presence(
+                ["STRATA_API_KEY", "STRATA_CACHE_DIAG", "STRATA_ROUTE_TAIL_SKIP"],
+                names,
+            ),
+            [
+                ["STRATA_API_KEY", "present"],
+                ["STRATA_CACHE_DIAG", "absent"],
+                ["STRATA_ROUTE_TAIL_SKIP", "present"],
+            ],
+        )
+
     def test_the_presence_is_reported_for_the_wanted_keys(self) -> None:
         present = ["STRATA_API_KEY", "STRATA_ROUTE_TAIL_SKIP"]
         self.assertEqual(
@@ -9226,6 +9255,76 @@ class EnvironmentKeyTests(unittest.TestCase):
         self.assertEqual(
             filters.environment_key_presence(["A"], []),
             [["A", "absent"]],
+        )
+
+
+class Sha256MapTests(unittest.TestCase):
+    """The `sha256_map` filter turns `sha256sum` output into a map.
+
+    The filter exists so that a build's artifact metadata can carry the
+    digest of the file that is *really* on the disk, taken out of the
+    `sha256sum` output instead of being typed in by the operator. The map
+    is keyed by the base name of the path, because that is the name that
+    the metadata uses for the artifact's files.
+    """
+
+    def test_the_digest_of_each_file_is_mapped_to_its_base_name(self) -> None:
+        output = (
+            "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+            "  /opt/.kurchatov-build/artifact/strata\n"
+            "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+            "  /opt/.kurchatov-build/artifact/libstrata_kq.so\n"
+        )
+        self.assertEqual(
+            filters.sha256_map(output),
+            {
+                "strata": (
+                    "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+                ),
+                "libstrata_kq.so": (
+                    "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+                ),
+            },
+        )
+
+    def test_a_line_without_a_digest_is_not_a_fixture(self) -> None:
+        """A line that carries no digest is not a file's digest.
+
+        A digest that is not there must not become a fixture, and a line
+        that `sha256sum` did not produce (an error message, an empty line)
+        must not become one either.
+        """
+        output = (
+            "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+            "  /opt/.kurchatov-build/artifact/strata\n"
+            "sha256sum: /opt/.kurchatov-build/artifact/missing: No such file\n"
+            "\n"
+        )
+        self.assertEqual(
+            filters.sha256_map(output),
+            {
+                "strata": (
+                    "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e"
+                ),
+            },
+        )
+
+    def test_an_empty_output_yields_no_map(self) -> None:
+        self.assertEqual(filters.sha256_map(""), {})
+        self.assertEqual(filters.sha256_map(None), {})
+
+    def test_a_list_of_lines_is_accepted(self) -> None:
+        output = [
+            "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+            "  /opt/.kurchatov-build/artifact/strata",
+        ]
+        self.assertEqual(
+            filters.sha256_map(output),
+            {
+                "strata": (
+                    "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1"
+                ),
+            },
         )
 
 
@@ -9331,6 +9430,116 @@ class P40HostSurveyTests(unittest.TestCase):
         text = self.SURVEY_TASKS.read_text(encoding="utf-8")
         self.assertIn("environment_key_names", text)
         self.assertIn("environment_key_presence", text)
+
+    def test_the_survey_never_registers_the_raw_environment_of_a_process(
+        self,
+    ) -> None:
+        """The raw `/proc/<pid>/environ` may never be a task's output.
+
+        Reading that file returns the *whole* environment of the process,
+        the value of the API key included. The value has to stay on the
+        guest: the survey installs a helper that reads the file there and
+        prints only the presence of the allowlisted keys.
+
+        The check is on the task's own command, because a command that
+        merely *mentions* the file in a comment is harmless and the
+        repository documents the defect in prose.
+        """
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^- name: ", text)[1:]
+        self.assertTrue(blocks)
+        for block in blocks:
+            # The command of the task, without its comments.
+            body = "\n".join(
+                line for line in block.splitlines()
+                if not line.lstrip().startswith("#")
+            )
+            # The driver version is a public string of the kernel module
+            # and it carries no secret; the *environment* of a process is
+            # the one that does.
+            self.assertNotIn(
+                "/environ", body,
+                "a task reads the environment of a process directly",
+            )
+
+    def test_the_survey_does_not_serialize_a_raw_environment(self) -> None:
+        """No task may register the environment of a process as it is."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        for forbidden in (
+            "p40_host_survey_engine_environ",
+            "p40_host_survey_server_environ",
+        ):
+            self.assertNotIn(forbidden, text, forbidden)
+
+    def test_the_survey_filters_the_environment_on_the_guest(self) -> None:
+        """The helper that reads the environment runs on the guest.
+
+        The helper is embedded in the command and piped to the interpreter
+        on the guest, so that the survey writes nothing to the guest and
+        the value of a key never crosses the boundary.
+        """
+        helper = self.SURVEY_ROLE / "files" / "env_key_presence.py"
+        self.assertTrue(helper.is_file())
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        self.assertIn("p40_host_survey_env_helper_source", text)
+        # The helper's source is read from the role's own copy of the
+        # file, so that the survey writes nothing to the guest.
+        defaults = (self.SURVEY_ROLE / "defaults" / "main.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("env_key_presence.py", defaults)
+        # The helper is the only thing that reads the file, and it reads
+        # it inside the guest.
+        source = helper.read_text(encoding="utf-8")
+        self.assertIn("/proc/{pid}/environ", source)
+        # The helper names no key: the allowlist is the caller's.
+        self.assertNotIn("STRATA_API_KEY", source)
+
+    def test_the_survey_installs_nothing_on_the_guest(self) -> None:
+        """The survey writes nothing to the guest.
+
+        The helper is piped to the interpreter instead of being copied
+        into the installation directory, so that the role has no write at
+        all on the guest.
+        """
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^- name: ", text)[1:]
+        for block in blocks:
+            if "ansible.builtin.copy:" in block:
+                self.assertIn("delegate_to: localhost", block)
+            if "ansible.builtin.file:" in block:
+                self.assertIn("delegate_to: localhost", block)
+            if "ansible.builtin.shell:" in block:
+                # The only shell commands are the two that read the
+                # environment's presence, and they are read-only.
+                self.assertIn("<<'P40_ENV_KEY_PRESENCE_EOF'", block)
+
+    def test_the_survey_reads_only_the_two_service_processes(self) -> None:
+        """The process listing is scoped to the PIDs of the service."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        self.assertIn(
+            "ps -o pid=,ppid=,user=,etime=,rss=,args= -p",
+            text,
+        )
+        # The whole process table is not read.
+        self.assertNotIn("--forest", text)
+
+    def test_the_survey_evidence_is_private_to_its_owner(self) -> None:
+        """The raw evidence on the control host is mode 0600."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        self.assertIn('mode: "0600"', text)
+        self.assertNotIn('mode: "0644"', text)
+
+    def test_the_survey_sanitizes_the_run_configuration(self) -> None:
+        """The `env` block of the run configuration is reduced to names."""
+        text = self.SURVEY_TASKS.read_text(encoding="utf-8")
+        self.assertIn("p40_host_survey_sanitized_run_config", text)
+        # The sanitized configuration is what is written, and not the raw
+        # one.
+        self.assertIn(
+            '"run_config": {{ p40_host_survey_sanitized_run_config | to_json }}',
+            text,
+        )
 
 
 if __name__ == "__main__":
