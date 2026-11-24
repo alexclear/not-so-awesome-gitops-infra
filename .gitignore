@@ -1,0 +1,7 @@
+# The raw observations of a run. They are the run's output, not source.
+# The evidence that is committed is the operation report under
+# `docs/operations/`; the raw records stay here, with their SHA-256
+# sums, for the reader who wants to recompute a figure.
+.evidence/
+__pycache__/
+*.py[cod]

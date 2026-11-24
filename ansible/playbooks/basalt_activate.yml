@@ -1,0 +1,23 @@
+---
+# The explicit activation of the Basalt inference service.
+#
+# The play is deliberately separate from the installation, and it carries a
+# guard: the activation task file refuses to run unless `basalt_activate`
+# is true, and the play sets it.
+#
+# The play starts the service and waits for it to answer. It does **not**
+# stop any other inference engine: an operator who needs the GPU for
+# Basalt stops the incumbent deliberately, outside this play.
+- name: Activate the Basalt inference service
+  hosts: basalt_hosts
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    basalt_activate: true
+  tasks:
+    - name: Activate the Basalt service
+      ansible.builtin.include_role:
+        name: basalt
+        tasks_from: activate

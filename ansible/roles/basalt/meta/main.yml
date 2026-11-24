@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: basalt
+  author: Alex Chistyakov
+  description: >-
+    Install the Basalt inference engine, pinned to one upstream release,
+    and prepare its native model pack. The role does not start the
+    service; the activation is a separate, explicit step.
+  license: MIT
+  min_ansible_version: "2.15"
+  galaxy_tags:
+    - inference
+    - basalt
+    - qwen
+dependencies: []

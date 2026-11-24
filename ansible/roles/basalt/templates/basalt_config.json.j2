@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "{{ basalt_model_pack }}",
+      "alias": "{{ basalt_model_alias }}",
+      "gpu": "{{ basalt_gpu }}"{% if basalt_gpu_mode %},
+      "gpu-mode": "{{ basalt_gpu_mode }}"{% endif %},
+      "parallel": {{ basalt_parallel }}
+    }
+  ],
+  "engine": {
+    "max-context": {{ basalt_max_context }},
+    "kv": "{{ basalt_kv }}",
+    "resident-experts": {{ basalt_resident_experts | lower }},
+    "mmap-experts": {{ basalt_mmap_experts | lower }},
+    "expert-cache": "{{ basalt_expert_cache }}",
+    "ram-reserve-mib": {{ basalt_ram_reserve_mib }},
+    "vram-reserve-mib": {{ basalt_vram_reserve_mib }},
+    "prefill": "{{ basalt_prefill }}",
+    "spec": {{ basalt_spec }}{% if basalt_ple_io | length > 0 %},
+    "ple-io": "{{ basalt_ple_io }}"{% endif %}
+  },
+  "server": {
+    "host": "{{ basalt_bind_host }}",
+    "port": {{ basalt_port }}
+  }
+}
