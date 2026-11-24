@@ -1,0 +1,178 @@
+---
+# The defaults of the initial inventory of the homelab.
+#
+# The role creates the **minimal** inventory of the laboratory through the
+# API of NetBox. Every object is created from a **verified** fact, and
+# every object is looked up before it is created.
+#
+# The role never invents data: a rack that nobody measured, a serial
+# number that nobody read, a VLAN that nobody declared and a tenant that
+# nobody owns are all absent from the inventory.
+
+# The base URL of the application, as the collector reaches it over the
+# loopback publication.
+flow_netbox_inventory_base_url: http://127.0.0.1:18082
+
+# The number of the objects that the role creates at most. The role
+# refuses to create more than this, so that a mistake in the declaration
+# of the inventory cannot flood the application.
+flow_netbox_inventory_maximum_objects: 32
+
+# The site of the homelab.
+flow_netbox_inventory_site:
+  name: spb-nix-homelab
+  slug: spb-nix-homelab
+  description: "Homelab of SPbNIX"
+  status: active
+
+# The cluster of the homelab.
+#
+# The type `proxmox` is the type of the upstream NetBox that describes a
+# Proxmox VE cluster. The cluster exists because the Proxmox host `pve`
+# runs it, and the role proves that before it creates the object.
+flow_netbox_inventory_cluster:
+  name: pve
+  # The **slug** of the type of the hypervisor. The type is an object of
+  # the application, and a fresh installation carries no type at all.
+  type: proxmox
+  type_name: "Proxmox VE"
+  type_description: "Type of the clusters that run Proxmox VE"
+  description: "Proxmox VE cluster of the homelab"
+  status: active
+
+# The physical device of the homelab: the Proxmox hypervisor.
+#
+# The device type `hypervisor` is the type of the upstream NetBox that
+# describes a hypervisor. The device carries **no** serial number and
+# **no** rack: nobody read them, and the inventory does not invent them.
+flow_netbox_inventory_device:
+  name: pve
+  # The **model** of the type of the device. The type is an object of the
+  # application, and a fresh installation carries no type at all.
+  device_type: hypervisor
+  role: "Hypervisor of the homelab"
+  role_slug: hypervisor
+  role_color: "9e9e9e"
+  status: active
+  # The manufacturer of the device. It is an object of the application,
+  # and a fresh installation carries no manufacturer at all.
+  manufacturer: Proxmox
+  manufacturer_slug: proxmox
+
+# The virtual machines of the laboratory.
+#
+# Both guests are declared by the OpenTofu state of the repository, and
+# the role verifies the address of each of them against the fact that the
+# live guest reports before it creates the object.
+#
+# The model of NetBox 4.7 represents a virtual machine as a **device**
+# whose type is `virtual machine`, and the role therefore uses the
+# endpoint of the devices. The view of the virtualization application
+# shows the same objects.
+flow_netbox_inventory_declared_machines:
+  - name: ubuntu-inference-01
+    cluster: pve
+    role: "Server"
+    role_slug: server
+    address: 192.168.50.239
+    description: "PolyStrata inference guest (OpenTofu VM 200)"
+    vcpus: 8
+    memory_mib: 49152
+  - name: ubuntu-flow-collector-01
+    cluster: pve
+    role: "Server"
+    role_slug: server
+    address: 192.168.50.69
+    description: "NetFlow laboratory collector (OpenTofu VM 201)"
+    vcpus: 6
+    memory_mib: 16384
+
+# The type of the virtual machines.
+#
+# The type is an object of the application, and a fresh installation
+# carries no type at all. The type is therefore created before the
+# machines that refer to it.
+flow_netbox_inventory_virtual_machine_type:
+  model: virtual machine
+  slug: virtual-machine
+  description: "A guest of Proxmox VE"
+
+# The role of the virtual machines.
+#
+# The role of a virtual machine has to carry the flag `vm_role`, and the
+# role of the hypervisor does not. The role is therefore declared apart
+# from the role of the hypervisor.
+flow_netbox_inventory_virtual_machine_role:
+  name: "Server"
+  slug: server
+  color: "2196f3"
+  description: "A guest of the laboratory"
+
+# The management prefix of the homelab.
+#
+# The prefix is the network that carries the addresses of the management
+# path of every host of the laboratory. It is the only prefix that the
+# role creates in the initial inventory: the other networks of the
+# homelab were not verified.
+flow_netbox_inventory_management_prefix:
+  prefix: 192.168.50.0/24
+  description: "Management network of the homelab"
+  role: management
+  status: active
+
+# The address that the collector carries.
+#
+# The role reads the address of the collector from the **live guest**
+# before it writes it into the inventory, and the value below is the
+# address that the guest is expected to carry.
+flow_netbox_inventory_collector_expected_address: 192.168.50.69
+
+# The role of the management network. NetBox carries the roles as objects,
+# and the role of the prefix is one of them.
+flow_netbox_inventory_management_role:
+  name: management
+  slug: management
+  description: "Management network of the homelab"
+
+# --- The prefix of the provenance of the enrichment -------------------------------
+#
+# The prefix of the provenance exists **only** in NetBox. The static
+# configuration of the outlet of Akvorado carries the management network
+# and nothing else, and the prefix of the provenance is therefore the
+# only object whose name and whose role can only come from the remote
+# source. The qualification of the integration observes the rows of
+# ClickHouse that carry that name, and it therefore proves that the
+# enrichment really came from NetBox.
+#
+# The **description** of the prefix is the name that the outlet sees.
+# The transformation of the source of Akvorado reads the name of a
+# prefix from its description:
+#
+#   name: (.description // .prefix)
+#
+# The description of the prefix is therefore the **name** that the rows
+# of ClickHouse carry, and it has to be the name that the qualification
+# of the integration expects. The two are declared apart on purpose: a
+# name that the declaration does not carry would never appear in the
+# rows, and the qualification would wait for a row that can never come.
+#
+# The prefix is a **documentation** range of the laboratory: it is
+# declared, it is never routed, and it is the evidence of the provenance
+# of the enrichment. The range is the one of the documentation of
+# RFC 5737, and it is therefore never a real network of the laboratory.
+flow_netbox_inventory_provenance_prefix:
+  prefix: 198.51.100.0/24
+  description: netbox-provenance
+  status: active
+
+# The role of the prefix of the provenance. The role is an object of the
+# application, and it is created before the prefix that refers to it.
+flow_netbox_inventory_provenance_role:
+  name: provenance
+  slug: provenance
+  description: "Prefix that only the remote source of the networks carries"
+
+# The container of the management prefix. The prefix is not scoped to a
+# site in the initial inventory: it is a network of the homelab, and it
+# reaches every host of the laboratory, including the guests that are not
+# a part of the inventory yet.

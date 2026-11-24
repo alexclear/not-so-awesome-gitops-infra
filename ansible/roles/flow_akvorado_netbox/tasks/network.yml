@@ -1,0 +1,290 @@
+---
+# The dedicated Docker network of the integration.
+#
+# The network is shared by **exactly two** containers: the web interface
+# of NetBox and the outlet of Akvorado. The PostgreSQL cluster, the
+# Valkey instances and the administrative socket of Docker are **not** on
+# that network, so that a compromise of the outlet of Akvorado does not
+# give an attacker the database of NetBox.
+
+- name: Read the Docker networks of the collector
+  ansible.builtin.command:
+    cmd: docker network ls --format '{{ '{{' }}.Name{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_networks
+  tags: [netbox]
+
+- name: Create the dedicated network of the integration
+  ansible.builtin.command:
+    cmd: >-
+      docker network create --driver bridge
+      --opt com.docker.network.bridge.name={{ flow_akvorado_netbox_bridge_name }}
+      {{ flow_akvorado_netbox_network }}
+  changed_when: true
+  when: flow_akvorado_netbox_network not in flow_akvorado_netbox_networks.stdout_lines
+  tags: [netbox]
+
+# --- The declaration of the attachment -----------------------------------------
+#
+# The Compose override of the analytics path declares the dedicated
+# network on the outlet, and the Compose file of NetBox declares it on
+# the web interface. Both declarations are `external`: the network is
+# created here, and neither of the two projects owns its lifecycle.
+#
+# A **manual** attachment is a property of the running container, and it
+# is lost as soon as the Compose project recreates the container. The
+# project of the analytics path recreates the outlet on every change of
+# its configuration, and the source of the networks would then never
+# reach the API of NetBox again.
+#
+# The role renders the override of the analytics path from the template
+# of the role that owns the project, and it renders the Compose file of
+# NetBox from the template of the role that owns that project. The
+# templates and the variables of the two roles are the authority on the
+# declaration, and the role of the integration never redeclares a
+# service of a project that it does not own.
+- name: Render the Compose override of the analytics path
+  ansible.builtin.template:
+    src: "{{ flow_akvorado_netbox_collector_compose_template }}"
+    dest: "{{ flow_akvorado_netbox_compose_root }}/docker-compose-lab.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: flow_akvorado_netbox_compose_render
+  vars:
+    # The name of the dedicated network of the integration. The variable
+    # belongs to the role of the analytics path, and the role of the
+    # integration declares the value that it owns.
+    flow_collector_akvorado_netbox_integration_network: >-
+      {{ flow_akvorado_netbox_network }}
+  # The restart of the analytics path is **explicit** below and it is
+  # bound to the change of this render. The handler would restart the
+  # project a second time, and the collection would be interrupted for
+  # nothing.
+  tags: [netbox]
+
+- name: Render the Compose file of NetBox
+  ansible.builtin.template:
+    src: "{{ flow_akvorado_netbox_stack_compose_template }}"
+    dest: "{{ flow_netbox_stack_deploy_root }}/docker-compose-lab.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: flow_akvorado_netbox_stack_render
+  vars:
+    # The name of the dedicated network of the integration. The variable
+    # belongs to the role of the stack of NetBox, and the role of the
+    # integration declares the value that it owns.
+    flow_netbox_stack_integration_network_name: >-
+      {{ flow_akvorado_netbox_network }}
+  notify: Restart the stack of NetBox
+  tags: [netbox]
+
+# The two projects have to be restarted for the attachment to take
+# effect. The restarts happen **through the lifecycle units** of the two
+# projects, and the role waits for the containers of the two projects to
+# be healthy before it observes the result.
+# The two projects are restarted **only** when their declaration
+# changed. A restart of the unit of the analytics path replaces every
+# container of the project, and a rerun of the integration that did not
+# change anything must therefore not interrupt the collection.
+- name: Restart the stack of NetBox through its lifecycle unit
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_stack_unit_name }}"
+    state: restarted
+  when: flow_akvorado_netbox_stack_changed | default(false) | bool
+  tags: [netbox]
+
+- name: Restart the analytics path through its lifecycle unit
+  ansible.builtin.systemd:
+    name: "{{ flow_akvorado_netbox_lifecycle_unit_name }}"
+    state: restarted
+  when: flow_akvorado_netbox_outlet_changed | default(false) | bool
+  tags: [netbox]
+
+# The two projects start **sequentially**: the Compose project waits for
+# the health check of every dependency before it starts the next
+# container, and the startup therefore takes a minute. The role waits
+# for the containers to be **healthy**, and not only for them to exist:
+# a container that is starting is not a container that serves.
+- name: Wait for the containers of the analytics path to be healthy
+  ansible.builtin.command:
+    cmd: >-
+      docker ps --filter label=com.docker.compose.project=akvorado
+      --format '{{ '{{' }}.Names{{ '}}' }}|{{ '{{' }}.Status{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_health_network
+  until: >-
+    flow_akvorado_netbox_health_network.stdout_lines
+    | select('search', 'health: starting') | list | length == 0
+  retries: 120
+  delay: 5
+  tags: [netbox]
+
+- name: Wait for the containers of NetBox to be healthy
+  ansible.builtin.command:
+    cmd: >-
+      docker ps --filter label=com.docker.compose.project=netbox
+      --format '{{ '{{' }}.Names{{ '}}' }}|{{ '{{' }}.Status{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_health_stack
+  until: >-
+    flow_akvorado_netbox_health_stack.stdout_lines
+    | select('search', 'health: starting') | list | length == 0
+  retries: 120
+  delay: 5
+  tags: [netbox]
+
+# The renders report whether the declaration changed. The restarts of
+# the two projects are therefore bound to the change of the declaration,
+# and a rerun of the integration interrupts nothing.
+- name: Record the outcome of the renders
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_stack_changed: >-
+      {{ flow_akvorado_netbox_stack_render.changed | default(false) }}
+    flow_akvorado_netbox_outlet_changed: >-
+      {{ flow_akvorado_netbox_compose_render.changed | default(false) }}
+  changed_when: false
+  tags: [netbox]
+
+# --- The attachment of the two containers --------------------------------------
+#
+# The attachment of the container of NetBox and the recreation of the
+# outlet are the two points in which the containers of the project are
+# touched. The role records the identities of the containers **before**
+# the change, so that the report can state exactly which container was
+# replaced and which was not.
+#
+# The attachment is declared in the **Compose files** of the two projects
+# and it is not applied by hand.
+#
+# A manual attachment is a property of the **running** container, and it
+# is lost as soon as the Compose project recreates the container. The
+# project of the analytics path recreates the outlet on every change of
+# its configuration, and the source of the networks would then never
+# reach the API of NetBox again. The role therefore re-renders the
+# Compose override of the analytics path and the Compose file of NetBox,
+# and it lets the lifecycle units of the two projects apply the
+# attachment.
+- name: Record the identities of the containers before the change
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_akvorado_netbox_outlet_container }}"
+    - netbox-netbox-1
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_containers_before
+  tags: [netbox]
+
+# --- The isolation of the network ------------------------------------------------
+#
+# The role proves that the network carries **only** the two containers of
+# the integration. A third container on that network would be a container
+# that can reach the database of NetBox through the web interface, and
+# the deployment refuses to continue.
+# The members are read with the template of the range of the daemon of
+# Docker. The value of the field `Containers` is a **map** whose keys
+# are the identifiers of the containers, and the rendering of that map is
+# not a format that a filter of Ansible can read reliably.
+- name: Read the members of the dedicated network
+  ansible.builtin.command:
+    cmd: >-
+      docker network inspect {{ flow_akvorado_netbox_network }}
+      --format '{{ '{{' }}range .Containers{{ '}}' }}{{ '{{' }}.Name{{ '}}' }}{{ '{{' }}println{{ '}}' }}{{ '{{' }}end{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_members
+  tags: [netbox]
+
+- name: Assert that the dedicated network carries exactly two containers
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_member_names | length == 2
+      - "'netbox-netbox-1' in flow_akvorado_netbox_member_names"
+      - flow_akvorado_netbox_outlet_container in flow_akvorado_netbox_member_names
+      - flow_akvorado_netbox_forbidden_members | length == 0
+    fail_msg: >-
+      The dedicated network of the integration does not carry exactly the
+      two containers that it has to carry. The members:
+      {{ flow_akvorado_netbox_member_names | default([]) | join(', ') }}. The
+      containers of the data services of NetBox must never be reachable
+      from the outlet of Akvorado.
+  vars:
+    # The names of the containers of the network.
+    #
+    # The separator of the filter `split` is written through the variable
+    # of the environment: a folded block of YAML carries the escape of a
+    # backslash as **two** characters, and the separator would then be
+    # the two characters and not the line break.
+    flow_akvorado_netbox_newline: "\n"
+    flow_akvorado_netbox_member_names: >-
+      {{ flow_akvorado_netbox_members.stdout | default('')
+         | split(flow_akvorado_netbox_newline)
+         | map('trim') | reject('equalto', '') | list }}
+    # The containers of the data services of NetBox, which must never be
+    # on the network of the integration.
+    flow_akvorado_netbox_forbidden_members: >-
+      {{ flow_akvorado_netbox_member_names | default([])
+         | select('search', 'postgres|redis') | list }}
+  tags: [netbox]
+
+# --- The reachability of the service ---------------------------------------------
+#
+# The name of the service has to resolve **inside** the dedicated
+# network, from the outlet of Akvorado.
+#
+# The container of the outlet of the release is a **distroless** image:
+# it carries no shell and no HTTP client, and a delegation to it would
+# try to open an SSH connection to it. The role therefore proves the
+# reach of the API with a **disposable probe** container that is
+# attached to the dedicated network and to **nothing else**. The probe
+# carries a client of HTTP, it asks the API of NetBox by the **name** of
+# the service, and it is removed again at once.
+#
+# The probe is not a member of the network at the moment of the
+# assertion of the membership, and the role therefore reads the
+# membership of the network **before** the probe is started.
+- name: Run the disposable probe on the dedicated network
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --name
+      - "{{ flow_akvorado_netbox_probe_name }}"
+      - --network
+      - "{{ flow_akvorado_netbox_network }}"
+      - "{{ flow_akvorado_netbox_probe_image }}"
+      - /bin/sh
+      - -c
+      - >-
+        wget --quiet --output-document - --tries=3 --timeout=10
+        --header "Authorization: Bearer {{ flow_netbox_security_integration_token }}"
+        --header "Accept: application/json"
+        "{{ flow_akvorado_netbox_url }}"
+  changed_when: true
+  failed_when: false
+  register: flow_akvorado_netbox_probe
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the dedicated network reaches the API of NetBox
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_probe.rc == 0
+      - "'results' in flow_akvorado_netbox_probe.stdout"
+    fail_msg: >-
+      The dedicated network does not reach the API of NetBox. The URL
+      {{ flow_akvorado_netbox_url }} has to resolve inside the network
+      {{ flow_akvorado_netbox_network }}. The answer of the probe:
+      {{ flow_akvorado_netbox_probe.stdout | default('') | truncate(400) }}
+      {{ flow_akvorado_netbox_probe.stderr | default('') | truncate(400) }}.
+    quiet: true
+  no_log: true
+  tags: [netbox]

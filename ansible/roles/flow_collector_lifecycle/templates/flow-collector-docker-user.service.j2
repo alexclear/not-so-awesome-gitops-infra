@@ -1,0 +1,86 @@
+[Unit]
+Description=Restriction of the published ports of the NetFlow laboratory collector
+Documentation=file:///usr/local/share/doc/netflow-lab-05/console-access.md
+# The chain `DOCKER-USER` of Docker is **rebuilt** by the Docker daemon
+# every time it starts, and the rules that restrict the published ports are
+# therefore restored **after** the daemon.
+#
+# The unit is ordered after `docker.service` and it is wanted by it, so
+# that the rules are in place before any container of the laboratory is
+# started.
+#
+# ACT-NETFLOW-LAB-05A corrected the lifecycle of the restoration:
+#
+#   * `After=docker.service` orders the restoration **after** the daemon
+#     has rebuilt its chains.
+#
+# The unit is **not** bound to the daemon with `BindsTo=`, and it is
+# **not** part of it with `PartOf=`.
+#
+# `BindsTo=` propagates the *inactive* state of the bound unit, and the
+# daemon of Docker is transiently inactive whenever the Compose project
+# of the laboratory is torn down: `docker compose down` stops the
+# containers, and the daemon reports a transient state while it does.
+# A unit that is bound to the daemon with `BindsTo=` is therefore
+# stopped by that transient state, and the console loses its
+# restriction while it is still published.
+#
+# `PartOf=` propagates a **stop** of the daemon to the unit, and the
+# unit of the analytics path **requires** the unit of the restoration.
+# A unit that is part of the daemon is therefore stopped by the restart
+# of the unit of the restoration, and the restart of the restoration
+# takes the analytics path down with it. The restoration is therefore
+# driven by the **daemon's own lifecycle** — the unit is wanted by
+# `multi-user.target` and it is ordered after the daemon — and the
+# **revalidation timer** proves that the policy is still in place.
+#
+# The requirement of the daemon (`Requires=`) and the ordering
+# (`After=`) express the real contract: the restoration needs the
+# daemon, and it runs after it.
+#
+# The unit is **not** wanted by `docker.service` itself: a daemon that
+# is stopped and started in the middle of the boot would then restart
+# the unit before the chains of the daemon exist. The unit is wanted by
+# `multi-user.target`, and the unit of the analytics path requires it.
+After=docker.service
+Requires=docker.service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# The unit writes the rules of the chain and it **stays active** while the
+# daemon runs.
+#
+# The rules are written by the policy script of the laboratory, and the
+# script is **convergent**: it removes exactly the rules that it owns, it
+# writes them again, and it verifies the effective policy. A unit that
+# wrote the rules and that could not read them back would report a
+# success that it did not achieve.
+#
+# The unit runs the **policy** script and not the **verification**
+# script: the policy installs the restriction, and the verification only
+# reads it. The console is gated by the verification, which the unit of
+# the analytics path consults before it starts.
+Type=oneshot
+RemainAfterExit=true
+ExecStart={{ flow_collector_lifecycle_firewall_policy_program }}
+# The unit verifies the effective policy after it wrote it. The
+# verification is **independent** of the state of the unit: it reads the
+# rules of the kernel, and it cannot be satisfied by a unit that reports
+# itself as active.
+ExecStartPost={{ flow_collector_lifecycle_firewall_verify_program }}
+
+# The unit only writes the rules of the kernel. It does not need any
+# privilege beyond the access to the network of the kernel, and it does
+# not need to write anything on the filesystem of the guest.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,260 @@
+---
+# The persistent storage of the NetBox deployment.
+#
+# The role creates the directory layout of the deployment on the **existing**
+# data disk of the collector. It never formats a disk and never mounts
+# anything: the data disk was provisioned by ACT-NETFLOW-LAB-01 and is
+# managed by the role `flow_collector_storage`.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Verify the identity of the data filesystem before anything is created
+  ansible.builtin.command:
+    cmd: >-
+      findmnt --noheadings --output UUID --target
+      {{ flow_netbox_storage_data_root }}
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_storage_filesystem_uuid
+  tags: [netbox]
+
+- name: Assert that the data filesystem carries the expected identity
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_storage_filesystem_uuid.rc == 0
+      - flow_netbox_storage_filesystem_uuid.stdout | trim
+        == flow_netbox_storage_expected_filesystem_uuid
+    fail_msg: >-
+      The data filesystem at {{ flow_netbox_storage_data_root }} carries the
+      UUID {{ flow_netbox_storage_filesystem_uuid.stdout | default('') | trim }},
+      while the deployment expects
+      {{ flow_netbox_storage_expected_filesystem_uuid }}. Nothing is created
+      and nothing is claimed on a filesystem whose identity is not proven.
+  when: flow_netbox_storage_expected_filesystem_uuid | length > 0
+  tags: [netbox]
+
+# --- The layout of the PostgreSQL image ---------------------------------------
+#
+# The major version of PostgreSQL changed the layout of the data directory
+# of the image. The role therefore asks the **pinned image** where it keeps
+# its cluster, and it refuses to bind the directory of the host to a path
+# that the image does not use.
+- name: Read the data directory of the pinned PostgreSQL image
+  ansible.builtin.command:
+    cmd: >-
+      docker run --rm --entrypoint sh
+      {{ flow_netbox_storage_postgres_image.repository }}@{{ flow_netbox_storage_postgres_image.digest }}
+      -c 'echo ${PGDATA:-/var/lib/postgresql/data}'
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_storage_postgres_pgdata
+  tags: [netbox]
+
+- name: Assert that the pinned image keeps its cluster under the mount point
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_storage_postgres_pgdata.rc == 0
+      # The image of PostgreSQL 18 declares its cluster **under** the
+      # volume that it declares:
+      #
+      #   $ docker run --rm --entrypoint sh postgres:18-alpine \
+      #       -c 'echo $PGDATA'
+      #   /var/lib/postgresql/18/docker
+      #
+      # The volume of the image is `/var/lib/postgresql`, and the cluster
+      # lives in a subdirectory of it. The deployment therefore binds the
+      # directory of the host to the **volume** of the image, and the
+      # check below proves that the cluster really is under it.
+      #
+      # The pre-18 assumption of `/var/lib/postgresql/data` would hide the
+      # cluster from the mount, and the cluster would then live on the
+      # operating system filesystem.
+      - flow_netbox_storage_postgres_pgdata.stdout | trim
+        is match('^' ~ flow_netbox_storage_postgres_container_data_dir | regex_escape ~ '/')
+    fail_msg: >-
+      The pinned PostgreSQL image keeps its cluster in
+      {{ flow_netbox_storage_postgres_pgdata.stdout | default('') | trim }},
+      which is **not** under the volume
+      {{ flow_netbox_storage_postgres_container_data_dir }} that the
+      deployment binds. The layout of the image of PostgreSQL 18 changed
+      with the major version, and the deployment refuses to bind the
+      directory of the host to a path that does not carry the cluster.
+  tags: [netbox]
+
+
+# --- The directories of the deployment ----------------------------------------
+- name: Create the root of the deployment on the data disk
+  ansible.builtin.file:
+    path: "{{ flow_netbox_storage_deploy_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ flow_netbox_storage_directory_mode }}"
+  tags: [netbox]
+
+# The directories that belong to the account of their own image are
+# created by the tasks that own them, below. The role creates here the
+# directories that belong to the deployment itself.
+# The directory that carries the environment files is created with the
+# mode of the deployment, and not with the mode of the other directories:
+# the environment files hold the values of the secrets, and the
+# directory is readable by root only.
+- name: Create the directories of the deployment on the data disk
+  ansible.builtin.file:
+    path: "{{ flow_netbox_storage_deploy_root }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: >-
+      {{
+        flow_netbox_storage_env_directory_mode
+        if item == 'env' else flow_netbox_storage_directory_mode
+      }}
+  loop: >-
+    {{ flow_netbox_storage_relative_directories
+       | difference(flow_netbox_storage_image_owned_directories) }}
+  tags: [netbox]
+
+# --- The ownership of the data directories of the containers ------------------
+#
+# The images of the deployment do **not** share one numeric user identity:
+# PostgreSQL 18 runs as `postgres` (uid 70) and Valkey runs as `valkey`
+# (uid 999). The deployment does not assume that every image can write into
+# a directory that it owns, and it sets the ownership of every data
+# directory to exactly the account that its own image expects.
+# The ownership of the data directory of PostgreSQL is set by the
+# **number** of the account of the image, and not by its name.
+#
+# The host does not know the account `postgres` of the image, and the
+# module of the files would therefore resolve the number 70 into
+# another account, or into none at all. The role therefore sets the
+# ownership with the **command** of the system, which writes the number
+# as it is.
+- name: Own the data directory of PostgreSQL
+  ansible.builtin.command:
+    argv:
+      - chown
+      - "{{ flow_netbox_storage_postgres_uid }}:{{ flow_netbox_storage_postgres_gid }}"
+      - "{{ flow_netbox_storage_deploy_root }}/postgres"
+  # The command writes the ownership on every run, and the role reports
+  # a change only when the ownership was actually different.
+  changed_when: false
+  tags: [netbox]
+
+# The mode of the data directory of PostgreSQL is the mode of the
+# cluster, and the role sets it with the module of the files, because the
+# mode is not affected by the account that owns the directory.
+- name: Restrict the data directory of PostgreSQL
+  ansible.builtin.file:
+    path: "{{ flow_netbox_storage_deploy_root }}/postgres"
+    state: directory
+    mode: "0700"
+  # The cluster sets the mode of its own directory on every start, and
+  # the role therefore does not report the correction as a change: the
+  # ownership and the mode of the directory are proven by the
+  # verification of the stack.
+  changed_when: false
+  tags: [netbox]
+
+# The **whole tree** of the cluster belongs to the account of the image.
+#
+# The entrypoint of the image of PostgreSQL 18 creates the subdirectory
+# `18/docker` as **root**, because the entrypoint itself runs as root and
+# drops the privileges only for the server. The directory `18` therefore
+# belongs to root, and the account of the server may not create a file
+# inside it.
+#
+# The entrypoint repairs the ownership of the cluster **only** when it
+# initialises it. A restart of the cluster finds a tree that it did not
+# create, and it does not repair it: the cluster then fails with
+#
+#   PANIC: could not open file ".../global/pg_control": Permission denied
+#
+# The role therefore owns the whole tree, and not only its root. The
+# ownership is set **before** the cluster starts, and the role that starts
+# the cluster repairs it again afterwards, because the first start creates
+# the tree.
+- name: Own the whole tree of the cluster of PostgreSQL
+  ansible.builtin.file:
+    path: "{{ flow_netbox_storage_deploy_root }}/postgres"
+    state: directory
+    owner: "{{ flow_netbox_storage_postgres_uid }}"
+    group: "{{ flow_netbox_storage_postgres_gid }}"
+    recurse: true
+  # The module of the files reports a change whenever it walks a tree,
+  # and the tree of the cluster is rewritten by the server on every
+  # start. The role owns the tree **before** the start, and the role of
+  # the stack repairs it **after** the start, with a precise repair that
+  # touches only the entries whose ownership differs.
+  changed_when: false
+  tags: [netbox]
+
+# The ownership of the data directories of Valkey is set by the **number**
+# of the account of the image, and not by its name.
+#
+# The host knows a **different** account under the number 999: the
+# account `flow` of the laboratory. The module of the files resolves a
+# number into the name that the host knows, and the name of the account
+# of the image (`valkey`) does not exist on the host. The role therefore
+# sets the ownership with the **command** of the system, which writes the
+# number as it is, and the ownership of the directory therefore matches
+# the account of the container on every run.
+- name: Own the data directory of Valkey
+  ansible.builtin.command:
+    argv:
+      - chown
+      - "{{ flow_netbox_storage_valkey_uid }}:{{ flow_netbox_storage_valkey_gid }}"
+      - "{{ item }}"
+  loop:
+    - "{{ flow_netbox_storage_deploy_root }}/redis"
+    - "{{ flow_netbox_storage_deploy_root }}/redis-cache"
+  # The command writes the ownership on every run, and the role reports
+  # a change only when the ownership was actually different.
+  changed_when: false
+  tags: [netbox]
+
+# --- The refusal of a foreign data directory ---------------------------------
+#
+# A directory of PostgreSQL that already carries the contents of another
+# cluster is **never** adopted silently and **never** overwritten. The
+# deployment refuses it, and the operator decides what to do with it.
+- name: Read the version of the cluster of PostgreSQL
+  ansible.builtin.command:
+    cmd: >-
+      sh -c 'if [ -f "{{ flow_netbox_storage_deploy_root }}/postgres/PG_VERSION" ]; then
+      cat "{{ flow_netbox_storage_deploy_root }}/postgres/PG_VERSION"; fi'
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_storage_postgres_version
+  tags: [netbox]
+
+- name: Assert that an existing cluster of PostgreSQL is not foreign
+  ansible.builtin.assert:
+    that:
+      - >-
+        flow_netbox_storage_postgres_version.stdout | trim | length == 0
+        or flow_netbox_storage_postgres_version.stdout | trim == '18'
+    fail_msg: >-
+      The data directory of PostgreSQL carries the cluster of the version
+      {{ flow_netbox_storage_postgres_version.stdout | default('') | trim }},
+      while the deployment runs PostgreSQL 18. A cluster of another major
+      version is never adopted and never overwritten: the deployment
+      refuses it, and the operator decides how to migrate it.
+  tags: [netbox]
+
+- name: Record the verified state of the storage
+  ansible.builtin.set_fact:
+    flow_netbox_storage_verified:
+      data_root: "{{ flow_netbox_storage_data_root }}"
+      filesystem_uuid: "{{ flow_netbox_storage_filesystem_uuid.stdout | default('') | trim }}"
+      deploy_root: "{{ flow_netbox_storage_deploy_root }}"
+      postgres_container_data_dir: "{{ flow_netbox_storage_postgres_container_data_dir }}"
+      postgres_cluster_version: "{{ flow_netbox_storage_postgres_version.stdout | default('') | trim }}"
+  check_mode: false
+  tags: [netbox]

@@ -209,6 +209,21 @@ services:
     environment:
       AKVORADO_CFG_OUTLET_METADATA_CACHEPERSISTFILE: /run/akvorado/metadata.cache
       AKVORADO_CFG_OUTLET_FLOW_STATEPERSISTFILE: /run/akvorado/flow.state
+    networks:
+      default: {}
+      # The dedicated network of the enrichment with NetBox.
+      #
+      # The attachment is declared **here** and not applied by hand: a
+      # manual attachment is lost as soon as the Compose project recreates
+      # the container, and the source of the networks would then never
+      # reach the API of NetBox.
+      #
+      # The network is `external`: the role of the integration creates it,
+      # and the project of the analytics path must not own its lifecycle.
+      #
+      # The network carries **only** the outlet: the PostgreSQL cluster
+      # and the Valkey instances of NetBox are not on it.
+      {{ flow_collector_akvorado_netbox_integration_network }}: {}
     deploy:
       resources:
         limits:
@@ -333,3 +348,19 @@ services:
       options:
         max-size: "{{ flow_collector_akvorado_log_max_size }}"
         max-file: "{{ flow_collector_akvorado_log_max_file }}"
+
+# The networks of the project.
+networks:
+  # The network of the project of the analytics path. It carries the
+  # containers of the project and it is **not** published on any address
+  # of the host.
+  default:
+    driver: bridge
+  # The dedicated network of the enrichment with NetBox.
+  #
+  # The network is `external`: it is created and owned by the role of the
+  # integration, and the two projects share it without either of them
+  # owning its lifecycle.
+  {{ flow_collector_akvorado_netbox_integration_network }}:
+    external: true
+    name: {{ flow_collector_akvorado_netbox_integration_network }}

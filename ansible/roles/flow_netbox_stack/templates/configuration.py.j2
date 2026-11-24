@@ -1,0 +1,138 @@
+# The configuration of the NetBox application.
+#
+# The file is the `configuration.py` of the upstream release, reduced to
+# the settings that this laboratory needs. The upstream file reads the
+# values of the environment, and the environment files of the Compose
+# project carry them.
+#
+# The settings below are **not** secret: they carry the names of the
+# settings, the addresses of the services and the policies of the
+# deployment. The *values* of the secrets live in the environment files,
+# in a directory that only root may read, and they never enter this file.
+#
+# The application reads the configuration from the directory that the
+# Compose project mounts at `/etc/netbox/config`.
+
+from os import environ
+
+# --- The hosts that the application accepts -----------------------------------
+#
+# The wildcard is **forbidden**. The application refuses a write access
+# from a host that it does not know, and a wildcard would accept a request
+# from every host that reaches the container.
+#
+# The names below are the hosts of the deployment: the loopback of the
+# collector, the name that the health check uses, and the name of the
+# service inside the Compose network.
+ALLOWED_HOSTS = environ.get("ALLOWED_HOSTS", "127.0.0.1 localhost netbox").split(" ")
+if "*" not in ALLOWED_HOSTS and "localhost" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append("localhost")
+
+# --- The database -------------------------------------------------------------
+#
+# The settings of the database are read from the environment by the
+# upstream configuration. The deployment only states the **policies** that
+# the upstream file does not expose through the environment.
+#
+# `DB_POOL` is the supported mechanism of the release for the database
+# pooling. The release 5.1.2 carries a reported regression of the pooling
+# that answers some requests with an HTTP 500 and a `RecursionError`, and
+# the deployment therefore disables the pool. The value is read from the
+# environment of the container, so that the setting is **effective** and
+# not merely present in a file that nobody reads.
+#
+# The variable is read with the same helper that the upstream file uses,
+# so that the two agree on the accepted values.
+_AS_BOOL = lambda value: value.lower() == "true"
+
+DATABASES = {
+    "default": {
+        "NAME": environ.get("DB_NAME", "netbox"),
+        "USER": environ.get("DB_USER", ""),
+        "PASSWORD": environ.get("DB_PASSWORD", ""),
+        "HOST": environ.get("DB_HOST", "postgres"),
+        "PORT": environ.get("DB_PORT", ""),
+        "OPTIONS": {
+            "sslmode": environ.get("DB_SSLMODE", "prefer"),
+            "pool": _AS_BOOL(environ.get("DB_POOL", "True")),
+        },
+        "CONN_MAX_AGE": 0,
+        "DISABLE_SERVER_SIDE_CURSORS": _AS_BOOL(
+            environ.get("DB_DISABLE_SERVER_SIDE_CURSORS", "False")
+        ),
+    }
+}
+
+# --- The storage of the cache and of the tasks --------------------------------
+REDIS = {
+    "tasks": {
+        "HOST": environ.get("REDIS_HOST", "redis"),
+        "PORT": int(environ.get("REDIS_PORT", 6379)),
+        "USERNAME": environ.get("REDIS_USERNAME", ""),
+        "PASSWORD": environ.get("REDIS_PASSWORD", ""),
+        "DATABASE": int(environ.get("REDIS_DATABASE", 0)),
+        "SSL": _AS_BOOL(environ.get("REDIS_SSL", "False")),
+        "INSECURE_SKIP_TLS_VERIFY": _AS_BOOL(
+            environ.get("REDIS_INSECURE_SKIP_TLS_VERIFY", "False")
+        ),
+    },
+    "caching": {
+        "HOST": environ.get("REDIS_CACHE_HOST", "redis-cache"),
+        "PORT": int(environ.get("REDIS_CACHE_PORT", 6379)),
+        "USERNAME": environ.get("REDIS_CACHE_USERNAME", ""),
+        "PASSWORD": environ.get("REDIS_CACHE_PASSWORD", ""),
+        "DATABASE": int(environ.get("REDIS_CACHE_DATABASE", 1)),
+        "SSL": _AS_BOOL(environ.get("REDIS_CACHE_SSL", "False")),
+        "INSECURE_SKIP_TLS_VERIFY": _AS_BOOL(
+            environ.get("REDIS_CACHE_INSECURE_SKIP_TLS_VERIFY", "False")
+        ),
+    },
+}
+
+# --- The secrets of the application -------------------------------------------
+#
+# The key of the application and the pepper of the API tokens are read from
+# the environment of the container. They are **never** written into this
+# file and never appear in a log.
+SECRET_KEY = environ.get("SECRET_KEY", "")
+API_TOKEN_PEPPERS = {}
+if api_token_pepper := environ.get("API_TOKEN_PEPPER_1", ""):
+    API_TOKEN_PEPPERS.update({1: api_token_pepper})
+
+# --- The policies of the deployment --------------------------------------------
+#
+# The time zone of the application. The laboratory records everything in
+# UTC, and the application has to agree with the archive and with the
+# rows of ClickHouse.
+TIME_ZONE = environ.get("TIME_ZONE", "UTC")
+
+# The metrics endpoint stays disabled until it is specifically tested.
+METRICS_ENABLED = _AS_BOOL(environ.get("METRICS_ENABLED", "False"))
+
+# The graph of the application is not part of the qualification.
+GRAPHQL_ENABLED = _AS_BOOL(environ.get("GRAPHQL_ENABLED", "False"))
+
+# A request that carries an origin that the application does not know is
+# refused. The deployment never allows every origin.
+CORS_ORIGIN_ALLOW_ALL = False
+
+# The application never redirects to an HTTPS URL: the loopback
+# publication of the initial deployment is a plain HTTP publication that
+# is reachable through an SSH tunnel only.
+SECURE_SSL_REDIRECT = False
+
+# The census of the deployment is disabled: the laboratory does not report
+# its existence to a third party.
+CENSUS_REPORTING_ENABLED = False
+
+# The release check is disabled: the laboratory does not reach the public
+# release feed of the project from a collector that observes a network.
+RELEASE_CHECK_URL = None
+
+# The plugins of the application are not enabled in the initial
+# deployment.
+PLUGINS = []
+
+# The anonymous access to the administrative parts of the application is
+# refused. Only an authenticated administrator may administer it.
+LOGIN_REQUIRED = True

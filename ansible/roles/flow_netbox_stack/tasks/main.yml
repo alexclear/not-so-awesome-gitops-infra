@@ -1,0 +1,35 @@
+---
+# The NetBox stack.
+#
+# The role deploys the **upstream** release of NetBox Docker through
+# Docker Compose and manages it entirely through Ansible. The upstream
+# Compose file of the release 5.1.2 is the baseline: the role ships it and
+# overrides only what this laboratory needs.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Install the configuration of the application
+  ansible.builtin.include_tasks:
+    file: configuration.yml
+  tags: [netbox]
+
+- name: Prepare the upstream release and the configuration
+  ansible.builtin.include_tasks:
+    file: baseline.yml
+  tags: [netbox]
+
+- name: Start the stack through its lifecycle unit
+  ansible.builtin.include_tasks:
+    file: lifecycle.yml
+  tags: [netbox]
+
+- name: Verify the running stack
+  ansible.builtin.include_tasks:
+    file: verify.yml
+  tags: [netbox]

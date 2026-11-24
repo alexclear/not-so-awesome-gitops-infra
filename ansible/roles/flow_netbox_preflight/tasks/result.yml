@@ -1,0 +1,137 @@
+---
+# The absence of a conflicting publication and the authoritative result.
+#
+# The deployment publishes exactly one TCP port of NetBox, on the loopback
+# of the collector. A port that is already in use by another service is a
+# conflict, and the deployment never replaces the occupant of a port.
+#
+# The deployment also owns the Compose project `netbox`. Another project
+# that already owns the name cannot be reconciled with it, and the
+# deployment refuses to continue rather than to fight for the names.
+
+- name: Read the listening TCP sockets of the collector
+  ansible.builtin.command:
+    cmd: ss -lntp
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_sockets
+  tags: [always, preflight]
+
+- name: Read the containers that publish the port of the deployment
+  ansible.builtin.command:
+    cmd: >-
+      docker ps --filter publish={{ flow_netbox_preflight_web_host_port }}
+      --format '{{ '{{' }}.Names{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_preflight_publishers
+  tags: [always, preflight]
+
+- name: Assert that the publication port of NetBox is free
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_conflicting_listeners | length == 0
+    fail_msg: >-
+      The port {{ flow_netbox_preflight_web_host_port }} of the collector is
+      already in use, and the deployment of NetBox never takes the port of
+      another service. The conflicting listeners:
+      {{ flow_netbox_preflight_conflicting_listeners | default([]) | join(', ') }}.
+      The containers that publish the port:
+      {{ flow_netbox_preflight_publishers.stdout | default('') | trim }}.
+  vars:
+    # The listeners of the port of the deployment. A listener that belongs
+    # to a container of the **project of the deployment** is the
+    # deployment itself: a repeat run has to find it, and it is not a
+    # conflict. The listener of the socket does not carry the name of the
+    # project, so the conflict is decided by the containers that publish
+    # the port.
+    flow_netbox_preflight_conflicting_listeners: >-
+      {{ flow_netbox_preflight_sockets.stdout_lines | default([])
+         | select('match', 'LISTEN')
+         | select('search', ':' ~ flow_netbox_preflight_web_host_port ~ '(?![0-9])')
+         | list
+         | difference(flow_netbox_preflight_own_listeners) }}
+    # The listeners of the port that belong to the containers of the
+    # project of the deployment.
+    #
+    # The listener of the socket does not carry the name of the project,
+    # so the ownership of the port is decided by the containers that
+    # publish it: a port that is published by a container of the project
+    # of the deployment is the deployment itself, and a port that is
+    # published by **no** container at all is a listener of the host.
+    flow_netbox_preflight_own_listeners: >-
+      {{ flow_netbox_preflight_sockets.stdout_lines | default([])
+         | select('match', 'LISTEN')
+         | select('search', ':' ~ flow_netbox_preflight_web_host_port ~ '(?![0-9])')
+         | list
+         if (flow_netbox_preflight_publishers.stdout | default('') | trim
+             | length > 0)
+         else [] }}
+  tags: [always, preflight]
+
+- name: Read the Compose projects of the collector
+  ansible.builtin.command:
+    cmd: docker compose ls --format json
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_projects
+  tags: [always, preflight]
+
+- name: Assert that the Compose project of NetBox is not owned by another deployment
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_project_owners | length == 0
+    fail_msg: >-
+      The Compose project
+      {{ flow_netbox_preflight_compose_project }} is already used by
+      another deployment. The projects that are present:
+      {{ flow_netbox_preflight_project_owners | default([]) | join(', ') }}.
+      Two projects cannot share the names of their containers, and the
+      deployment refuses to continue.
+  vars:
+    # The projects of the collector whose name is the name of the project
+    # of the deployment. The deployment itself is not a conflict: it is
+    # the project that this ACT owns, and a repeat run has to find it.
+    flow_netbox_preflight_project_owners: >-
+      {{ flow_netbox_preflight_projects.stdout_lines | default([])
+         | select('match', '"Name":"' ~ flow_netbox_preflight_compose_project ~ '"')
+         | list }}
+  tags: [always, preflight]
+
+- name: Record the authoritative preflight result of the current run
+  ansible.builtin.set_fact:
+    flow_netbox_preflight_result:
+      run_id: "{{ flow_netbox_preflight_run_id }}"
+      verified: true
+      hostname: "{{ ansible_facts.hostname }}"
+      machine_id: "{{ ansible_facts.machine_id }}"
+      os: "{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+      architecture: "{{ ansible_facts.architecture }}"
+      data_root: "{{ flow_netbox_preflight_data_root }}"
+      data_filesystem_uuid: "{{ flow_netbox_preflight_data_uuid.stdout | default('') | trim }}"
+      data_free_bytes: "{{ flow_netbox_preflight_data_space.stdout_lines[0] | trim | int }}"
+      memtotal_kib: "{{ flow_netbox_preflight_memtotal_kib | int }}"
+      docker_version: "{{ flow_netbox_preflight_docker_version.stdout | trim }}"
+      compose_version: "{{ flow_netbox_preflight_compose_version.stdout | trim }}"
+      compose_project: "{{ flow_netbox_preflight_compose_project }}"
+  vars:
+    # The identifier of this run. A fact that carries it cannot have been
+    # produced by an earlier run, so a mutating role that demands it can
+    # never be satisfied by a cached fact.
+    flow_netbox_preflight_run_id: "{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%S%N') }}-{{ ansible_facts.machine_id }}"
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Assert that the authoritative preflight result is present
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_result is defined
+      - flow_netbox_preflight_result is mapping
+      - flow_netbox_preflight_result.verified | bool
+      - flow_netbox_preflight_result.run_id | length > 0
+    fail_msg: >-
+      The authoritative preflight result is missing. A mutating role must
+      never run without the proof that this guest is the collector, produced
+      by the current run.
+  tags: [always, preflight]

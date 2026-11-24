@@ -1,0 +1,24 @@
+---
+# The handlers of the backup of the NetBox deployment.
+
+- name: Reload the systemd manager
+  ansible.builtin.systemd:
+    daemon_reload: true
+  # The unit files changed, and the systemd manager has to read them again
+  # before the timers use them.
+
+- name: Restart the daily backup timer
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_backup_timer_name }}"
+    state: restarted
+    daemon_reload: true
+  # The schedule of the backup changed, and the timer has to read it
+  # again.
+
+- name: Restart the restore qualification timer
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_backup_restore_timer_name }}"
+    state: restarted
+    daemon_reload: true
+  # The schedule of the qualification changed, and the timer has to read
+  # it again.

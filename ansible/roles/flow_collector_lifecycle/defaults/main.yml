@@ -106,3 +106,102 @@ flow_collector_lifecycle_capacity_preflight_suspend_percent: 85
 
 # The free space below which the ingestion is suspended.
 flow_collector_lifecycle_capacity_preflight_minimum_free_bytes: 10737418240
+
+# --- The gate of the firewall of the LAN console ------------------------------
+#
+# The console of the laboratory is published to the trusted LAN, and the
+# publication is restricted by the chain of the firewall. The unit of the
+# analytics path therefore verifies the **effective** policy of the
+# firewall before it starts the project: a console whose source
+# restriction is absent must not be published.
+#
+# The script is **read-only**, and it never writes a rule.
+#
+# The scripts live in this role, and not in the role that owns the LAN
+# console, because **this** role installs the unit that consults them.
+# The gate of a unit that refers to a program that does not exist yet
+# fails with the status 203, and a unit that fails to start takes the
+# analytics path down with it. The scripts therefore have to be
+# installed **before** the unit that refers to them, and the role that
+# installs the unit is the role that installs the scripts.
+flow_collector_lifecycle_firewall_verify_program: >-
+  /usr/local/sbin/flow-collector-firewall-verify
+
+# The script that **writes** the policy of the firewall. The unit of the
+# restoration runs it, and the unit of the restoration is installed by
+# the role that owns the LAN console.
+flow_collector_lifecycle_firewall_policy_program: >-
+  /usr/local/sbin/flow-collector-firewall-policy
+
+# The directory that holds the scripts of the firewall. The scripts live
+# outside the data disk of the laboratory, because the data disk is
+# mounted into the containers of the project.
+flow_collector_lifecycle_firewall_script_dir: /usr/local/sbin
+
+# The binary of `iptables` that the laboratory uses. The path is named in
+# full, because the units of the laboratory run with a minimal `PATH`.
+flow_collector_lifecycle_iptables_binary: /usr/sbin/iptables
+
+# The table of the firewall that carries the chain of the laboratory and
+# the chain of Docker.
+flow_collector_lifecycle_firewall_table: filter
+
+# The chain that the operator owns. The chain is **not** a chain of
+# Docker: Docker owns the chain `DOCKER-USER` and rebuilds it when the
+# daemon starts.
+flow_collector_lifecycle_firewall_chain: FLOW-COLLECTOR-LAN
+
+# The chain of Docker that the laboratory jumps to.
+flow_collector_lifecycle_firewall_docker_chain: DOCKER-USER
+
+# The comment that marks the rules that the laboratory owns. The comment
+# is the **deterministic** identity of the rules.
+flow_collector_lifecycle_firewall_comment: flow-collector-lan-console
+
+# The interface of the collector that carries the trusted LAN.
+flow_collector_lifecycle_firewall_interface: eth0
+
+# The original destination of the connection: the address and the host
+# port of the publication of the console.
+flow_collector_lifecycle_firewall_original_address: 192.168.50.69
+flow_collector_lifecycle_firewall_original_port: 18443
+
+# The network that may reach the console.
+flow_collector_lifecycle_firewall_trusted_cidr: 192.168.50.0/24
+
+# The implementation of `iptables` that the guest uses.
+flow_collector_lifecycle_firewall_iptables_implementation: nf_tables
+
+# The unit that restores the policy of the firewall after the Docker
+# daemon rebuilt its chains.
+#
+# The unit is the **owner** of the policy of the firewall, and the unit of
+# the analytics path requires it.
+flow_collector_lifecycle_docker_user_unit_name: >-
+  flow-collector-docker-user.service
+
+# The unit that **revalidates** the policy of the firewall, and the timer
+# that runs it.
+#
+# The unit of the restoration writes the policy once, and the timer
+# proves that the policy is still there. The revalidation is read-only.
+flow_collector_lifecycle_firewall_revalidate_unit_name: >-
+  flow-collector-firewall-revalidate.service
+flow_collector_lifecycle_firewall_revalidate_timer_name: >-
+  flow-collector-firewall-revalidate.timer
+
+# The unit that **contains** a console whose source restriction has
+# vanished.
+#
+# The revalidation of the firewall is read-only: it detects the absence
+# of the restriction and it reports it. The containment is the unit that
+# the `OnFailure=` handler of the revalidation starts, and it stops the
+# publisher of the console. The exposure of a vanished restriction is
+# therefore bounded by the **detection**, and not only reported by it.
+#
+# The containment is a **separate** unit, and not a command of the
+# revalidation: a unit that fails must not run a command that stops the
+# analytics path, because the failure of a read-only check of the
+# firewall is not a condition of the analytics path.
+flow_collector_lifecycle_firewall_containment_unit_name: >-
+  flow-collector-firewall-containment.service

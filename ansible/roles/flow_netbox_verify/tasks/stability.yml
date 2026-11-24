@@ -1,0 +1,118 @@
+---
+# The stability of the API under a sustained load.
+#
+# The packaging release 5.1.2 carries a reported regression of the
+# database pooling: some requests are answered with an HTTP 500 and a
+# `RecursionError`. The deployment disables the pool, and this test proves
+# that the regression does not occur.
+#
+# The test is **bounded**: it performs a fixed number of requests, it
+# never creates an object, and it only reads the endpoints that the
+# deployment already carries.
+
+- name: Install the program of the stability test
+  ansible.builtin.copy:
+    src: netbox_api_stability_test
+    dest: /usr/local/sbin/netbox-api-stability-test
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]
+
+- name: Run the stability test of the API
+  ansible.builtin.shell:
+    # The test runs **inside** the container of the application, because
+    # the name of the service resolves only inside the network of the
+    # project. The test reads the log of the container through the socket
+    # of the Docker daemon, and the daemon of the host runs it.
+    cmd: >-
+      docker cp /usr/local/sbin/netbox-api-stability-test
+      {{ flow_netbox_verify_container_netbox }}:/tmp/netbox-api-stability-test
+      && docker exec --workdir /tmp
+      {{ flow_netbox_verify_container_netbox }}
+      /opt/netbox/venv/bin/python /tmp/netbox-api-stability-test
+      --base-url http://{{ flow_netbox_verify_internal_service_name }}:{{ flow_netbox_verify_internal_container_port }}
+      --token {{ flow_netbox_security_admin_api_token }}
+      --requests {{ flow_netbox_verify_stability_requests }}
+      --delay {{ flow_netbox_verify_stability_delay }}
+      {% for endpoint in flow_netbox_verify_stability_endpoints %}--endpoint {{ endpoint }} {% endfor %}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_verify_stability
+  no_log: true
+  tags: [netbox]
+
+# --- The markers of the regression in the log of the application ---------------
+#
+# A response that is not an HTTP 500 is not sufficient on its own: an
+# application that logs the error of the pooling and answers with
+# something else is still an application that has the regression.
+#
+# The log of the container is therefore read **on the host**, where the
+# socket of the Docker daemon lives.
+- name: Read the log of the application
+  ansible.builtin.command:
+    cmd: >-
+      docker logs --since 10m {{ flow_netbox_verify_container_netbox }}
+      2>&1
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_verify_application_log
+  tags: [netbox]
+
+- name: Count the markers of the regression in the log of the application
+  ansible.builtin.set_fact:
+    flow_netbox_verify_regression_markers:
+      recursion_error: >-
+        {{ flow_netbox_verify_application_log.stdout | default('')
+           | regex_findall('(?i)recursionerror')
+           | list | length }}
+      http_500: >-
+        {{ flow_netbox_verify_application_log.stdout | default('')
+           | regex_findall('" 500 ')
+           | list | length }}
+      internal_server_error: >-
+        {{ flow_netbox_verify_application_log.stdout | default('')
+           | regex_findall('(?i)internal server error')
+           | list | length }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Read the report of the stability test
+  ansible.builtin.set_fact:
+    flow_netbox_verify_stability_report: >-
+      {{ flow_netbox_verify_stability.stdout | default('{}')
+         | from_json }}
+  when: flow_netbox_verify_stability.stdout | default('') | length > 0
+  tags: [netbox]
+
+- name: Assert that the API did not answer with a server error
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_verify_stability_report.server_errors | default(1) == 0
+      - flow_netbox_verify_stability_report.failures | default(['missing']) | length == 0
+      - flow_netbox_verify_regression_markers.recursion_error | int == 0
+      - flow_netbox_verify_regression_markers.http_500 | int == 0
+      - flow_netbox_verify_stability_report.requests | default(0)
+        == flow_netbox_verify_stability_requests
+    fail_msg: >-
+      The API of the application answered with a server error under the
+      sustained load, or the log of the application carries the marker of
+      the regression of the pooling. The report:
+      {{ flow_netbox_verify_stability_report | to_json }}.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Record the result of the stability test
+  ansible.builtin.set_fact:
+    flow_netbox_verify_stability_verified:
+      requests: "{{ flow_netbox_verify_stability_report.requests | default(0) }}"
+      statuses: "{{ flow_netbox_verify_stability_report.statuses | default({}) }}"
+      server_errors: "{{ flow_netbox_verify_stability_report.server_errors | default(0) }}"
+      recursion_errors: "{{ flow_netbox_verify_regression_markers.recursion_error | int }}"
+      http_500: "{{ flow_netbox_verify_regression_markers.http_500 | int }}"
+  check_mode: false
+  tags: [netbox]

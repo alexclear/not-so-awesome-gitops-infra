@@ -1,0 +1,14 @@
+---
+# The handlers of the NetBox stack.
+#
+# The handler restarts the project **through its lifecycle unit**. The
+# unit is the authoritative owner of the project, and a restart that
+# bypassed the unit would leave the containers running behind a stopped
+# unit.
+- name: Restart the NetBox stack
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_stack_unit_name }}"
+    state: restarted
+  # The unit is the only owner of the project. A restart that bypassed it
+  # would leave the containers running behind a stopped unit, and the
+  # capacity guard of the laboratory could then not reconcile them.

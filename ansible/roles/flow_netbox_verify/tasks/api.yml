@@ -1,0 +1,126 @@
+---
+# The web interface and the API of the deployment.
+#
+# The web interface is published on the **loopback** of the collector, and
+# it is reachable through an SSH tunnel only. The role proves that the
+# page answers, that its static assets answer, and that an unauthenticated
+# administrative request is refused.
+
+- name: Read the login page of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_verify_base_url }}/login/"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: flow_netbox_verify_login_page
+  tags: [netbox]
+
+- name: Assert that the login page of the application answers
+  ansible.builtin.assert:
+    that:
+      - "'csrfmiddlewaretoken' in flow_netbox_verify_login_page.content"
+      - "'password' in flow_netbox_verify_login_page.content"
+    fail_msg: >-
+      The login page of the application does not answer with the form of
+      the sign-in. The deployment is not usable through the tunnel.
+  tags: [netbox]
+
+- name: Read a static asset of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_verify_base_url }}{{ flow_netbox_verify_asset_path }}"
+    method: GET
+    status_code: 200
+  vars:
+    # The path of a static asset of the login page. The page names its
+    # stylesheets, and the probe reads one of them, so that the role
+    # proves that the assets answer and not only the page.
+    #
+    # The path carries the version of the application as a query
+    # parameter, and the probe therefore reads the path **with** it.
+    flow_netbox_verify_asset_path: >-
+      {{ flow_netbox_verify_login_page.content
+         | regex_findall('/static/[^" >]+\\.css[^" >]*')
+         | first
+         | default('/static/netbox.css') }}
+  register: flow_netbox_verify_static_asset
+  tags: [netbox]
+
+- name: Read the status endpoint of the API
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_verify_base_url }}/api/status/"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+    return_content: true
+  register: flow_netbox_verify_status
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the API reports the expected version of the application
+  ansible.builtin.assert:
+    that:
+      # The answer of the endpoint of the status carries the version of
+      # the application under the key `netbox-version`, and the version of
+      # the packaging under the key `netbox-full-version`. The keys carry
+      # a hyphen, and they are therefore read with the syntax of the
+      # index of a mapping.
+      - flow_netbox_verify_status.json['netbox-version']
+        == flow_netbox_stack_application_version
+      - flow_netbox_verify_status.json['netbox-full-version']
+        is search(flow_netbox_stack_docker_packaging_version)
+    fail_msg: >-
+      The API of the application reports the version
+      {{ flow_netbox_verify_status.json['netbox-version'] | default('?') }}
+      and the packaging
+      {{ flow_netbox_verify_status.json['netbox-full-version'] | default('?') }},
+      while the deployment declares
+      {{ flow_netbox_stack_application_version }} and
+      {{ flow_netbox_stack_docker_packaging_version }}.
+  no_log: true
+  tags: [netbox]
+
+- name: Request an administrative operation without a credential
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_verify_base_url }}/api/dcim/sites/"
+    method: GET
+    status_code: 403
+  register: flow_netbox_verify_unauthenticated
+  tags: [netbox]
+
+- name: Assert that the unauthenticated administrative request is refused
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_verify_unauthenticated.status == 403
+    fail_msg: >-
+      An unauthenticated request to the API of the application was not
+      refused. The observed status:
+      {{ flow_netbox_verify_unauthenticated.status | default('?') }}.
+  tags: [netbox]
+
+- name: Request the API with the administrator credential
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_verify_base_url }}/api/dcim/sites/"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+    return_content: true
+  register: flow_netbox_verify_authenticated
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the authenticated request answers
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_verify_authenticated.status == 200
+      - flow_netbox_verify_authenticated.json is mapping
+      - "'results' in flow_netbox_verify_authenticated.json"
+    fail_msg: >-
+      The authenticated request to the API of the application did not
+      answer with the expected document. The observed status:
+      {{ flow_netbox_verify_authenticated.status | default('?') }}.
+  no_log: true
+  tags: [netbox]

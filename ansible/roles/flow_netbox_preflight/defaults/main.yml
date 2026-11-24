@@ -1,0 +1,63 @@
+---
+# The defaults of the NetBox preflight.
+#
+# The role proves the identity of the guest and the identity of the data
+# filesystem **before** any mutating task of the NetBox deployment runs.
+#
+# The result is the **authoritative** preflight result of the current run,
+# and it carries the identifier of the run that produced it. A cached fact
+# of an earlier run therefore cannot satisfy it, and a direct invocation of
+# a mutating role without the preflight fails before the first change.
+#
+# The identity checks of the guest are the ones of the collector, and they
+# are **repeated** here instead of being read from the role that owns the
+# collector: the repository resolves the references of a role against the
+# scope of that role alone, and a role that reaches into the defaults of
+# another role breaks the moment that the other role is renamed.
+
+# The hostname that the collector must carry.
+flow_netbox_preflight_expected_hostname: ubuntu-flow-collector-01
+
+# The machine ID that the collector must carry. It is the SMBIOS UUID that
+# Proxmox assigned to VM 201, and it proves the identity of the *guest* and
+# not only its name.
+flow_netbox_preflight_expected_machine_id: ""
+
+# The operating system and the architecture of the collector.
+flow_netbox_preflight_expected_os: Ubuntu
+flow_netbox_preflight_expected_os_version: "24.04"
+flow_netbox_preflight_expected_architecture: x86_64
+
+# The mount point of the dedicated data filesystem, and the filesystem UUID
+# that the mount point has to carry.
+#
+# The UUID is the identity of the filesystem. A directory that exists at the
+# mount point without a mounted filesystem is the operating system
+# filesystem underneath a missing data disk, and the deployment must never
+# write the database of NetBox onto it.
+flow_netbox_preflight_data_root: /srv/flow-data
+flow_netbox_preflight_expected_filesystem_uuid: ""
+
+# The minimum free space, in bytes, that the data filesystem has to offer.
+flow_netbox_preflight_minimum_free_bytes: 2147483648
+
+# The minimum number of free inodes that the data filesystem has to offer.
+flow_netbox_preflight_minimum_free_inodes: 100000
+
+# The minimum memory, in MiB, that the guest has to expose. The deployment
+# of NetBox needs a bounded amount of memory, and the guest has to be able
+# to carry it *and* the analytics path.
+flow_netbox_preflight_minimum_ram_mib: 4096
+
+# The ports that the deployment of NetBox publishes on the host, and the
+# ports that it must never publish.
+#
+# The loopback publication is the only publication of the initial
+# deployment. The publication on the LAN is a separate ACT.
+flow_netbox_preflight_web_bind_address: 127.0.0.1
+flow_netbox_preflight_web_host_port: 18082
+
+# The Compose project that the deployment owns. The preflight refuses a
+# guest on which another project already owns the names of the deployment,
+# because two projects cannot share a container name and a network name.
+flow_netbox_preflight_compose_project: netbox

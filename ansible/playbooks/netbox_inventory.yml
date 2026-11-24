@@ -1,0 +1,25 @@
+---
+# The initial inventory of the homelab in NetBox.
+#
+# The play targets the `flow_collectors` group only. It creates the
+# **minimal** inventory of the laboratory through the API of NetBox.
+#
+# The role is mutating and therefore begins with the authoritative
+# preflight result of the current run. The role looks every object up
+# before it creates it, so a second run creates nothing and an object
+# that an operator manages by hand is never overwritten.
+- name: Initialise the homelab inventory in NetBox
+  hosts: flow_collectors
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_netbox_preflight
+    - role: flow_netbox_security
+      vars:
+        flow_netbox_security_stage: lifecycle
+    - role: flow_netbox_security
+      vars:
+        flow_netbox_security_stage: identities
+    - role: flow_netbox_inventory

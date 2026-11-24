@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Send a datagram to the NetFlow listener of the inlet.
+
+The program sends the bytes of a file to a UDP endpoint. It exists
+because the qualification of the provenance of the enrichment has to
+put a **real** NetFlow datagram on the wire, and the standard tools of
+the guest do not send a file as a UDP datagram.
+
+The program sends the datagram **as many times** as it is asked to, and
+it waits between two sends. The listener of the inlet is a UDP
+listener, and a single datagram can be lost by the network of the
+kernel; several sends make the qualification reliable without a
+protocol of acknowledgement.
+
+The program **binds** the socket to the address of the exporter when
+the caller declares one. The binding is not a detail of the transport:
+the inlet of Akvorado takes the **source address** of the datagram as
+the identity of the exporter, and the outlet of the release resolves
+the metadata of the exporter with that address. A datagram that leaves
+the loopback therefore names an exporter that the static metadata of
+the outlet does not declare, and the outlet refuses it under the error
+`metadata missing`. The binding makes the fixture name the exporter
+that the laboratory declares.
+
+The program prints the number of the datagrams that it sent, and it
+exits with a non-zero status when the send failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import sys
+import time
+from pathlib import Path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Send a datagram to the NetFlow listener of the inlet."
+    )
+    parser.add_argument("--target", required=True, help="host:port of the listener")
+    parser.add_argument("--file", required=True, help="the file that carries the datagram")
+    parser.add_argument("--count", type=int, default=3)
+    parser.add_argument("--interval", type=float, default=0.5)
+    parser.add_argument(
+        "--source-address",
+        default="",
+        help=(
+            "the address that the socket binds to; it is the identity of the "
+            "exporter that the inlet of Akvorado reads in the datagram"
+        ),
+    )
+    arguments = parser.parse_args(argv)
+
+    path = Path(arguments.file)
+    try:
+        datagram = path.read_bytes()
+    except OSError as error:
+        print(
+            f"netbox_provenance_send: REFUSED: the datagram could not be "
+            f"read: {error}",
+            file=sys.stderr,
+        )
+        return 1
+
+    host, _, port = arguments.target.rpartition(":")
+    try:
+        port_number = int(port)
+    except ValueError:
+        print(
+            f"netbox_provenance_send: REFUSED: the target "
+            f"{arguments.target} carries no port.",
+            file=sys.stderr,
+        )
+        return 1
+
+    sent = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        # The socket is **bound** to the address of the exporter when the
+        # caller declares one. The inlet of Akvorado reads the source
+        # address of the datagram as the identity of the exporter, and
+        # the outlet of the release resolves the metadata of the
+        # exporter with that address. A datagram that leaves the
+        # loopback therefore names an exporter that the outlet does not
+        # declare, and the outlet refuses it.
+        if arguments.source_address:
+            try:
+                sender.bind((arguments.source_address, 0))
+            except OSError as error:
+                print(
+                    f"netbox_provenance_send: REFUSED: the socket could not "
+                    f"bind to {arguments.source_address}: {error}",
+                    file=sys.stderr,
+                )
+                return 1
+        for index in range(max(1, arguments.count)):
+            try:
+                sender.sendto(datagram, (host, port_number))
+                sent += 1
+            except OSError as error:
+                print(
+                    f"netbox_provenance_send: REFUSED: the datagram could not "
+                    f"be sent: {error}",
+                    file=sys.stderr,
+                )
+                return 1
+            if index + 1 < max(1, arguments.count):
+                time.sleep(arguments.interval)
+
+    print(f"netbox_provenance_send: sent {sent} datagram(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

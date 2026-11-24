@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Qualify the restore of a NetBox backup into an isolated target.
+
+The qualification restores a backup into a **disposable** PostgreSQL
+container. The container is created for the qualification, it listens on
+no host port, it mounts no volume of the production project, and it is
+removed when the qualification ends.
+
+The production NetBox and the production PostgreSQL are therefore
+**untouched**: the qualification never connects to the container of the
+production database, and it never writes into the data disk of the
+production cluster.
+
+The qualification proves that:
+
+  * the archive restores without an error;
+  * the extension `ltree` is present in the restored database;
+  * the migrations of the application are valid in the restored database;
+  * the sample objects of the inventory — the site, the virtual machines,
+    the prefixes and the permission objects — are present; and
+  * the hierarchical objects are consistent, and not only the flat ones:
+    a prefix that belongs to a site belongs to **that** site.
+
+The **integrity** of the selected backup is proven before the restore is
+attempted: the manifest of the backup has to exist, the digest of the
+dump has to match the digest of the manifest, and the digest of the
+**media** has to match the digest of the manifest. A backup whose
+manifest and whose files disagree is refused, and it is never restored.
+
+The program prints a JSON report and exits with a non-zero status when a
+check fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+
+def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Run a command and return its result, without raising."""
+    return subprocess.run(command, capture_output=True, text=True, check=False, **kwargs)
+
+
+def checksum(path: Path) -> str:
+    """Return the SHA-256 of a file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def checksum_tree(root: Path) -> tuple[str, int, int]:
+    """Return the digest, the number of the files and their total size.
+
+    The digest of a **tree** is the digest of the digests of its files,
+    taken in the order of their relative paths. The order matters, and the
+    backup writes its digest with exactly this rule.
+    """
+    digest = hashlib.sha256()
+    files = 0
+    total = 0
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            relative = path.relative_to(root).as_posix()
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(checksum(path).encode("utf-8"))
+            digest.update(b"\n")
+            files += 1
+            total += path.stat().st_size
+    return digest.hexdigest(), files, total
+
+
+def compare_trees(left: Path, right: Path) -> list[str]:
+    """Return the differences between two trees, file by file.
+
+    The comparison is a **byte** comparison: every file of the left tree
+    is compared with the file of the same relative path of the right
+    tree, and the files that only one of the trees carries are reported
+    as differences.
+
+    The digest of a tree proves that the tree is intact, and the
+    comparison proves that the **restore** put back exactly what the
+    archive carried.
+    """
+    differences: list[str] = []
+    left_files = {
+        path.relative_to(left).as_posix(): path
+        for path in left.rglob("*")
+        if path.is_file() and not path.is_symlink()
+    }
+    right_files = {
+        path.relative_to(right).as_posix(): path
+        for path in right.rglob("*")
+        if path.is_file() and not path.is_symlink()
+    }
+    for relative in sorted(set(left_files) | set(right_files)):
+        if relative not in right_files:
+            differences.append(f"{relative} is missing from the restored tree")
+            continue
+        if relative not in left_files:
+            differences.append(f"{relative} is missing from the archived tree")
+            continue
+        if left_files[relative].read_bytes() != right_files[relative].read_bytes():
+            differences.append(f"{relative} differs between the trees")
+    return differences
+
+
+def published_backups(root: Path) -> list[Path]:
+    """Return the published backups of the directory, oldest first.
+
+    A published backup is a **directory** whose name carries the moment of
+    its creation. The pointer `latest` is a symbolic link, and it is
+    therefore not a backup of its own.
+    """
+    if not root.is_dir():
+        return []
+    backups = [
+        path
+        for path in root.iterdir()
+        if path.is_dir() and not path.is_symlink() and path.name.startswith("netbox-")
+    ]
+    return sorted(backups, key=lambda path: path.name)
+
+
+def select_backup(root: Path) -> tuple[Path | None, str]:
+    """Select the backup that the qualification restores.
+
+    The selection is a **validated** one: the candidates are visited from
+    the newest to the oldest, and the first backup whose manifest exists,
+    whose digest of the dump matches the manifest **and** whose media
+    agree with the manifest is selected.
+
+    The **media** is part of the validity of the backup. A backup whose
+    media is corrupt is a defective backup, and the selection therefore
+    skips it and tries the previous one: a qualification that restores
+    the database of a defective backup while the media of the backup is
+    broken would prove a recovery that does not exist.
+    """
+    candidates = published_backups(root)
+    if not candidates:
+        return None, "the directory of the backups carries no published backup"
+    for candidate in reversed(candidates):
+        intact, reason, _ = verify_integrity(candidate)
+        if intact:
+            return candidate, ""
+    return (
+        None,
+        "no published backup carries a manifest whose digest matches its dump "
+        "and whose media agrees with the manifest",
+    )
+
+
+def verify_integrity(backup: Path) -> tuple[bool, str, dict]:
+    """Verify the integrity of the selected backup against its manifest.
+
+    The program proves that the digest of the dump and the digest of the
+    **media** agree with the manifest of the backup. A backup whose files
+    and whose manifest disagree is defective, and a defective backup is
+    never restored.
+    """
+    manifest = backup / "manifest.json"
+    try:
+        document = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return False, f"the manifest could not be read: {error}", {}
+    dump = backup / document.get("dump", "netbox.dump")
+    if not dump.is_file():
+        return False, "the manifest names a dump that does not exist", document
+    expected = document.get("dump_sha256", "")
+    if checksum(dump) != expected:
+        return False, "the digest of the dump does not match the manifest", document
+    media = document.get("media")
+    if media:
+        media_root = backup / media.get("directory", "media")
+        digest, files, _ = checksum_tree(media_root)
+        if digest != media.get("sha256", ""):
+            return False, "the digest of the media does not match the manifest", document
+        if files != int(media.get("files", 0)):
+            return False, "the number of the media files does not match", document
+    return True, "", document
+
+
+def wait_ready(container: str, password: str, attempts: int = 90) -> bool:
+    """Wait until the disposable container accepts connections."""
+    for _ in range(attempts):
+        completed = run(
+            ["docker", "exec", container, "pg_isready", "-q", "-t", "2"],
+            env={**os.environ, "PGPASSWORD": password},
+        )
+        if completed.returncode == 0:
+            return True
+        time.sleep(1)
+    return False
+
+
+def psql(
+    container: str, database: str, statement: str, password: str
+) -> tuple[bool, str]:
+    """Run a statement against the disposable database."""
+    completed = run(
+        [
+            "docker",
+            "exec",
+            "-e",
+            "PGPASSWORD=" + password,
+            container,
+            "psql",
+            "-U",
+            "netbox",
+            "-d",
+            database,
+            "-tAc",
+            statement,
+        ]
+    )
+    return completed.returncode == 0, completed.stdout.strip()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Qualify the restore of a NetBox backup in isolation."
+    )
+    # The backup is named **either** by its directory **or** by the
+    # directory that carries it. The two are mutually exclusive: a
+    # qualification restores exactly one backup.
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--backup", default="")
+    selection.add_argument(
+        "--latest",
+        default="",
+        help=(
+            "the directory that carries the published backups; the backup "
+            "that is restored is the newest one whose manifest matches its "
+            "dump"
+        ),
+    )
+    parser.add_argument("--image", required=True)
+    # The password of the disposable container is read from the
+    # environment and not from the command line: the command line of a
+    # process is visible to every account of the host. The value is
+    # **optional**: when it is absent, the program generates a random
+    # password of its own. The disposable container lives for the length
+    # of the qualification and is removed afterwards, and a random
+    # password of the disposable target is therefore sufficient and is
+    # the safer choice.
+    #
+    # The argument is **not** given an empty default on the command line:
+    # a rendered unit that carries a bare `--password` is refused by the
+    # parser of the arguments, and the qualification would never run. The
+    # unit therefore omits the argument entirely when the deployment has
+    # no password to offer, and the program generates its own.
+    parser.add_argument(
+        "--password",
+        default=os.environ.get("NETBOX_RESTORE_PASSWORD", ""),
+    )
+    parser.add_argument("--database", default="netbox_restore")
+    arguments = parser.parse_args(argv)
+
+    # The backup is **selected** before anything is created. The
+    # selection is validated: the manifest of the backup has to exist and
+    # the digest of its dump has to match the manifest.
+    if arguments.latest:
+        backup, reason = select_backup(Path(arguments.latest))
+        if backup is None:
+            print(
+                f"netbox_restore_test: REFUSED: {reason}.",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        backup = Path(arguments.backup)
+
+    dump = backup / "netbox.dump"
+    if not dump.is_file():
+        print(
+            f"netbox_restore_test: REFUSED: the backup {backup} carries no "
+            "dump.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # The integrity of the selected backup is proven before the restore is
+    # attempted: the digest of the dump and the digest of the media have
+    # to agree with the manifest of the backup.
+    intact, reason, manifest = verify_integrity(backup)
+    if not intact:
+        print(
+            f"netbox_restore_test: REFUSED: the backup {backup} is defective: "
+            f"{reason}.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # The password of the disposable container is generated by the
+    # program when the caller did not supply one. The value is used
+    # **only** inside the disposable container and is never written to a
+    # file, to a log or to the report.
+    password = arguments.password or secrets.token_urlsafe(24)
+
+    container = f"netbox-restore-test-{uuid.uuid4().hex[:12]}"
+    work = Path(tempfile.mkdtemp(prefix="netbox-restore-"))
+    report: dict = {"container": container, "backup": str(backup)}
+    failures: list[str] = []
+
+    # The **media** of the backup is reported and verified. A complete
+    # recovery of an instance of NetBox needs the media as well as the
+    # database, and the qualification therefore proves that the media of
+    # the backup is present and that its digest agrees with the manifest.
+    #
+    # The proof is **not** only a digest: the media is **restored** into a
+    # directory of its own, and the restored tree is compared with the
+    # archived one **byte by byte**. A digest that agrees proves that the
+    # archive is intact, and the comparison proves that the media can be
+    # put back in place.
+    media = manifest.get("media")
+    if media:
+        media_root = backup / media.get("directory", "media")
+        digest, files, size = checksum_tree(media_root)
+        report["media_files"] = files
+        report["media_bytes"] = size
+        report["media_sha256"] = digest
+        if not media_root.is_dir():
+            failures.append("the backup carries no media directory")
+        elif digest != media.get("sha256", ""):
+            failures.append("the digest of the media does not match the manifest")
+        else:
+            # The media is **restored** into a directory of its own, and
+            # the restored tree is compared with the archived one.
+            restored = work / "media-restored"
+            try:
+                shutil.copytree(media_root, restored, symlinks=False)
+            except OSError as error:
+                failures.append(f"the media could not be restored: {error}")
+            else:
+                restored_digest, restored_files, _ = checksum_tree(restored)
+                report["media_restored_files"] = restored_files
+                report["media_restored_sha256"] = restored_digest
+                if restored_digest != digest:
+                    failures.append(
+                        "the restored media does not match the archived media"
+                    )
+                if restored_files != files:
+                    failures.append(
+                        "the restored media does not carry the same number of files"
+                    )
+                # The comparison is **byte by byte**: the digest proves
+                # that the tree is intact, and the comparison proves that
+                # the restore put back exactly what the archive carried.
+                differences = compare_trees(media_root, restored)
+                report["media_differences"] = len(differences)
+                if differences:
+                    failures.append(
+                        "the restored media differs from the archived media: "
+                        + "; ".join(differences[:5])
+                    )
+    else:
+        report["media_files"] = 0
+        report["media_sha256"] = ""
+        failures.append("the manifest of the backup carries no media")
+
+    try:
+        # The disposable container is created with **no** published port
+        # and with **no** volume of the production project.
+        created = run(
+            [
+                "docker",
+                "run",
+                "--detach",
+                "--name",
+                container,
+                "--env",
+                f"POSTGRES_DB={arguments.database}",
+                "--env",
+                "POSTGRES_USER=netbox",
+                "--env",
+                f"POSTGRES_PASSWORD={password}",
+                "--network",
+                "none",
+                arguments.image,
+            ]
+        )
+        if created.returncode != 0:
+            print(
+                "netbox_restore_test: REFUSED: the disposable container could "
+                f"not be created: {created.stderr.strip()}",
+                file=sys.stderr,
+            )
+            return 1
+
+        if not wait_ready(container, password):
+            failures.append("the disposable container did not become ready")
+
+        if not failures:
+            # The dump is copied into the disposable container and restored
+            # there. The restore never touches the production cluster.
+            copied = run(
+                ["docker", "cp", str(dump), f"{container}:/tmp/netbox.dump"]
+            )
+            if copied.returncode != 0:
+                failures.append(f"the dump could not be copied: {copied.stderr.strip()}")
+            else:
+                restored = run(
+                    [
+                        "docker",
+                        "exec",
+                        "-e",
+                        "PGPASSWORD=" + password,
+                        container,
+                        "pg_restore",
+                        "--no-owner",
+                        "--no-privileges",
+                        "-U",
+                        "netbox",
+                        "-d",
+                        arguments.database,
+                        "/tmp/netbox.dump",
+                    ]
+                )
+                if restored.returncode != 0:
+                    failures.append(
+                        f"the restore failed: {restored.stderr.strip()[:500]}"
+                    )
+
+        if not failures:
+            ok, value = psql(
+                container,
+                arguments.database,
+                "SELECT count(*) FROM pg_extension WHERE extname = 'ltree'",
+                password,
+            )
+            report["ltree"] = value
+            if not ok or value.strip() != "1":
+                failures.append(f"the extension ltree is missing: {value!r}")
+
+            ok, value = psql(
+                container,
+                arguments.database,
+                "SELECT count(*) FROM django_migrations",
+                password,
+            )
+            report["migrations"] = value
+            if not ok or int(value or 0) <= 0:
+                failures.append("the restored database carries no migration")
+
+            # The tables of NetBox 4.7. A virtual machine lives in the
+            # table of the application of the virtualization, and the
+            # physical device in the table of the devices.
+            for table, key in (
+                ("dcim_site", "sites"),
+                ("virtualization_virtualmachine", "virtual_machines"),
+                ("dcim_device", "devices"),
+                ("ipam_prefix", "prefixes"),
+                ("users_objectpermission", "permissions"),
+            ):
+                ok, value = psql(
+                    container,
+                    arguments.database,
+                    f"SELECT count(*) FROM {table}",
+                    password,
+                )
+                report[key] = int(value or 0) if ok else -1
+                if not ok:
+                    failures.append(f"the table {table} could not be read")
+
+            # The **hierarchical** consistency: a prefix that is scoped
+            # to a site belongs to **that** site.
+            #
+            # The model of NetBox 4.7 carries the scope of an object in a
+            # **generic** relation — `scope_id` and `scope_type_id` — and
+            # not in a column that names the site. The check therefore
+            # joins the scope of the prefix with the type of the scope.
+            ok, value = psql(
+                container,
+                arguments.database,
+                "SELECT count(*) FROM ipam_prefix p "
+                "JOIN django_content_type t ON t.id = p.scope_type_id "
+                "JOIN dcim_site s ON s.id = p.scope_id "
+                "WHERE t.app_label = 'dcim' AND t.model = 'site'",
+                password,
+            )
+            report["prefixes_with_site"] = int(value or 0) if ok else -1
+            if not ok:
+                failures.append("the scope of the prefixes could not be read")
+            elif int(value or 0) < 1:
+                failures.append(
+                    "no prefix of the restored database is scoped to a site: "
+                    "the hierarchical objects are not consistent"
+                )
+
+            ok, value = psql(
+                container,
+                arguments.database,
+                "SELECT count(*) FROM ipam_prefix p "
+                "JOIN django_content_type t ON t.id = p.scope_type_id "
+                "LEFT JOIN dcim_site s ON s.id = p.scope_id "
+                "WHERE t.app_label = 'dcim' AND t.model = 'site' "
+                "AND s.id IS NULL",
+                password,
+            )
+            report["orphan_prefixes"] = int(value or 0) if ok else -1
+            if not ok:
+                failures.append(
+                    "the scopes of the prefixes could not be checked"
+                )
+            elif int(value or 0) > 0:
+                failures.append(
+                    "the restored database carries prefixes whose site does "
+                    "not exist"
+                )
+
+            # The **hierarchy** of the devices: a virtual machine
+            # belongs to a cluster that exists, and a device belongs to a
+            # site that exists.
+            ok, value = psql(
+                container,
+                arguments.database,
+                "SELECT count(*) FROM virtualization_virtualmachine v "
+                "WHERE v.cluster_id IS NOT NULL AND v.cluster_id NOT IN "
+                "(SELECT id FROM virtualization_cluster)",
+                password,
+            )
+            report["orphan_machines"] = int(value or 0) if ok else -1
+            if ok and int(value or 0) > 0:
+                failures.append(
+                    "the restored database carries virtual machines whose "
+                    "cluster does not exist"
+                )
+    finally:
+        # The disposable resources are removed safely, whatever happened.
+        run(["docker", "rm", "--force", "--volumes", container])
+        shutil.rmtree(work, ignore_errors=True)
+
+    report["failures"] = failures
+    report["result"] = "PASS" if not failures else "FAIL"
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

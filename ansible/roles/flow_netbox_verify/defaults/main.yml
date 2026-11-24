@@ -1,0 +1,47 @@
+---
+# The defaults of the verification of the NetBox deployment.
+#
+# The role proves that the deployment is **usable** and not only that its
+# containers run: the web interface answers, the administrator can sign
+# in, the API answers authenticated requests, and the API does not answer
+# with an HTTP 500 under a sustained load.
+#
+# The sustained test exists because the packaging release 5.1.2 carries a
+# reported regression of the database pooling that answers some requests
+# with an HTTP 500 and a `RecursionError`. The deployment disables the
+# pool, and the test proves that the regression does not occur.
+
+# The name of the container of the web interface.
+flow_netbox_verify_container_netbox: netbox-netbox-1
+
+# The base URL of the application, as the collector reaches it over the
+# loopback publication.
+flow_netbox_verify_base_url: http://127.0.0.1:18082
+
+# The base URL of the application, as the containers of the project reach
+# it over the private network of the project.
+flow_netbox_verify_internal_base_url: http://netbox:8080
+
+# The name of the service of the application inside the network of the
+# project, and the port that it listens on.
+flow_netbox_verify_internal_service_name: netbox
+flow_netbox_verify_internal_container_port: 8080
+
+# The number of the repeated requests of the stability test.
+#
+# The test is **bounded**: it never generates inventory objects, and it
+# only reads the objects that the deployment already carries.
+flow_netbox_verify_stability_requests: 120
+
+# The delay between two requests of the stability test, in seconds. The
+# delay keeps the test from saturating the collector and from hiding a
+# regression behind a pure load test.
+flow_netbox_verify_stability_delay: 0.2
+
+# The endpoints that the stability test reads.
+flow_netbox_verify_stability_endpoints:
+  - /api/ipam/prefixes/?limit=50
+  - /api/dcim/sites/?limit=50
+  - /api/dcim/devices/?limit=50
+  - /api/dcim/virtual-machines/?limit=50
+  - /api/status/

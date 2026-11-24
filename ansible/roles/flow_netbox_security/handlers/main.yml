@@ -1,0 +1,14 @@
+---
+# The handlers of the security and of the lifecycle of the NetBox stack.
+- name: Reload the systemd manager
+  ansible.builtin.systemd:
+    daemon_reload: true
+  # The unit file changed, and the systemd manager has to read it again
+  # before the unit is used.
+
+- name: Restart the NetBox stack
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_security_unit_name }}"
+    state: restarted
+  # The unit is the only owner of the project. A restart that bypassed it
+  # would leave the containers running behind a stopped unit.

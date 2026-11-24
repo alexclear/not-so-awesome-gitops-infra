@@ -24,6 +24,21 @@ AssertPathIsMountPoint={{ flow_collector_lifecycle_data_root }}
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
+# The console of the laboratory is published to the LAN by the role
+# `flow_collector_lan_console`, and its publication is restricted by the
+# chain of the firewall.
+#
+# ACT-NETFLOW-LAB-05A bound the analytics path to that restriction. The
+# unit **requires** the unit of the restoration, so that the rules of
+# the firewall are written before the container of the reverse proxy
+# publishes the port, and the unit of the restoration is **stopped**
+# together with the daemon of Docker (`PartOf=`), so that the rules are
+# restored after the daemon rebuilt its chains.
+#
+# The dependency is a **requirement**, and not only an ordering: a unit
+# whose requirement is not met is not started at all.
+Requires=flow-collector-docker-user.service
+After=flow-collector-docker-user.service
 # The receiver is **gated** by the startup preflight of the laboratory.
 #
 # **This is the boot-time contract of the ingestion.** The preflight
@@ -104,6 +119,26 @@ Environment=COMPOSE_PROJECT_NAME={{ flow_collector_lifecycle_compose_project }}
 # is a gate that the receiver itself consults when it starts. The two
 # share their policy, and they never share their lifecycle.
 ExecStartPre={{ (flow_collector_lifecycle_capacity_preflight_program ~ ' ' ~ '--mount-point ' ~ flow_collector_data_root ~ ' ' ~ '--suspend-percent ' ~ flow_collector_lifecycle_capacity_preflight_suspend_percent ~ ' ' ~ '--minimum-free-bytes ' ~ flow_collector_lifecycle_capacity_preflight_minimum_free_bytes) ~ ((' --expected-filesystem-uuid ' ~ flow_collector_data_disk_uuid) if flow_collector_data_disk_uuid | length > 0 else '') }}
+# The console of the laboratory is published to the LAN, and the
+# publication is restricted by the chain of the firewall. The **gate**
+# below verifies the effective policy of the firewall before the project
+# is started.
+#
+# The gate is **read-only**: it reads the rules of the kernel and it
+# reports whether they are the rules that the laboratory requires. It
+# does not write a rule, and it does not touch the chains of Docker.
+#
+# The gate is **independent** of the state of the unit of the
+# restoration. The unit of the restoration is a `oneshot` with
+# `RemainAfterExit=true`, and it therefore reports `active (exited)` for
+# the whole lifetime of the boot — even after Docker rebuilt its chains
+# and the rules were gone. A stale state of that unit is never accepted
+# as a proof that the restriction of the console is in place.
+#
+# A gate that fails means that the `ExecStart=` below does **not** run:
+# the console is not published without its source restriction, and the
+# laboratory fails closed.
+ExecStartPre={{ flow_collector_lifecycle_firewall_verify_program }}
 ExecStart=/usr/bin/docker compose \
 {% for file in flow_collector_lifecycle_compose_files %}    --file {{ file }} \
 {% endfor %}    up --detach --remove-orphans

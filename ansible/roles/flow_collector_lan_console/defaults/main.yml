@@ -69,6 +69,11 @@ flow_collector_lan_console_container_port: 8443
 # through the translation of the address.
 flow_collector_lan_console_bridge: br-akvorado
 
+# The container of the reverse proxy. The role reads its metadata from
+# Docker to diagnose the publication of the console, and it never writes
+# the rules of the `nat` table of Docker.
+flow_collector_lan_console_proxy_container: akvorado-traefik-1
+
 # The domain of the certificate of the console. The certificate is issued by
 # the local certificate authority of the laboratory, and it carries the
 # address of the collector as a subject alternative name, so that a client
@@ -81,7 +86,37 @@ flow_collector_lan_console_realm: "NetFlow laboratory"
 
 # The directory of the TLS material of the console. The material lives on
 # the dedicated data disk of the laboratory.
+#
+# The directory is mounted into the container of the reverse proxy, and
+# it therefore carries **no private key of the certificate authority**.
+# The proxy terminates TLS with the certificate of the console; it never
+# signs anything, and it has no reason to read the signing key.
 flow_collector_lan_console_tls_dir: /srv/flow-data/akvorado/tls
+
+# The directory of the private key of the certificate authority.
+#
+# The directory is **root-only** and it is **not** mounted into any
+# container. The key signs the certificate of the console, and the
+# renewal of the certificate needs it; the reverse proxy needs neither
+# the key nor the directory that holds it.
+#
+# The directory lives outside the data disk of the laboratory on
+# purpose: the data disk is mounted into the containers of the project,
+# and a directory that is mounted into a container is readable by the
+# process of that container.
+flow_collector_lan_console_pki_dir: /var/lib/flow-collector-pki
+
+# The private key of the certificate authority of the laboratory. It is
+# owned by `root` alone and its mode is `0600`.
+flow_collector_lan_console_ca_key_file: >-
+  {{ flow_collector_lan_console_pki_dir }}/ca.key
+
+# The certificate of the certificate authority. The **public** half of
+# the key pair stays in the directory that is mounted into the
+# container: the proxy presents it as the chain of the certificate of
+# the console.
+flow_collector_lan_console_ca_crt_file: >-
+  {{ flow_collector_lan_console_pki_dir }}/ca.crt
 
 # The lifetime of the certificate of the console, in days.
 flow_collector_lan_console_tls_validity_days: 825
@@ -114,6 +149,105 @@ flow_collector_lan_console_users_file: /srv/flow-data/akvorado/tls/users.htpassw
 # consults for every packet of a published port and which is under the
 # control of the operator.
 flow_collector_lan_console_firewall_backend: ufw
+
+# --- The restriction of the published console --------------------------------
+#
+# ACT-NETFLOW-LAB-05A corrected the restriction of the published port.
+#
+# The predecessor of this role selected the **host** port of the
+# publication:
+#
+#   -A DOCKER-USER ! -s 192.168.50.0/24 -p tcp -m tcp --dport 18443 -j DROP
+#
+# Docker translates the published port **before** the `filter` table
+# reads the packet: the `nat/PREROUTING` chain rewrites the destination
+# of the packet from `192.168.50.69:18443` to the address of the
+# container and to the container port `8443`. The rule therefore never
+# matched the forwarded traffic, and the console was reachable from
+# every source that could reach the host.
+#
+# The rule below selects the **original** destination of the connection
+# instead. The conntrack subsystem records it before the translation
+# and keeps it for the whole lifetime of the connection, so the rule
+# survives the recreation of the container of the reverse proxy and
+# does not depend on the dynamic address of that container.
+
+# The chain that the operator owns.
+#
+# The chain is **not** a chain of Docker. Docker owns the chain
+# `DOCKER-USER` and rebuilds it when the daemon starts, and it owns the
+# chain `DOCKER` of the `nat` table as well. The rules of the
+# laboratory therefore live in a chain of their own, and `DOCKER-USER`
+# only **jumps** to it.
+#
+# A jump is a single rule that Docker does not remove, and the rules of
+# the laboratory survive the recreation of the chain of Docker.
+flow_collector_lan_console_firewall_chain: >-
+  {{ flow_collector_lifecycle_firewall_chain }}
+
+# The comment that marks the rules that this role owns. The comment is
+# the **deterministic** identity of the rules: the role finds its own
+# rules by the comment, removes exactly those, and leaves every rule
+# that it does not own untouched.
+flow_collector_lan_console_firewall_comment: >-
+  {{ flow_collector_lifecycle_firewall_comment }}
+
+# The chain of Docker that the laboratory jumps to. Docker consults it
+# for every packet of a published port.
+flow_collector_lan_console_firewall_docker_chain: >-
+  {{ flow_collector_lifecycle_firewall_docker_chain }}
+
+# The interface of the collector that carries the trusted LAN. The rule
+# is scoped to it, so that the traffic of the containers themselves is
+# not affected.
+flow_collector_lan_console_firewall_interface: >-
+  {{ flow_collector_lifecycle_firewall_interface }}
+
+# The destination that the rule selects: the **original** destination of
+# the connection, which is the address and the host port of the
+# publication.
+flow_collector_lan_console_firewall_original_address: >-
+  {{ flow_collector_lan_console_expected_address }}
+flow_collector_lan_console_firewall_original_port: >-
+  {{ flow_collector_lan_console_port }}
+
+# The table of the firewall that carries the chain. Docker consults the
+# `filter` table for the traffic of a published port.
+flow_collector_lan_console_firewall_table: >-
+  {{ flow_collector_lifecycle_firewall_table }}
+
+# The backend of the firewall of the guest. The role refuses to touch the
+# firewall of a guest whose Docker daemon uses another backend, because
+# the chain of Docker and the syntax of its rules depend on it.
+flow_collector_lan_console_firewall_docker_backend: iptables
+
+# The implementation of `iptables` that the guest uses. The `nft`
+# implementation and the `legacy` implementation print the rules of a
+# chain in the same order and accept the same extensions, but the
+# laboratory verifies the implementation and refuses to write rules into
+# a guest that uses another one.
+flow_collector_lan_console_firewall_iptables_implementation: >-
+  {{ flow_collector_lifecycle_firewall_iptables_implementation }}
+
+# The binary of `iptables` that the laboratory uses. The path is named in
+# full, because the units of the laboratory run with a minimal `PATH`.
+flow_collector_lan_console_iptables_binary: >-
+  {{ flow_collector_lifecycle_iptables_binary }}
+
+# The script that **reads** the effective policy of the firewall and
+# reports whether it is the policy that the laboratory requires. The
+# script never writes a rule.
+#
+# The unit of the analytics path runs it as its startup gate, and the
+# unit of the restoration runs it after it wrote the policy. A console
+# whose restriction is absent therefore never starts.
+#
+# The scripts are installed by the role that owns the lifecycle of the
+# analytics path, because **that** role installs the unit that consults
+# them. The role that owns the LAN console installs the unit of the
+# restoration, and the unit runs the policy script.
+flow_collector_lan_console_verify_script: >-
+  {{ flow_collector_lifecycle_firewall_verify_program }}
 
 # The account that owns the credentials of the console. The container of the
 # reverse proxy runs under this account, and it reads the htpasswd file from

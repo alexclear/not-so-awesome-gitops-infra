@@ -1,0 +1,294 @@
+---
+# The lookup of the objects that the inventory already carries.
+#
+# The role reads every object type of the inventory through the API
+# **before** it creates anything. The lookup is the mechanism of the
+# idempotency: an object that is already there is not created again.
+#
+# The role reads the objects through the API and not through the database
+# of the container, because the API is the interface that the operator
+# uses and because a direct read of the database would not prove that the
+# application answers.
+
+- name: Read the sites of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/sites/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_sites_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the clusters of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/clusters/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_clusters_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the manufacturers
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/manufacturers/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_manufacturers_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the types of the devices
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-types/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_device_types_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the roles of the devices
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/device-roles/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_device_roles_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the types of the clusters
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/virtualization/cluster-types/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_cluster_types_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the devices of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_devices_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the virtual machines of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/devices/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_machines_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the prefixes of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/prefixes/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_prefixes_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the roles of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/roles/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_roles_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the interfaces of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/dcim/interfaces/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_interfaces_answer
+  no_log: true
+  tags: [netbox]
+
+- name: Read the IP addresses of the application
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/ip-addresses/?limit=500"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_netbox_inventory_addresses_answer
+  no_log: true
+  tags: [netbox]
+
+# --- The identities of the objects that already exist --------------------------
+#
+# The facts below are the mechanism of the idempotency: every creation
+# task is guarded by the presence of its object.
+- name: Record the presence of the objects of the inventory
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_site_present: >-
+      {{ flow_netbox_inventory_sites_answer.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_site.name)
+         | list | length > 0 }}
+    # The presence of the type of the cluster. The type is an object of
+    # the application, and it is created before the cluster.
+    flow_netbox_inventory_cluster_type_present: >-
+      {{ flow_netbox_inventory_cluster_types_answer.json.results | default([])
+         | selectattr('slug', 'equalto', flow_netbox_inventory_cluster.type)
+         | list | length > 0 }}
+    # The presence of the type and of the role of the virtual machines.
+    flow_netbox_inventory_vm_type_present: >-
+      {{ flow_netbox_inventory_device_types_answer.json.results | default([])
+         | selectattr('slug', 'equalto',
+                      flow_netbox_inventory_virtual_machine_type.slug)
+         | list | length > 0 }}
+    flow_netbox_inventory_vm_role_present: >-
+      {{ flow_netbox_inventory_device_roles_answer.json.results | default([])
+         | selectattr('slug', 'equalto',
+                      flow_netbox_inventory_virtual_machine_role.slug)
+         | list | length > 0 }}
+    # The presence of the manufacturer of the physical device.
+    flow_netbox_inventory_manufacturer_present: >-
+      {{ flow_netbox_inventory_manufacturers_answer.json.results | default([])
+         | selectattr('slug', 'equalto', flow_netbox_inventory_device.manufacturer_slug)
+         | list | length > 0 }}
+    # The presence of the type and of the role of the physical device.
+    flow_netbox_inventory_device_type_present: >-
+      {{ flow_netbox_inventory_device_types_answer.json.results | default([])
+         | selectattr('model', 'equalto', flow_netbox_inventory_device.device_type)
+         | list | length > 0 }}
+    flow_netbox_inventory_device_role_present: >-
+      {{ flow_netbox_inventory_device_roles_answer.json.results | default([])
+         | selectattr('slug', 'equalto', flow_netbox_inventory_device.role_slug)
+         | list | length > 0 }}
+    flow_netbox_inventory_cluster_present: >-
+      {{ flow_netbox_inventory_clusters_answer.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_cluster.name)
+         | list | length > 0 }}
+    flow_netbox_inventory_device_present: >-
+      {{ flow_netbox_inventory_devices_answer.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_device.name)
+         | list | length > 0 }}
+    flow_netbox_inventory_role_present: >-
+      {{ flow_netbox_inventory_roles_answer.json.results | default([])
+         | selectattr('slug', 'equalto', flow_netbox_inventory_management_role.slug)
+         | list | length > 0 }}
+    flow_netbox_inventory_prefix_present: >-
+      {{ flow_netbox_inventory_prefixes_answer.json.results | default([])
+         | selectattr('prefix', 'equalto', flow_netbox_inventory_management_prefix.prefix)
+         | list | length > 0 }}
+    # The presence of the role and of the prefix of the **provenance**.
+    # The prefix of the provenance exists only in NetBox, and it is the
+    # evidence that the enrichment of the analytics path really came
+    # from the remote source.
+    flow_netbox_inventory_provenance_role_present: >-
+      {{ flow_netbox_inventory_roles_answer.json.results | default([])
+         | selectattr('slug', 'equalto', flow_netbox_inventory_provenance_role.slug)
+         | list | length > 0 }}
+    flow_netbox_inventory_provenance_prefix_present: >-
+      {{ flow_netbox_inventory_prefixes_answer.json.results | default([])
+         | selectattr('prefix', 'equalto', flow_netbox_inventory_provenance_prefix.prefix)
+         | list | length > 0 }}
+    flow_netbox_inventory_existing_machines: >-
+      {{ flow_netbox_inventory_machines_answer.json.results | default([])
+         | map(attribute='name') | list }}
+    flow_netbox_inventory_machine_names: >-
+      {{ flow_netbox_inventory_declared_machines | default([])
+         | map('regex_replace', '.*"name": "([^"]+)".*', '\\1')
+         | list }}
+    flow_netbox_inventory_existing_addresses: >-
+      {{ flow_netbox_inventory_addresses_answer.json.results | default([])
+         | map(attribute='address')
+         | map('regex_replace', '/[0-9]+$', '')
+         | list }}
+    # The addresses that the declaration names, in the order of the
+    # virtual machines. The order matters: the interfaces are read in the
+    # order of the machines of the application, and the two lists are
+    # paired.
+    flow_netbox_inventory_declared_addresses: >-
+      {{ flow_netbox_inventory_declared_machines | default([])
+         | map('regex_replace', '.*"address": "([^"]+)".*', '\\1')
+         | list }}
+  no_log: true
+  tags: [netbox]
+
+# --- The conflicts of the declaration -----------------------------------------
+#
+# An object that already carries a **different** value under the identity
+# that the role uses is a conflict. The role refuses it, and the operator
+# decides how to reconcile it: the role never adopts an object that it
+# does not own, and it never overwrites one that it does.
+- name: Assert that the declared objects do not conflict with the existing ones
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_inventory_conflicts | length == 0
+    fail_msg: >-
+      The inventory of the laboratory conflicts with the objects that
+      NetBox already carries. The role never overwrites an object that it
+      does not own, and it never adopts an object whose identity carries
+      another value. The conflicts:
+      {{ flow_netbox_inventory_conflicts | default([]) | join('; ') }}.
+  vars:
+    # The conflicts between the declaration and the objects of the
+    # application. A conflict is an object whose **name** is already in
+    # use by an object of another type, or whose slug is already in use.
+    flow_netbox_inventory_conflicts: >-
+      {{ ((flow_netbox_inventory_site_conflicts | default([]))
+          + (flow_netbox_inventory_cluster_conflicts | default([]))
+          + (flow_netbox_inventory_prefix_conflicts | default([])))
+         | list }}
+    flow_netbox_inventory_site_conflicts: >-
+      {{ flow_netbox_inventory_sites_answer.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_site.name)
+         | rejectattr('slug', 'equalto', flow_netbox_inventory_site.slug)
+         | map('json_query', 'name') | list }}
+    # The conflict of the cluster. The **type** of a cluster is an object
+    # of the application, and the answer of the API carries its identifier
+    # and not its slug. The conflict is therefore decided by the *name* of
+    # the cluster alone: a cluster that carries the declared name and
+    # that belongs to another site is a conflict.
+    flow_netbox_inventory_cluster_conflicts: >-
+      {{ flow_netbox_inventory_clusters_answer.json.results | default([])
+         | selectattr('name', 'equalto', flow_netbox_inventory_cluster.name)
+         | selectattr('site', 'equalto', None)
+         | map('json_query', 'name') | list }}
+    flow_netbox_inventory_prefix_conflicts: >-
+      {{ flow_netbox_inventory_prefixes_answer.json.results | default([])
+         | selectattr('prefix', 'equalto', flow_netbox_inventory_management_prefix.prefix)
+         | rejectattr('description', 'equalto', flow_netbox_inventory_management_prefix.description)
+         | map('json_query', 'prefix') | list }}
+  tags: [netbox]

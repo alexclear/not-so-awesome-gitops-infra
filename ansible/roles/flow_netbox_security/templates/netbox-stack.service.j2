@@ -1,0 +1,103 @@
+[Unit]
+Description=NetBox IPAM and infrastructure source of truth of the homelab
+Documentation=https://docs.netbox.dev/
+# The unit owns the lifecycle of the whole Compose project. It exists so
+# that the lifecycle of NetBox is **authoritative**: the reboot starts this
+# unit, and nothing else starts the project.
+#
+# The unit is **separate** from `akvorado-stack.service`. The capacity
+# guard of the analytics path names only the units of the analytics path,
+# and the firewall containment of the console names only the publisher of
+# the console. Neither of them can suspend or stop NetBox, and NetBox
+# cannot suspend or stop the analytics path.
+#
+# The project writes its persistent data onto the dedicated data disk, so
+# the unit declares the same mount dependency that the archive path
+# declares:
+#
+#   RequiresMountsFor=      pulls the mount unit in and orders the unit
+#                           after it;
+#   AssertPathIsMountPoint= refuses the start when the path is an
+#                           ordinary directory, so a missing mount is a
+#                           *visible startup failure* and not a silent
+#                           fallback to the root filesystem.
+RequiresMountsFor={{ flow_netbox_security_data_root }}
+AssertPathIsMountPoint={{ flow_netbox_security_data_root }}
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+# The unit runs the Compose project and **stays active** while the
+# containers run.
+#
+# `docker compose up --detach` returns as soon as the containers are
+# created, so a unit of the type `exec` would see its process exit
+# immediately and systemd would run the `ExecStop` of the unit right away
+# — the unit would stop the containers that it had just started. The
+# unit is therefore a `oneshot` that *remains active* after it has
+# succeeded.
+Type=oneshot
+RemainAfterExit=true
+WorkingDirectory={{ flow_netbox_security_compose_root }}
+Environment=COMPOSE_PROJECT_NAME={{ flow_netbox_security_compose_project }}
+# The **read-only** preflight gates the start of the project.
+#
+# It verifies the identity of the data filesystem before the first
+# container is created. A failure of the preflight means that the
+# `ExecStart=` below does **not** run: the database of NetBox is never
+# initialised on the operating system filesystem underneath a missing
+# data disk.
+ExecStartPre={{ flow_netbox_security_mount_verify_program }} --mount-point {{ flow_netbox_security_data_root }}{% if flow_netbox_security_expected_filesystem_uuid | length > 0 %} --expected-filesystem-uuid {{ flow_netbox_security_expected_filesystem_uuid }}{% endif %} --minimum-free-bytes {{ flow_netbox_minimum_free_bytes }}
+ExecStart=/usr/bin/docker compose \
+{% for file in flow_netbox_security_compose_files %}    --file {{ file }} \
+{% endfor %}    up --detach --remove-orphans
+# The stop of the unit **removes** the containers of the project, and it
+# does not only stop them.
+#
+# The volumes of the project are **not** removed: the data of NetBox lives
+# on the dedicated data disk and has to survive the stop.
+#
+# `docker compose down --volumes` is forbidden: it would destroy the
+# database of the deployment, and the deployment never does it.
+ExecStop=/usr/bin/docker compose \
+{% for file in flow_netbox_security_compose_files %}    --file {{ file }} \
+{% endfor %}    down --timeout {{ flow_netbox_security_stop_timeout_seconds }} --remove-orphans
+# The cleanup runs **again**, after the stop of the unit.
+#
+# The `ExecStop` above runs while the `ExecStart` may still be in flight:
+# systemd interrupts the `docker compose up` of the start, and the
+# interruption can leave the containers that the start had already created
+# **running**. The `ExecStopPost` runs after the unit has been stopped,
+# so the interruption of the start has already happened.
+ExecStopPost=/usr/bin/docker compose \
+{% for file in flow_netbox_security_compose_files %}    --file {{ file }} \
+{% endfor %}    down --timeout {{ flow_netbox_security_stop_timeout_seconds }} --remove-orphans
+TimeoutStartSec={{ flow_netbox_security_start_timeout_seconds }}
+TimeoutStopSec={{ flow_netbox_security_stop_timeout_seconds }}
+# The unit is stopped on purpose by the operator, and the stop is a
+# success of the unit.
+SuccessExitStatus=0 130
+# The unit does **not** restart itself.
+#
+# The lifecycle of the project is owned by the unit being *enabled*, which
+# starts it after a reboot, and by the operator.
+Restart=no
+KillMode=mixed
+FinalKillSignal=SIGKILL
+SendSIGKILL=yes
+# The unit drives the Docker client and writes into the Compose project
+# directory on the data disk.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ flow_netbox_security_data_root }}
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

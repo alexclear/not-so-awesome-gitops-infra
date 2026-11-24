@@ -1,0 +1,29 @@
+---
+# The verification of the NetBox deployment.
+#
+# The role proves that the deployment is **usable**: the web interface
+# answers over the loopback, the administrator can sign in and out, the
+# API answers authenticated requests, and the API does not answer with an
+# HTTP 500 under a sustained load.
+#
+# The role is read-only. It never changes the deployment.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Verify the web interface and the API
+  ansible.builtin.include_tasks:
+    file: api.yml
+  tags: [netbox]
+
+- name: Verify the stability of the API under a sustained load
+  ansible.builtin.include_tasks:
+    file: stability.yml
+  tags: [netbox]
+
+- name: Verify the lifecycle independence of the deployment
+  ansible.builtin.include_tasks:
+    file: lifecycle.yml
+  tags: [netbox]

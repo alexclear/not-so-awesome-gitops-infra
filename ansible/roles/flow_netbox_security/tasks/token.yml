@@ -1,0 +1,141 @@
+---
+# The read-only service identity of the analytics path.
+#
+# The account may read the prefixes of NetBox and their metadata, and
+# nothing else. The account is created through the management command of
+# the application, because the REST API cannot create a **user** with a
+# permission set: the account is an object of the application, and its
+# permissions are the objects of the permission model.
+#
+# The token is a **v2** token with `write_enabled=false`. The plaintext of
+# a v2 token is available **only** at the creation: the database stores
+# an HMAC digest and the identification key, and the plaintext cannot be
+# recovered.
+#
+# The plaintext was therefore captured **once**, into the SOPS-managed
+# secret of the deployment. The role reuses the captured value and never
+# creates a second token on a rerun: a second token would be a second
+# credential that nobody retires.
+
+- name: Read the service identity of the analytics path
+  ansible.builtin.shell:
+    # The program is fed to the management command over its **standard
+    # input**. The option `-c` of the command does not flush the output of
+    # the program, and the answer of the probe would then be empty.
+    cmd: >-
+      docker cp /usr/local/sbin/netbox-probe-users
+      {{ flow_netbox_security_container_netbox }}:/tmp/netbox-probe-users
+      && docker exec -i --workdir /opt/netbox/netbox
+      {{ flow_netbox_security_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py shell
+      < /usr/local/sbin/netbox-probe-users
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_security_account
+  tags: [netbox]
+
+- name: Record the accounts that the application carries
+  ansible.builtin.set_fact:
+    # The accounts of the application, as the probe reports them.
+    flow_netbox_security_accounts: >-
+      {{ flow_netbox_security_account.stdout | default('')
+         | regex_findall('^USERS=(.*)$', multiline=True)
+         | first | default('')
+         | split(',') }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Create the service identity of the analytics path
+  ansible.builtin.command:
+    cmd: >-
+      docker exec --workdir /opt/netbox/netbox
+      {{ flow_netbox_security_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py createsuperuser --noinput
+      --username {{ flow_netbox_security_integration_user }}
+      --email {{ flow_netbox_security_integration_email }}
+  changed_when: true
+  register: flow_netbox_security_integration_create
+  when: flow_netbox_security_integration_user not in flow_netbox_security_accounts
+  tags: [netbox]
+
+# --- The permissions of the service identity ----------------------------------
+#
+# The identity is **not** a superuser. It may read the prefixes and their
+# metadata, and it may read nothing else.
+#
+# The permissions are granted through the management command of the
+# application, because the REST API of NetBox 4.7 cannot express a
+# permission on an object type without a restriction that names the
+# objects.
+- name: Install the program that grants the read permissions
+  ansible.builtin.copy:
+    src: netbox_grant_read
+    dest: /usr/local/sbin/netbox-grant-read
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]
+
+- name: Grant the read permissions of the prefixes to the service identity
+  ansible.builtin.shell:
+    # The program is fed to the management command over its **standard
+    # input**, because the option `-c` of the command does not accept a
+    # loop and does not flush the output of the program.
+    cmd: >-
+      docker cp /usr/local/sbin/netbox-grant-read
+      {{ flow_netbox_security_container_netbox }}:/tmp/netbox-grant-read
+      && docker exec -i --workdir /opt/netbox/netbox
+      -e NETBOX_INTEGRATION_USER={{ flow_netbox_security_integration_user }}
+      {{ flow_netbox_security_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py shell
+      < /usr/local/sbin/netbox-grant-read
+  # The program reports whether it changed the state of the identity, and
+  # the task is therefore changed only when the program wrote.
+  # The program reports `CHANGED:` when it wrote, and `UNCHANGED:` when
+  # it did not. The search is therefore on the **beginning** of a line:
+  # the marker `UNCHANGED:` carries the marker `CHANGED:` inside it.
+  changed_when: >-
+    'CHANGED:' in flow_netbox_security_integration_grant.stdout
+    and 'UNCHANGED:'
+    not in flow_netbox_security_integration_grant.stdout
+  register: flow_netbox_security_integration_grant
+  tags: [netbox]
+
+- name: Read the permissions of the service identity
+  ansible.builtin.shell:
+    # The program is fed to the management command over its **standard
+    # input**. The option `-c` of the command does not flush the output of
+    # the program, and the answer of the probe would then be empty.
+    cmd: >-
+      docker cp /usr/local/sbin/netbox-probe-users
+      {{ flow_netbox_security_container_netbox }}:/tmp/netbox-probe-users
+      && docker exec -i --workdir /opt/netbox/netbox
+      {{ flow_netbox_security_container_netbox }}
+      /opt/netbox/venv/bin/python manage.py shell
+      < /usr/local/sbin/netbox-probe-users
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_security_integration_permissions
+  tags: [netbox]
+
+- name: Assert that the service identity is a least-privilege identity
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_security_integration_permissions.rc == 0
+      - flow_netbox_security_integration_permissions.stdout
+        is search('SUPERUSER:' ~ flow_netbox_security_integration_user ~ '=False')
+      - flow_netbox_security_integration_permissions.stdout
+        is search('FLAGS:' ~ flow_netbox_security_integration_user
+                  ~ '=.*can_view')
+      - flow_netbox_security_integration_permissions.stdout
+        is not search('FLAGS:' ~ flow_netbox_security_integration_user
+                      ~ '=.*(can_add|can_change|can_delete)')
+    fail_msg: >-
+      The service identity {{ flow_netbox_security_integration_user }} is
+      not a least-privilege identity. It must not be a superuser, and it
+      must not carry a permission that writes. The observed accounts:
+      {{ flow_netbox_security_integration_permissions.stdout | default('') | trim }}
+      {{ flow_netbox_security_integration_permissions.stderr | default('') | trim }}.
+  tags: [netbox]

@@ -1,0 +1,401 @@
+---
+# The defaults of the NetBox enrichment of the analytics path.
+#
+# The role connects the outlet of Akvorado to NetBox through the
+# **native** feature of the release: `networks.network-sources`. No
+# custom synchronisation service is installed, and no data is copied
+# between the two systems.
+#
+# The connection runs over a **dedicated** Docker network that is shared
+# by exactly two containers: the web interface of NetBox and the outlet
+# of Akvorado. The PostgreSQL cluster, the Valkey instances and the
+# administrative socket of Docker are **not** on that network.
+
+# The name of the dedicated Docker network of the integration.
+#
+# The network is created by the role and it is **not** the network of the
+# project of NetBox and **not** the network of the project of the
+# analytics path: a shared network would give the outlet of Akvorado
+# access to the database of NetBox.
+flow_akvorado_netbox_network: netbox-akvorado
+
+# The name of the bridge of the dedicated network.
+#
+# The name of the interface of a bridge of Linux is limited to **15**
+# characters, and the daemon of Docker refuses a longer name with the
+# error `numerical result out of range`.
+flow_akvorado_netbox_bridge_name: br-nb-akvorado
+
+# The name of the service of NetBox **inside** the dedicated network.
+#
+# The name is the name of the service of the Compose project of NetBox,
+# and the role proves that it resolves inside the network before the
+# outlet is reconfigured.
+flow_akvorado_netbox_service_name: netbox
+
+# The port of the web interface of NetBox inside the container.
+flow_akvorado_netbox_container_port: 8080
+
+# The URL that the outlet of Akvorado reads.
+flow_akvorado_netbox_url: >-
+  http://{{ flow_akvorado_netbox_service_name }}:{{ flow_akvorado_netbox_container_port }}/api/ipam/prefixes/?limit=500
+
+# The interval between two fetches of the source.
+flow_akvorado_netbox_interval: 10m
+
+# The pagination of the source.
+#
+# The mode `link-next` follows the `next` link that the API of NetBox
+# returns, and it therefore reads **every** page of the answer and not
+# only the first one.
+flow_akvorado_netbox_pagination: link-next
+
+# The transformation of the answer of the API.
+#
+# The transformation maps the fields of the API of NetBox 4.7 onto the
+# fields that the release of Akvorado understands:
+#
+#   prefix  the CIDR of the prefix;
+#   name    the description of the prefix, or the CIDR itself;
+#   role    the name of the role of the prefix, or an empty string;
+#   tenant  the name of the tenant of the prefix, or an empty string;
+#   site    the name of the site of the prefix, or an empty string.
+#
+# The fields that the API answers with `null` become empty strings, so
+# that a prefix without a role, without a tenant or without a site does
+# not break the parsing of the source.
+#
+# The `site` is read from the **scope** of the prefix, and the role
+# proves that the scope of the prefix is a site before the outlet is
+# reconfigured: a prefix that is scoped to another object must not be
+# misclassified as a site.
+flow_akvorado_netbox_transform: |
+  .results[] |
+  {
+    prefix: .prefix,
+    name: (.description // .prefix),
+    role: (.role.name // ""),
+    tenant: (.tenant.name // ""),
+    site: (
+      if .scope_type == "dcim.site" then (.scope.name // "")
+      else "" end
+    )
+  }
+
+# The directory of the configuration of the analytics path.
+flow_akvorado_netbox_config_dir: /srv/flow-data/akvorado/config
+
+# --- The permissions of the rendered configuration of the outlet ------------------
+#
+# The rendered configuration of the outlet carries the **read-only token**
+# of the service identity of NetBox. The file is therefore not readable by
+# every account of the guest: it is readable by the account of the outlet
+# and by root, and by nobody else.
+#
+# The upstream release of Akvorado is a **distroless** image, and the
+# container of the outlet therefore runs as the account `nonroot`, uid
+# 65532, and not as root. The file is owned by that account, and its mode
+# grants the read to the owner alone.
+#
+# The role proves the **effective** access of the file: it reads the
+# identity of the container of the outlet and it verifies that the file is
+# readable by that account and by nobody else.
+flow_akvorado_netbox_outlet_uid: 65532
+flow_akvorado_netbox_outlet_gid: 65532
+flow_akvorado_netbox_outlet_config_mode: "0400"
+
+# The **negative control** of the effective access.
+#
+# The role proves that the rendered configuration of the outlet is
+# readable by the account of the outlet and by **nobody else**. The
+# negative control is a read attempt with **another** unprivileged
+# identity, and it has to be refused by the kernel.
+#
+# The identity is the account `nobody` of the guest, uid 65534, and it is
+# distinct from the identity of the outlet. A control that used the
+# identity of the outlet would prove nothing.
+flow_akvorado_netbox_access_denied_uid: 65534
+
+# The image of the **probe** of the effective access.
+#
+# The probe runs with the identity that the attempt declares, and the
+# identity is set by Docker itself with `--user`: the probe only asks
+# the kernel for the permission to read the file.
+#
+# The image is pinned by its **immutable digest**, exactly like every
+# other image of the laboratory. A tag is only the name of an image, and
+# the name of an image that moves is not the identity of an image.
+#
+# The digest was resolved from the registry on 2026-11-23 for the
+# `linux/amd64` platform of the guest:
+#
+#   $ curl -sS -o /dev/null -D - \
+#       -H "Authorization: Bearer $TOKEN" \
+#       -H "Accept: application/vnd.oci.image.index.v1+json" \
+#       https://registry-1.docker.io/v2/library/alpine/manifests/3.21
+#   docker-content-digest: sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+flow_akvorado_netbox_access_probe_image: >-
+  docker.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+
+# The directory of the configuration **inside** the containers of the
+# analytics path. The Compose project mounts the directory of the
+# configuration of the guest on that path, and the pinned application
+# reads the declaration from there.
+flow_akvorado_netbox_container_config_dir: /etc/akvorado
+
+# The Compose files and the project of the analytics path.
+flow_akvorado_netbox_compose_project: akvorado
+flow_akvorado_netbox_compose_root: /srv/flow-data/akvorado
+flow_akvorado_netbox_compose_files:
+  - /srv/flow-data/akvorado/docker-compose.yml
+  - /srv/flow-data/akvorado/docker-compose-lab.yml
+
+# The container of the outlet of the analytics path.
+flow_akvorado_netbox_outlet_container: akvorado-akvorado-outlet-1
+
+# The container of the orchestrator of the analytics path. The container
+# carries the pinned image of the release and it parses the configuration
+# of the project, so it is the authority on the validity of the
+# configuration.
+flow_akvorado_netbox_orchestrator_container: akvorado-akvorado-orchestrator-1
+
+# The unit that owns the lifecycle of the analytics path. The role
+# restarts the project **through** the unit, so that the containers of the
+# project are never left running behind a stopped unit.
+flow_akvorado_netbox_lifecycle_unit_name: akvorado-stack.service
+
+# The prefix that the laboratory declared statically before the
+# integration. The integration does not replace it: the static definition
+# and the remote source coexist, and the role records the precedence.
+flow_akvorado_netbox_static_prefix: 192.168.50.0/24
+flow_akvorado_netbox_static_name: lab-internal
+flow_akvorado_netbox_static_role: internal
+flow_akvorado_netbox_static_tenant: laboratory
+
+# --- The provenance of the enrichment --------------------------------------------
+#
+# The name `lab-internal` is declared in the **static** configuration of
+# the outlet, and the static definition has the precedence over the remote
+# source. An assertion that observes that name in ClickHouse therefore
+# proves nothing: it would pass even if the source of NetBox supplied
+# nothing at all.
+#
+# The provenance of the enrichment is therefore proven with a prefix that
+# exists **only** in NetBox. The prefix is declared by the role of the
+# inventory, it is absent from the static configuration of the outlet, and
+# the rows of ClickHouse that carry it prove that the remote source
+# reached the rows.
+#
+# The prefix is a **documentation** range of the laboratory: it is
+# declared in NetBox, it is never routed, and it is the only object that
+# carries a name and a role that the static configuration does not carry.
+flow_akvorado_netbox_provenance_prefix: 198.51.100.0/24
+flow_akvorado_netbox_provenance_name: netbox-provenance
+flow_akvorado_netbox_provenance_role: provenance
+
+# --- The fixture of the provenance --------------------------------------------------
+#
+# The documentation range of the provenance never carries traffic on its
+# own, and the qualification therefore **generates** the flow that
+# carries the provenance. The program emits a real NetFlow v9 datagram
+# and the sender puts it on the wire.
+#
+# The **destination** of the flow is the address of the collector
+# itself, and it is a **real** address of the laboratory: the flow
+# travels the path of the collection, and it is the path that the
+# enrichment of the outlet observes.
+flow_akvorado_netbox_provenance_program: /usr/local/sbin/netbox-provenance-flow
+flow_akvorado_netbox_provenance_sender: /usr/local/sbin/netbox-provenance-send
+
+# The listener of the inlet. The inlet of Akvorado listens for NetFlow
+# v9 on the port that the laboratory declares, and the listener is
+# reached on the **loopback** of the guest.
+flow_akvorado_netbox_provenance_listener: >-
+  127.0.0.1:{{ flow_collector_akvorado_netflow_port }}
+
+# The destination of the flow of the provenance. It is the address of the
+# collector, and the flow therefore crosses the path of the collection.
+flow_akvorado_netbox_provenance_destination: "{{ flow_akvorado_netbox_provenance_source_peer }}"
+
+# The address of the peer of the flow of the provenance. The address is
+# the address of the collector itself, and the laboratory declares it
+# in the group variables of the collectors.
+flow_akvorado_netbox_provenance_source_peer: "{{ hostvars[inventory_hostname]['ansible_host'] | default('192.168.50.69') }}"
+
+# The counters of the flow of the provenance. The numbers are the ones of
+# a small flow, and they are the numbers of the **documentation** of the
+# fixture: the qualification proves the enrichment of the flow and not
+# the volume of a real traffic.
+flow_akvorado_netbox_provenance_packets: 100
+flow_akvorado_netbox_provenance_octets: 10000
+
+# --- The identity of the exporter of the fixture ------------------------------
+#
+# The **collector** resolves the metadata of an exporter with the
+# **address** that it observed for the flow. The static metadata of the
+# outlet declares one exporter per /32, and the resolution is a lookup
+# of the **longest** prefix that matches the address: an address that
+# the static metadata does not declare resolves to **no** exporter, and
+# the outlet refuses the flow under the error `metadata missing`.
+#
+# The fixture therefore binds its socket to the address of the collector
+# guest itself, and that address is the one of the exporter
+# `ubuntu-flow-collector-01` that the static metadata of the outlet
+# declares.
+#
+# The **binding** is only the identity of the exporter **at the
+# sender**. The datagram leaves the loopback of the guest towards the
+# published port of the inlet, and the daemon of Docker forwards it
+# through a NAT that may replace the source address with the address of
+# the gateway of the bridge. The qualification therefore observes the
+# identity of the exporter **at the collector**, in the columns
+# `ExporterAddress` and `ExporterName` of the archive, and it accepts
+# only the identity that the laboratory declares.
+flow_akvorado_netbox_provenance_source_address: >-
+  {{ hostvars[inventory_hostname]['ansible_host'] | default('192.168.50.69') }}
+
+# The **name** of the exporter of the fixture. The name is the identity
+# that the static metadata of the outlet attaches to the address of the
+# exporter, and the qualification reads it back from the archive: a name
+# that the outlet does not carry proves that the collector resolved
+# another exporter.
+#
+# The name is **not** declared here. The declaration of the outlet is
+# the authority on the names of the exporters, and the declaration lives
+# on the guest. The qualification therefore reads the declaration and
+# it resolves the name of the exporter whose address is the address of
+# the fixture. A declaration that carries no such exporter, or that
+# carries more than one, is refused.
+#
+# The value below is only the **fallback** of an observation that
+# observed nothing, and it is empty on purpose: an empty name never
+# matches a row of the archive, and the assertion of the identity of
+# the exporter therefore fails with a message that names the missing
+# observation.
+flow_akvorado_netbox_provenance_exporter_name: ""
+
+# --- The interfaces of the flow of the provenance -----------------------------
+#
+# The two **indexes** of the interfaces are mandatory for the outlet of
+# Akvorado. The enricher of the release refuses every flow whose `InIf`
+# and whose `OutIf` are both zero, and it counts the refusal under the
+# error `input and output interfaces missing`. A datagram without the
+# two fields is therefore a datagram that no row of ClickHouse will ever
+# carry, whatever the decoder and whatever the listener of the inlet.
+#
+# The index is the one of the interface `eth0` of the collector guest,
+# and the static metadata of the outlet declares it for the exporter
+# `ubuntu-flow-collector-01`. The role therefore proves that the
+# combination of the exporter and of the interface is one that the
+# **effective** configuration of the outlet accepts.
+flow_akvorado_netbox_provenance_input_interface: 2
+flow_akvorado_netbox_provenance_output_interface: 2
+
+# --- The rate of the sampling of the flow of the provenance -------------------
+#
+# The rate is mandatory as well, unless the outlet declares a
+# `default-sampling-rate` for the exporter of the flow. The laboratory
+# declares **no** default rate, and the enricher of the release
+# therefore refuses every flow whose rate is zero, under the error
+# `sampling rate missing`.
+#
+# The value is the one of the laboratory: a sampling factor of `1`
+# means that every packet is accounted for.
+flow_akvorado_netbox_provenance_sampling_rate: 1
+
+# --- The polling of the rows ----------------------------------------------------
+#
+# The ingestion of the analytics path is **asynchronous**: the inlet
+# decodes the datagram, Kafka carries it and the outlet writes it into
+# ClickHouse. The row of the flow of the provenance therefore appears
+# some time after the datagram was sent, and the qualification polls
+# for it.
+#
+# The polling is **bounded**: the number of attempts and the delay
+# between two attempts are declared here, and the qualification waits
+# at most for their product. A qualification that waits forever is a
+# qualification that never ends.
+#
+# The bound is generous enough for a busy laboratory and short enough
+# for an operator to wait for.
+flow_akvorado_netbox_provenance_poll_retries: 30
+flow_akvorado_netbox_provenance_poll_delay: 4
+
+# The identifier of the **observation domain** of the exporter of the
+# fixture.
+#
+# The identifier is a field of the header of the datagram of NetFlow v9,
+# and the specification defines it as the identifier of the observation
+# domain of the exporter. It is **not** the length of the datagram and
+# not the identifier of the template: a collector that reads the length
+# of the datagram as the domain keeps the templates of two domains apart,
+# and the record of the flow is then decoded against the template of
+# another domain.
+flow_akvorado_netbox_provenance_source_id: 256
+
+# The **discriminator** of the qualification.
+#
+# The identifier of the run is recorded, but it is **not** part of the
+# flow: a qualification that filters the rows on the name of the prefix
+# and on the moment of the qualification accepts the rows of another
+# qualification that ran in the same second.
+#
+# The **port of the source** of the flow is therefore the
+# discriminator: it is encoded in every flow that the qualification
+# generates, it is derived from the identifier of the run, and the
+# query of the rows asks for it. The port is derived by the role and
+# not declared here: a port that is declared here would be the same
+# for every run, and it would therefore discriminate nothing.
+#
+# The value below is the **default** of the derivation and the role
+# replaces it with the port that the identifier of the run yields.
+flow_akvorado_netbox_provenance_source_port: 0
+
+# The **sequence number** of the datagram of the fixture.
+#
+# The number is the counter of the export packets of the observation
+# domain, and the collector uses it to notice the packets that it
+# missed. The fixture sends the same datagram a few times, and the
+# number therefore counts the sends.
+flow_akvorado_netbox_provenance_sequence: 0
+
+# The **loopback** publication of the API of NetBox on the guest.
+#
+# The role reads the answer of the API from the guest, over the
+# publication that binds to the loopback only. The publication is the
+# one that the stack role of NetBox declares, and the role reads the
+# port of it from that declaration.
+flow_akvorado_netbox_loopback_url: >-
+  http://127.0.0.1:{{ flow_netbox_web_host_port }}
+
+# The disposable probe that proves the reach of the API of NetBox over
+# the dedicated network.
+#
+# The container of the outlet of the release is a **distroless** image and
+# it carries no HTTP client, and the probe therefore carries one. The
+# probe is attached to the dedicated network and to **nothing else**, and
+# it is removed again as soon as it has answered.
+#
+# The image is pinned by its **immutable digest**, exactly like the image
+# of the probe of the effective access: a tag is only the name of an
+# image, and the name of an image that moves is not the identity of an
+# image.
+flow_akvorado_netbox_probe_name: netbox-akvorado-probe
+flow_akvorado_netbox_probe_image: >-
+  docker.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+
+# The templates of the two projects.
+#
+# The role of the integration renders the Compose override of the
+# analytics path and the Compose file of NetBox, because both of them
+# declare the dedicated network of the integration. The templates are the
+# ones of the roles that **own** the two projects, and the role of the
+# integration never redeclares a service of a project that it does not
+# own.
+flow_akvorado_netbox_collector_compose_template: >-
+  {{ playbook_dir }}/../roles/flow_collector_akvorado/templates/docker-compose-lab.yml.j2
+flow_akvorado_netbox_stack_compose_template: >-
+  {{ playbook_dir }}/../roles/flow_netbox_stack/templates/docker-compose-lab.yml.j2
+
+# The name of the read-only token of the analytics path.
+flow_akvorado_netbox_integration_user: akvorado-enrichment

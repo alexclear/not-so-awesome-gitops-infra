@@ -17,3 +17,29 @@
   # playbook, because a lifecycle unit that cannot be started leaves the
   # analytics path without an owner.
   changed_when: true
+
+# The unit that restores the policy of the firewall is restarted when its
+# definition changes, so that the rules of the chain match the
+# definition of the laboratory at once.
+#
+# The restart is a **restart** and not a stop: the unit is a `oneshot`
+# with `RemainAfterExit=true`, and it therefore reports `active (exited)`
+# for the whole lifetime of the boot. A restart re-runs the policy
+# script, and the script re-verifies the effective policy.
+- name: Restart the unit of the published ports
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lifecycle_docker_user_unit_name }}"
+    state: restarted
+    daemon_reload: true
+  register: flow_collector_lifecycle_docker_user_restart
+  changed_when: true
+
+# The timer that revalidates the policy of the firewall is restarted when
+# its definition changes, so that the new interval is in effect at once.
+- name: Restart the timer that revalidates the policy of the firewall
+  ansible.builtin.systemd:
+    name: "{{ flow_collector_lifecycle_firewall_revalidate_timer_name }}"
+    state: restarted
+    daemon_reload: true
+  register: flow_collector_lifecycle_revalidate_timer_restart
+  changed_when: true

@@ -1,0 +1,674 @@
+---
+# The qualification of the tolerance of an outage of NetBox.
+#
+# The qualification **observes** the survival of the pipeline of the
+# laboratory while the web interface of NetBox is stopped. The
+# **injection** of the outage is **not** part of this file: the injection
+# is destructive, and it is the act of the playbook
+# `akvorado_netbox_qualification.yml`, which owns the recovery.
+#
+# The separation is a **safety** requirement and not a matter of taste.
+# The fact that records the injection has to be written **immediately**
+# after the container was stopped, and a task that fails in the middle
+# of this file would never reach that fact. The injection therefore
+# lives in a task of its own, at the top level of the play, and this
+# file only observes.
+#
+# The file is included with `tasks_from`, and `tasks_from` runs the
+# selected file **instead of** `tasks/main.yml`. The gate of the
+# preflight that `tasks/main.yml` carries therefore does **not** run, and
+# the file carries the gate **itself**: a qualification that reads the
+# state of a guest whose identity nobody proved is refused.
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always, preflight]
+
+# --- The state before the injection ----------------------------------------------
+#
+# The count of all the rows of ClickHouse is taken **before** the
+# outage, and it is **recorded**. It is not a **criterion** of the
+# continuity of the ingestion: the archive holds the rows of the whole
+# retention, and the count of all of them says nothing about the rows
+# that the ingestion wrote during the outage. The criterion is the count
+# of the rows that the archive received **after** the moment of the
+# outage, and it is read further down.
+#
+# The count is read with the **same** query that is read during the
+# outage, and the two counts are therefore comparable. A count that is
+# read with another query, or over another table, would compare two
+# different things.
+- name: Record the state of the pipeline before the outage
+  ansible.builtin.command:
+    cmd: docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT count() FROM flows"
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_flows_before
+  tags: [netbox]
+
+# --- The moment of the outage ---------------------------------------------------
+#
+# The **continuity** of the ingestion is measured by a count of the rows
+# that were written **after** the moment of the outage. The count of all
+# the rows of the archive is **not** a measure of the continuity: the
+# archive holds the rows of the whole retention, and a count that is
+# read during the outage is dominated by the rows of the past.
+#
+# The revision that preceded this one compared the count of all the rows
+# before the outage with the count of all the rows during the outage,
+# with a tolerance of a thousand rows. The tolerance is larger than
+# the number of rows that the laboratory writes in the minutes of the
+# outage, and the comparison therefore **permitted zero new row**: an
+# ingestion that had stopped entirely satisfied the assertion. The
+# assertion proved that the archive did not **lose** rows, and it said
+# nothing about the ingestion that it was supposed to observe.
+#
+# The criterion is therefore a count of the rows whose moment of
+# reception is **after** the moment of the outage, and the criterion is
+# that this count is **not null**: the ingestion continued, and the
+# archive received rows while NetBox was stopped.
+#
+# The moment of the outage is read from the **live clock of the guest**,
+# exactly as the qualification of the provenance reads it. It is read
+# **before** the observation and not after it: a moment that is read
+# after the observation would exclude the rows that the ingestion wrote
+# during the outage itself, and the criterion would then measure the
+# ingestion of the moments that follow the outage.
+- name: Read the live clock of the guest before the outage
+  ansible.builtin.command:
+    argv:
+      - date
+      - -u
+      - "+%Y-%m-%d %H:%M:%S"
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_outage_clock
+  tags: [netbox]
+
+- name: Record the moment of the outage
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_outage_since: >-
+      {{ flow_akvorado_netbox_outage_clock.stdout | default('') | trim }}
+  changed_when: false
+  check_mode: false
+  tags: [netbox]
+
+# --- The observation of the degradation --------------------------------------------
+#
+# The outlet fetches the source on an **interval** of ten minutes, and
+# the failure of the source would therefore not be reported for a long
+# time. The role forces a fetch by restarting the **outlet** with the
+# source of NetBox unreachable.
+#
+# The restart is **isolated** to the container of the outlet. The
+# revision that preceded this one restarted the **unit** of the
+# analytics path, and that unit owns the lifecycle of the **whole**
+# Compose project: the restart therefore replaced every container of the
+# project, including the inlet, the Kafka and the ClickHouse. A test
+# that intends to demonstrate that an outage of NetBox does not disturb
+# the ingestion cannot restart the very path whose continuity it
+# measures: the interruption that it caused would be indistinguishable
+# from the interruption that it observes.
+#
+# The restart of the **container** of the outlet is the narrowest act
+# that forces the fetch, and it leaves the inlet, the Kafka and the
+# ClickHouse exactly where they were.
+- name: Restart the outlet to force a fetch of the unreachable source
+  ansible.builtin.command:
+    cmd: >-
+      docker restart {{ flow_akvorado_netbox_outlet_container }}
+  changed_when: true
+  check_mode: false
+  register: flow_akvorado_netbox_outlet_restart
+  tags: [netbox]
+
+- name: Wait for the outlet to answer again
+  ansible.builtin.command:
+    cmd: docker ps --filter name={{ flow_akvorado_netbox_outlet_container }}
+      --format '{{ '{{' }}.Status{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_outlet_back
+  until: flow_akvorado_netbox_outlet_back.stdout | default('') is search('Up')
+  retries: 60
+  delay: 5
+  tags: [netbox]
+
+# --- The boundary of the log of the outlet ---------------------------------------
+#
+# The log of the outlet has to carry the failure of the source **that this
+# qualification provoked**. A **restart** of the container does **not**
+# establish a new boundary of the history of the log: the daemon of Docker
+# keeps the log of the container across the restarts, and the log of a
+# container that was already failing carries the earlier message.
+#
+# The revision that preceded this one searched the log with the bound
+# `--since 30m`:
+#
+#   docker logs --since 30m akvorado-akvorado-outlet-1
+#
+# The bound is a **window of thirty minutes**, and an earlier message of
+# an earlier run of the laboratory falls inside that window. The
+# qualification therefore certified an outage that it had **not**
+# provoked: the message was there, the assertion passed, and the
+# qualification proved nothing about the fetch that the restart forced.
+#
+# The boundary is therefore the moment at which the container **started**,
+# and the moment is read from the daemon of Docker **after** the restart.
+# The daemon of Docker answers the field `StartedAt` of the state of the
+# container, and the field carries a moment of the format **RFC 3339**:
+#
+#   2026-11-24T09:15:42.123456789Z
+#
+# The daemon of Docker accepts that very format as the argument of
+# `--since`, and the log that the qualification reads is therefore the log
+# that the container wrote **after** it started.
+#
+# The moment is read **after** the restart and **before** the log is
+# read, and the restart therefore precedes the reading of the boundary.
+- name: Read the moment at which the outlet started
+  ansible.builtin.command:
+    cmd: >-
+      docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}'
+      {{ flow_akvorado_netbox_outlet_container }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_outlet_started_at
+  tags: [netbox]
+
+# The boundary has to be **read**. A boundary that could not be read
+# would bound the log with nothing, and the search of the log would then
+# cover the whole of its history: the very defect that this correction
+# removes.
+- name: Assert that the moment at which the outlet started was read
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_outlet_started_at.rc == 0
+      - flow_akvorado_netbox_outlet_started_at.stdout | default('') | trim
+        | length > 0
+    fail_msg: >-
+      The daemon of Docker did not answer the moment at which the outlet
+      of the analytics path started, and the qualification cannot bound the
+      log of the outlet in time. A log that is not bounded in time can
+      carry the message of an **earlier** run of the laboratory, and the
+      qualification would then certify an outage that it never provoked.
+      The observed output:
+      {{ flow_akvorado_netbox_outlet_started_at.stdout | default('') | trim }}
+      {{ flow_akvorado_netbox_outlet_started_at.stderr | default('') | trim }}.
+    quiet: true
+  tags: [netbox]
+
+# The **boundary** of the log is the moment at which the container
+# started, and the daemon of Docker accepts the format **RFC 3339** as
+# the argument of `--since`. The moment that the daemon of Docker
+# answered carries the nanoseconds, and they are accepted by the daemon
+# of Docker as well.
+- name: Record the boundary of the log of the outlet
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_outage_log_since: >-
+      {{ flow_akvorado_netbox_outlet_started_at.stdout | default('') | trim }}
+  changed_when: false
+  check_mode: false
+  tags: [netbox]
+
+- name: Wait for the outlet to report the failure of the source
+  ansible.builtin.command:
+    argv:
+      - docker
+      - logs
+      - --since
+      - "{{ flow_akvorado_netbox_outage_log_since }}"
+      - "{{ flow_akvorado_netbox_outlet_container }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_outage_log
+  # The daemon of Docker writes the log of a container to the **error
+  # stream**, and the answer of the module therefore carries it in the
+  # field `stderr`. The role reads both streams.
+  until: >-
+    ((flow_akvorado_netbox_outage_log.stdout | default(''))
+     ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
+    is search('unable to fetch data source')
+  retries: 24
+  delay: 5
+  tags: [netbox]
+
+- name: Assert that the inlet of the analytics path survives the outage
+  ansible.builtin.command:
+    cmd: docker exec akvorado-akvorado-inlet-1 akvorado version
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_inlet_during_outage
+  tags: [netbox]
+
+- name: Assert that the archive path of the laboratory survives the outage
+  ansible.builtin.command:
+    cmd: systemctl is-active nfcapd-flow-archive.service
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_nfcapd_during_outage
+  tags: [netbox]
+
+# --- The ambient traffic of the outage --------------------------------------------
+#
+# The count of the rows that the archive received **after** the moment of
+# the outage is **informational**. It is **not** a criterion of the
+# qualification.
+#
+# The revision that preceded this one made it a criterion: the polling
+# waited for a row that was not **the flow of the outage**, and the
+# assertion demanded that the count was not null. A quiet laboratory
+# would then fail the qualification **before** the synthetic traffic
+# generator had a chance to prove the very condition that the
+# qualification exists for. The dependency is inverted: the ambient
+# traffic is a **consequence** of a working pipeline and never its
+# **proof**.
+#
+# The count is therefore read **once**, and it is read with `failed_when:
+# false`: a query that fails is a **diagnostic** that is absent, and it
+# is never a reason to refuse the run. The **proof** of the continuity
+# is the flow of the outage, and the flow of the outage is **causal**.
+#
+# The polling of the count is therefore **gone**, and the count is
+# recorded as it was observed.
+- name: Read the ambient rows that the archive received during the outage
+  ansible.builtin.command:
+    cmd: >-
+      docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT count() FROM flows
+      WHERE TimeReceived >= toDateTime('{{ flow_akvorado_netbox_outage_since }}', 'UTC')"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_flows_during
+  tags: [netbox]
+
+# The **pipeline** must survive the outage of NetBox. The inlet answers,
+# the archive path is active, and the qualification has **not** observed
+# an interruption of the collection path.
+#
+# The **ambient** count is **not** a criterion of the assertion: the
+# count of the rows that the archive received after the moment of the
+# outage is a **consequence** of a working pipeline and never its
+# **proof**. A laboratory that carries no ambient traffic at all still
+# proves the continuity, because the flow of the outage is **causal**.
+- name: Assert that the pipeline of the laboratory survives the outage of NetBox
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_inlet_during_outage.rc == 0
+      - flow_akvorado_netbox_nfcapd_during_outage.stdout | trim == 'active'
+    fail_msg: >-
+      The outage of NetBox disturbed the collection pipeline of the
+      laboratory. The inlet answered
+      {{ flow_akvorado_netbox_inlet_during_outage.rc | default('?') }}, the
+      archive path is
+      {{ flow_akvorado_netbox_nfcapd_during_outage.stdout | default('') | trim }}
+      and the archive received
+      {{ flow_akvorado_netbox_flows_during.stdout | default('?') | trim }}
+      rows after the moment of the outage
+      {{ flow_akvorado_netbox_outage_since | default('?') }}.
+      An outage of NetBox must not stop the ingestion of the laboratory.
+  tags: [netbox]
+
+- name: Assert that the outlet reports the failure of the source
+  ansible.builtin.assert:
+    that:
+      - ((flow_akvorado_netbox_outage_log.stdout | default(''))
+         ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
+        is search('remotedatasource')
+      - ((flow_akvorado_netbox_outage_log.stdout | default(''))
+         ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
+        is search('netbox')
+      - ((flow_akvorado_netbox_outage_log.stdout | default(''))
+         ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
+        is search('unable to fetch data source')
+    fail_msg: >-
+      The outlet of Akvorado does not report the failure of the source of
+      NetBox. The observed log:
+      {{ (flow_akvorado_netbox_outage_log.stdout | default('')
+         ~ flow_akvorado_netbox_outage_log.stderr | default('')) | trim }}.
+  tags: [netbox]
+
+# --- The causal proof of the continuity --------------------------------------------
+#
+# The count of the rows is **not** a complete proof of the continuity. The
+# count reads the rows that the archive received **after** the moment of
+# the outage, and a row that the ingestion had **already queued** before
+# the outage and that the archive wrote **after** it satisfies the count:
+# the inlet had stopped receiving, and the criterion passed.
+#
+# The proof is therefore **causal**: a flow that the qualification
+# **generates** while NetBox is stopped, and that the archive must
+# receive **before** NetBox is restored. The flow is **uniquely
+# identifiable**, and the archive therefore carries the proof of its own
+# arrival.
+#
+# The generator and the sender are the **real** programs of the
+# deployment: the qualification of the provenance already installs them,
+# and no new subsystem is necessary.
+#
+# The **source** of the flow is the address of the provenance, and the
+# **destination** is the address of the collector: the flow therefore
+# travels the very path of the collection, and it is the path whose
+# continuity the qualification measures.
+#
+# The flow is generated and sent **while** NetBox is stopped. The
+# qualification never restores NetBox itself: the recovery is the act of
+# the playbook, and it runs in the `always` block of the play, whether
+# the observation succeeded or failed. The proof of the continuity is
+# therefore read **before** the recovery, and it never certifies a
+# continuity that the recovery itself produced.
+#
+# The **discriminator** of the flow of the outage is the **pair** of the
+# ports of the flow, and the pair is **specific to the phase**.
+#
+# The revision that preceded this one derived the **port of the source**
+# from the identifier of the run **alone**, exactly as the qualification
+# of the provenance derives it. The two files of the role derive their
+# discriminators from the **same** identifier of the run, because the
+# two phases are qualified by the **same** run of the preflight: the
+# two flows therefore carried the **same** port of the source **by
+# construction**, and not merely by the collision of a checksum.
+#
+# The consequence is a false positive: the query of the proof of the
+# continuity read the **port of the source** alone, and a row of the
+# flow of the **provenance** satisfied it. A qualification that proved
+# nothing therefore passed.
+#
+# The discriminator is therefore derived from the identifier of the run
+# and from the **name of the phase**:
+#
+#   * the flow of the **provenance**: `run_id` and `:provenance`;
+#
+#   * the flow of the **outage**: `run_id` and `:outage`.
+#
+# The two derivations are independent by construction, and the two flows
+# carry two **different** pairs of ports. The role therefore asserts
+# that the two **tuples** differ, and a collision would be refused
+# before a single datagram was sent.
+#
+# The flow carries **both** ports, and the query of the proof asks for
+# **both** of them. A single port is a **probabilistic** discriminator:
+# the reduction of a checksum to the range of the ports permits
+# collisions, and the pair of the ports is much stronger than the port
+# of the source alone.
+#
+# The two ports are also the columns that the archive of the release
+# really carries: `SrcPort` and `DstPort`.
+- name: Derive the discriminator of the flow of the outage
+  ansible.builtin.set_fact:
+    # The **port of the source** of the flow of the outage. The
+    # derivation is **specific to the phase**, and the phase is the
+    # suffix of the identifier of the run.
+    flow_akvorado_netbox_outage_source_port: >-
+      {{ ((flow_netbox_preflight_result.run_id | default('unknown') ~ ':outage')
+          | hash('md5') | int(base=16) % 49152) + 1024 }}
+    # The **port of the destination** of the flow of the outage. The
+    # port is the second half of the discriminator, and it is derived
+    # with a **different** digest of the identifier of the run and of
+    # the phase.
+    flow_akvorado_netbox_outage_destination_port: >-
+      {{ ((flow_netbox_preflight_result.run_id | default('unknown') ~ ':outage')
+          | hash('sha1') | int(base=16) % 49152) + 1024 }}
+  changed_when: false
+  check_mode: false
+  tags: [netbox]
+
+# The two phases must carry **different** discriminators. The reduction
+# of a checksum permits a collision, and a collision would make the
+# proof of the continuity of the outage accept a row of the flow of the
+# provenance. The role therefore **asserts** the difference of the two
+# tuples, and it refuses the run before it sends a single datagram.
+- name: Assert that the discriminator of the outage differs from the one of the provenance
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_outage_source_port
+        != flow_akvorado_netbox_provenance_source_port | default(0)
+      - flow_akvorado_netbox_outage_destination_port
+        != flow_akvorado_netbox_provenance_destination_port | default(0)
+      - >-
+        (flow_akvorado_netbox_outage_source_port,
+         flow_akvorado_netbox_outage_destination_port)
+        != (flow_akvorado_netbox_provenance_source_port | default(0),
+            flow_akvorado_netbox_provenance_destination_port | default(0))
+    fail_msg: >-
+      The discriminator of the flow of the outage is the **same** as the
+      discriminator of the flow of the provenance. The two flows would
+      therefore be indistinguishable, and a row of the flow of the
+      provenance would satisfy the proof of the continuity of the
+      ingestion during the outage.
+
+      The flow of the outage carries the pair
+      ({{ flow_akvorado_netbox_outage_source_port | default('?') }},
+      {{ flow_akvorado_netbox_outage_destination_port | default('?') }})
+      and the flow of the provenance carries the pair
+      ({{ flow_akvorado_netbox_provenance_source_port | default('?') }},
+      {{ flow_akvorado_netbox_provenance_destination_port | default('?') }}).
+      The reduction of a checksum to the range of the ports permits a
+      collision, and the qualification therefore refuses it.
+    quiet: true
+  tags: [netbox]
+
+- name: Create the temporary file of the datagram of the flow of the outage
+  ansible.builtin.tempfile:
+    state: file
+    suffix: .netflow
+    prefix: outage-flow-
+  register: flow_akvorado_netbox_outage_datagram
+  changed_when: true
+  check_mode: false
+  tags: [netbox]
+
+- name: Record the path of the datagram of the flow of the outage
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_outage_datagram_file: >-
+      {{ flow_akvorado_netbox_outage_datagram.path }}
+  changed_when: false
+  check_mode: false
+  tags: [netbox]
+
+# The **source** of the flow of the outage is the address of the
+# provenance, and the **destination** is the address of the collector.
+# The two are recorded as **facts** of the qualification, and the query
+# of the proof of the continuity reads the two of them: the row of the
+# flow of the outage carries the endpoints of the flow, and an
+# unrelated traffic that carried the pair of the ports by chance would
+# therefore not satisfy the query.
+#
+# The address of the provenance is read from the **API** of NetBox by
+# the qualification of the provenance, and the fact of that address
+# therefore exists when the two qualifications run in the same play. The
+# file of the qualification of the outage is nevertheless **standalone**,
+# and the address is therefore derived from the **prefix** that the role
+# declares when the fact of the address is absent.
+- name: Record the endpoints of the flow of the outage
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_outage_source_address: >-
+      {{ flow_akvorado_netbox_provenance_address
+         | default(flow_akvorado_netbox_provenance_prefix
+                   | ansible.utils.ipaddr('1')
+                   | ansible.utils.ipaddr('address')) }}
+    flow_akvorado_netbox_outage_destination_address: >-
+      {{ flow_akvorado_netbox_provenance_destination }}
+  changed_when: false
+  check_mode: false
+  tags: [netbox]
+
+# The generation and the transmission are in the **same** protected
+# block, and the removal of the file is in its `always` block: the file
+# of the datagram is never left behind on the disk of the guest.
+- name: Generate and send the datagram of the flow of the outage
+  block:
+    - name: Generate the datagram of the flow of the outage
+      ansible.builtin.command:
+        cmd: >-
+          {{ flow_akvorado_netbox_provenance_program }}
+          --source {{ flow_akvorado_netbox_outage_source_address }}
+          --destination {{ flow_akvorado_netbox_outage_destination_address }}
+          --packets {{ flow_akvorado_netbox_provenance_packets }}
+          --octets {{ flow_akvorado_netbox_provenance_octets }}
+          --source-id {{ flow_akvorado_netbox_provenance_source_id }}
+          --sequence {{ flow_akvorado_netbox_provenance_sequence }}
+          --source-port {{ flow_akvorado_netbox_outage_source_port }}
+          --destination-port {{ flow_akvorado_netbox_outage_destination_port }}
+          --input-interface {{ flow_akvorado_netbox_provenance_input_interface }}
+          --output-interface {{ flow_akvorado_netbox_provenance_output_interface }}
+          --sampling-rate {{ flow_akvorado_netbox_provenance_sampling_rate }}
+          --output {{ flow_akvorado_netbox_outage_datagram_file }}
+      changed_when: true
+      check_mode: false
+      tags: [netbox]
+
+    - name: Put the datagram of the flow of the outage on the wire
+      ansible.builtin.command:
+        cmd: >-
+          {{ flow_akvorado_netbox_provenance_sender }}
+          --target {{ flow_akvorado_netbox_provenance_listener }}
+          --file {{ flow_akvorado_netbox_outage_datagram_file }}
+          --source-address {{ flow_akvorado_netbox_provenance_source_address }}
+      changed_when: true
+      check_mode: false
+      tags: [netbox]
+  always:
+    - name: Remove the datagram of the flow of the outage
+      ansible.builtin.file:
+        path: "{{ flow_akvorado_netbox_outage_datagram_file }}"
+        state: absent
+      changed_when: true
+      tags: [netbox]
+
+# The archive has to carry the **row of the flow of the outage**, and it
+# has to carry it **before** NetBox is restored. The query reads the
+# **pair of the ports** of the flow, and the pair is the discriminator of
+# the phase: the row that the query finds is the row of **this** flow.
+#
+# The query counts the rows that carry the pair, and it counts the rows
+# whose moment of reception is **after** the moment of the outage: the
+# row therefore arrived **during** the outage.
+#
+# The revision that preceded this one read the **port of the source**
+# alone, and the port of the outage was the port of the provenance by
+# construction: a row of the flow of the provenance satisfied the query,
+# and the proof of the continuity proved nothing. The query therefore
+# reads **both** ports of the pair, and the pair is **specific to the
+# phase**.
+#
+# The query reads the **endpoints** of the flow as well. The source of
+# the flow is the address of the provenance and the destination is the
+# address of the collector, and the row of the flow of the outage
+# carries the two of them. An unrelated traffic that carried the pair of
+# the ports by chance would therefore not satisfy the query.
+#
+# The **exporter** is the address of the fixture as well, and the row
+# carries it in the column `ExporterAddress`. The address is compared
+# with the **typed** comparison of ClickHouse, exactly as the
+# qualification of the provenance compares it.
+#
+# The polling reads the **number** of the rows and it does not measure
+# the **length** of the answer: a successful `count()` always answers one
+# row, even when the count is zero.
+- name: Read the row of the flow of the outage in the archive
+  ansible.builtin.command:
+    cmd: >-
+      docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT count() FROM flows
+      WHERE SrcPort = {{ flow_akvorado_netbox_outage_source_port }}
+      AND DstPort = {{ flow_akvorado_netbox_outage_destination_port }}
+      AND SrcAddr = toIPv6('{{ flow_akvorado_netbox_outage_source_address }}')
+      AND DstAddr = toIPv6('{{ flow_akvorado_netbox_outage_destination_address }}')
+      AND ExporterAddress = toIPv6('{{ flow_akvorado_netbox_provenance_source_address }}')
+      AND TimeReceived >= toDateTime('{{ flow_akvorado_netbox_outage_since }}', 'UTC')"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_outage_flow_rows
+  until: >-
+    (flow_akvorado_netbox_outage_flow_rows.rc | default(1)) != 0
+    or ((flow_akvorado_netbox_outage_flow_rows.stdout | default(''))
+        | trim | int) > 0
+  retries: "{{ flow_akvorado_netbox_provenance_poll_retries }}"
+  delay: "{{ flow_akvorado_netbox_provenance_poll_delay }}"
+  tags: [netbox]
+
+# The **causal** proof of the continuity: the archive carries the row of
+# the flow that the qualification generated **while NetBox was stopped**.
+#
+# The count of all the rows is **not** a complete proof: a row that the
+# ingestion had already queued before the outage satisfies the count, and
+# the criterion would pass even if the inlet had stopped receiving. The
+# row of the flow of the outage is **causal**: it cannot exist before the
+# qualification generated it, and its arrival therefore proves that the
+# inlet received data **during** the outage.
+- name: Assert that the archive received the flow of the outage during the outage
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_outage_flow_rows.rc == 0
+      - flow_akvorado_netbox_outage_flow_rows.stdout | trim | int > 0
+    fail_msg: >-
+      The archive of the analytics path did not receive the flow that the
+      qualification generated while NetBox was stopped. The count of all
+      the rows is not a complete proof of the continuity: a row that the
+      ingestion had already queued before the outage satisfies the count,
+      and the criterion would pass even if the inlet had stopped
+      receiving.
+
+      The flow of the outage carries the pair of the ports
+      ({{ flow_akvorado_netbox_outage_source_port | default('?') }},
+      {{ flow_akvorado_netbox_outage_destination_port | default('?') }}),
+      and the pair is specific to the phase of the outage. The archive
+      received
+      {{ flow_akvorado_netbox_outage_flow_rows.stdout | default('?') | trim }}
+      such row(s) after the moment of the outage
+      {{ flow_akvorado_netbox_outage_since | default('?') }}, and the
+      ingestion therefore did not continue while NetBox was stopped.
+    quiet: true
+  tags: [netbox]
+
+# --- The record of the qualification ---------------------------------------------------
+#
+# The record carries what the observation proved. The **recovery** is not
+# part of this file: the recovery is the act of the playbook, and it runs
+# in the `always` block, whether the observation succeeded or failed.
+- name: Record the qualification of the outage
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_qualified:
+      outage_survived: true
+      flows_before: "{{ flow_akvorado_netbox_flows_before.stdout | default('') | trim }}"
+      # The **criterion** of the continuity is the count of the rows that
+      # the archive received after the moment of the outage, and not the
+      # count of all the rows: the count of all the rows is dominated by
+      # the rows of the past, and it is therefore not a measure of the
+      # ingestion.
+      flows_during: "{{ flow_akvorado_netbox_flows_during.stdout | default('') | trim }}"
+      outage_since: "{{ flow_akvorado_netbox_outage_since | default('') | trim }}"
+      # The **boundary** of the log of the outlet. The log that the
+      # qualification read is the log that the container wrote **after**
+      # it started, and an earlier message of an earlier run of the
+      # laboratory therefore never satisfies the qualification.
+      log_since: "{{ flow_akvorado_netbox_outage_log_since | default('') | trim }}"
+      # The **causal** proof of the continuity. The archive carried the
+      # row of the flow that the qualification generated **while** NetBox
+      # was stopped, and the count is therefore the count of the rows of
+      # **this** flow.
+      outage_flow_port: >-
+        {{ flow_akvorado_netbox_outage_source_port | default('') | trim }}
+      outage_flow_destination_port: >-
+        {{ flow_akvorado_netbox_outage_destination_port | default('') | trim }}
+      outage_flow_rows: >-
+        {{ flow_akvorado_netbox_outage_flow_rows.stdout | default('') | trim }}
+      # The **phase** of the discriminator. The pair of the ports is
+      # derived from the identifier of the run and from the name of the
+      # phase, and the phase is therefore part of the evidence.
+      outage_phase: outage
+      # The **scope** of the restart that forced the fetch. The restart
+      # is isolated to the container of the outlet, and the rest of the
+      # project of the analytics path was never interrupted.
+      restart_scope: outlet-container
+  check_mode: false
+  tags: [netbox]

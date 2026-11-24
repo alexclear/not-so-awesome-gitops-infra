@@ -1,0 +1,16 @@
+[Unit]
+Description=Weekly restore qualification of the NetBox backup of the homelab
+Documentation=file:///usr/local/share/doc/netflow-lab-06/backup-restore.md
+
+[Timer]
+# The qualification runs once a week. A backup that was never restored is
+# not a backup: the qualification is what turns the backup into a
+# recovery capability.
+OnCalendar={{ flow_netbox_backup_restore_schedule_weekday }} *-*-* {{ flow_netbox_backup_restore_schedule_hour }}:{{ flow_netbox_backup_restore_schedule_minute }}:00
+OnBootSec=45min
+Persistent=true
+Unit={{ flow_netbox_backup_restore_unit_name }}
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

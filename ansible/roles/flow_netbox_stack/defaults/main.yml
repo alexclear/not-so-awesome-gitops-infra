@@ -1,0 +1,206 @@
+---
+# The defaults of the NetBox stack.
+#
+# The role deploys the **upstream** release of NetBox Docker through
+# Docker Compose and manages it entirely through Ansible. The upstream
+# Compose file of the release 5.1.2 is the baseline: the role ships it and
+# overrides only what this laboratory needs.
+#
+# Every component image is pinned by an **immutable digest**, never by a
+# mutable tag and never by `latest`. The digest is the identity of the
+# image; the tag is only its name.
+
+# The version contract of the deployment.
+flow_netbox_stack_application_version: "4.7.5"
+flow_netbox_stack_docker_packaging_version: "5.1.2"
+
+# The upstream release asset that carries the Compose configuration.
+#
+# The asset is fetched once and its digest is verified against the digest
+# that the upstream release publishes, so that the baseline of the
+# deployment is a known file and not an arbitrary download.
+flow_netbox_stack_upstream_url: >-
+  https://github.com/netbox-community/netbox-docker/archive/refs/tags/{{ flow_netbox_stack_docker_packaging_version }}.tar.gz
+flow_netbox_stack_upstream_asset: "netbox-docker-{{ flow_netbox_stack_docker_packaging_version }}.tar.gz"
+# The SHA-256 of the upstream release asset.
+#
+# The digest was computed on the control host on 2026-11-23:
+#
+#   $ curl -sSL -o netbox-docker-5.1.2.tar.gz \
+#       https://github.com/netbox-community/netbox-docker/archive/refs/tags/5.1.2.tar.gz
+#   $ shasum -a 256 netbox-docker-5.1.2.tar.gz
+#   290bc397ef9b8cacaef47932583c5e350fbfd79ccec02654f114baf80ceccd93
+#
+# The upstream release does not publish a digest of its own for the
+# archive of the sources, so the digest is recorded here, and the
+# deployment refuses an asset that does not carry it.
+flow_netbox_stack_upstream_asset_sha256: >-
+  290bc397ef9b8cacaef47932583c5e350fbfd79ccec02654f114baf80ceccd93
+
+# The pinned component images.
+#
+# The digests were resolved from the registry on 2026-11-23 for the
+# `linux/amd64` platform of the guest, and they were verified on the guest
+# itself.
+flow_netbox_stack_images:
+  netbox:
+    repository: docker.io/netboxcommunity/netbox
+    tag: "v{{ flow_netbox_stack_application_version }}-{{ flow_netbox_stack_docker_packaging_version }}"
+    digest: "sha256:a521748a89c8966565bbf7832fd01caef2a122f46a21ccf7a7b7682dd3428839"
+  postgres:
+    repository: docker.io/library/postgres
+    tag: "18-alpine"
+    digest: "sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+  redis:
+    repository: docker.io/valkey/valkey
+    tag: "9.1-alpine"
+    digest: "sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0"
+
+# The name of the Compose project and the root of the deployment.
+flow_netbox_stack_compose_project: netbox
+flow_netbox_stack_deploy_root: /srv/flow-data/netbox
+
+# The Compose files of the deployment.
+flow_netbox_stack_compose_files:
+  - /srv/flow-data/netbox/docker-compose.yml
+  - /srv/flow-data/netbox/docker-compose-lab.yml
+
+
+# The unit that owns the lifecycle of the project.
+flow_netbox_stack_unit_name: netbox-stack.service
+
+# --- The configuration of the application -------------------------------------
+#
+# The configuration is **not** secret: it carries the names of the secrets
+# and the addresses of the services. The values of the secrets live in the
+# environment files of the project, in a directory that only root may read.
+flow_netbox_stack_config_dir: /srv/flow-data/netbox/config
+flow_netbox_stack_env_dir: /srv/flow-data/netbox/env
+
+# The directory of the data of the containers, relative to the root of the
+# deployment.
+flow_netbox_stack_data_directories:
+  postgres: postgres
+  redis: redis
+  redis_cache: redis-cache
+  media: media
+  reports: reports
+  scripts: scripts
+
+# The path of the data directory of PostgreSQL **inside** the container.
+flow_netbox_stack_postgres_container_data_dir: /var/lib/postgresql
+
+# The ownership of the cluster of PostgreSQL.
+#
+# The account of the image is the account `postgres`, uid 70. The role
+# that starts the cluster repairs the ownership of the tree, because the
+# first start of the image creates it as root.
+flow_netbox_stack_postgres_uid: 70
+flow_netbox_stack_postgres_gid: 70
+
+# The **name** of the account of the image of PostgreSQL.
+#
+# The module of the `find` reports the owner and the group of an entry
+# by their **name**, and the comparison of the ownership therefore
+# compares the name and not the number.
+flow_netbox_stack_postgres_account: postgres
+
+# The name of the database and the name of the account of the database.
+#
+# The account of the database is a **service** account of the cluster: it
+# owns the database `netbox` and nothing else. It is not the account of the
+# superuser of the cluster.
+flow_netbox_stack_database_name: netbox
+flow_netbox_stack_database_user: netbox
+
+# The port that the web interface of the application listens on **inside**
+# the container.
+flow_netbox_stack_web_container_port: 8080
+
+# The published port of the web interface.
+#
+# The publication is on the **loopback** of the collector only. The LAN
+# publication of NetBox is a separate ACT.
+flow_netbox_stack_web_bind_address: 127.0.0.1
+flow_netbox_stack_web_host_port: 18082
+
+# The name of the dedicated network of the integration with the analytics
+# path.
+#
+# The network is declared in the Compose file of the project as
+# `external`, and the role of the integration creates it. The network
+# carries **exactly two** containers: the web interface of NetBox and the
+# outlet of the analytics path. The PostgreSQL cluster and the Valkey
+# instances are **not** on it, and a compromise of the outlet would
+# therefore not give access to the database of NetBox.
+flow_netbox_stack_integration_network_name: netbox-akvorado
+
+# The hosts that the application accepts. The wildcard is **forbidden**.
+flow_netbox_stack_allowed_hosts: "127.0.0.1 localhost netbox"
+
+# The time zone of the application.
+flow_netbox_stack_time_zone: UTC
+
+# The database-pooling regression of the packaging release 5.1.2.
+#
+# The release carries a reported regression of the database pooling that
+# answers some requests with an HTTP 500 and a `RecursionError`. The
+# deployment disables the pool through the **supported** mechanism of the
+# release (`DB_POOL`), and it verifies that the setting is *effective* in
+# the running container and not merely present in the environment.
+flow_netbox_stack_db_pool: "False"
+
+# The metrics endpoint of the application stays disabled until it is
+# specifically tested.
+flow_netbox_stack_metrics_enabled: "False"
+
+# The graph of the application is not part of the qualification.
+flow_netbox_stack_graphql_enabled: "False"
+
+# --- The resources of the containers -------------------------------------------
+#
+# The memory ceilings are the **laboratory limits** of the capacity plan,
+# and not the observed requirements of NetBox.
+flow_netbox_stack_memory_limit_web: 1536m
+flow_netbox_stack_memory_limit_worker: 1024m
+flow_netbox_stack_memory_limit_postgres: 1536m
+flow_netbox_stack_memory_limit_redis: 512m
+
+# The bounds of the log driver of every container.
+flow_netbox_stack_log_max_size: 10m
+flow_netbox_stack_log_max_file: "3"
+
+# The bounded shutdown of the containers.
+flow_netbox_stack_stop_timeout_seconds: 60
+
+# The timeout of the start of the project.
+#
+# The **first** start of the application applies every migration of
+# NetBox 4.7, and it takes longer than five minutes on the collector.
+# The upstream Compose file documents the same observation for its own
+# `start_period` of the health check.
+#
+# The timeout is therefore 1800 seconds, and the health check of the
+# application carries a `start_period` that matches it. The timeout is
+# still **bounded**: a start that never becomes healthy is a failure and
+# not a deployment that waits forever.
+flow_netbox_stack_start_timeout_seconds: 1800
+
+# The `start_period` of the health check of the application.
+#
+# It matches the timeout of the unit of the project, so that the check of
+# the health of the container is not confused with the failure of the
+# application.
+flow_netbox_stack_health_start_period: 1500s
+
+# The names of the containers of the project. The role reads the state of
+# every container by its name, and the names are derived from the name of
+# the project.
+flow_netbox_stack_container_netbox: netbox-netbox-1
+flow_netbox_stack_container_worker: netbox-netbox-worker-1
+flow_netbox_stack_container_postgres: netbox-postgres-1
+flow_netbox_stack_container_redis: netbox-redis-1
+flow_netbox_stack_container_redis_cache: netbox-redis-cache-1
+
+# The number of containers that the deployment expects to be running.
+flow_netbox_stack_expected_container_count: 5

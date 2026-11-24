@@ -1,0 +1,22 @@
+[Unit]
+Description=Daily logical backup of the NetBox database of the homelab
+Documentation=file:///usr/local/share/doc/netflow-lab-06/backup-restore.md
+
+[Timer]
+# The backup runs once a day. The schedule is deliberately **off** the
+# hour: every timer of the laboratory that runs on the hour competes for
+# the same I/O of the data disk, and the capacity guard of the analytics
+# path measures that I/O.
+OnCalendar=*-*-* {{ flow_netbox_backup_schedule_hour }}:{{ flow_netbox_backup_schedule_minute }}:00
+# The backup is not run immediately after the timer is enabled: the
+# deployment itself takes the first backup, and a second one a moment
+# later would be a duplicate.
+OnBootSec=30min
+# The unit is not lost when the machine was off while the schedule
+# passed: the backup runs after the boot.
+Persistent=true
+Unit={{ flow_netbox_backup_unit_name }}
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

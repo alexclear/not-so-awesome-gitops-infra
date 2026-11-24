@@ -61,6 +61,40 @@ record() {
 
 record "$*"
 
+# The **restart** of the unit of the stack of NetBox is the **recovery**
+# of the qualification of the outage. The shim therefore records that
+# the stack runs again, and the fake `docker` reads that record: the
+# container of the web interface is stopped until the unit is restarted,
+# and it runs afterwards.
+#
+# The acceptance observes the order of the two events, and it therefore
+# proves that the recovery happened **after** the injection.
+#
+# The unit matters: the unit of the **stack of NetBox** owns the
+# lifecycle of the project of NetBox, and the unit of the analytics
+# path owns the lifecycle of the analytics path. A restart of the
+# second one does not bring the container of the web interface of the
+# first one back, and the shim therefore answers to the unit that was
+# named.
+if [ -n "${NETBOX_ACCEPTANCE_STACK_RUNNING:-}" ]; then
+    case " $* " in
+        *" restart "*|*" start "*)
+            case " $* " in
+                *"${NETBOX_ACCEPTANCE_STACK_UNIT:-netbox-stack.service}"*)
+                    : > "$NETBOX_ACCEPTANCE_STACK_RUNNING"
+                    ;;
+            esac
+            ;;
+        *" stop "*)
+            case " $* " in
+                *"${NETBOX_ACCEPTANCE_STACK_UNIT:-netbox-stack.service}"*)
+                    rm -f "$NETBOX_ACCEPTANCE_STACK_RUNNING"
+                    ;;
+            esac
+            ;;
+    esac
+fi
+
 # The first executable of a directory is the engine of that directory.
 engine_of() {
     for candidate in "$1"/*; do
@@ -127,6 +161,25 @@ case "$1" in
         ;;
     is-system-running)
         echo "running"
+        exit 0
+        ;;
+    is-active)
+        # The **state** of a unit. The qualification of the outage reads
+        # the state of the unit of the **archive path** of the
+        # laboratory, and it requires the unit to be **active**: an
+        # archive path that is not active received no row.
+        #
+        # The shim answers `active` for every unit but the one that the
+        # environment declares as **inactive**, and the acceptance
+        # therefore observes the state that the qualification reads.
+        unit="$2"
+        case "$unit" in
+            "${NETBOX_ACCEPTANCE_INACTIVE_UNIT:-}")
+                echo "inactive"
+                exit 3
+                ;;
+        esac
+        echo "active"
         exit 0
         ;;
     list-units)

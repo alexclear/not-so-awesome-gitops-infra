@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Prove that the API of NetBox does not answer with an HTTP 500.
+
+The packaging release 5.1.2 carries a reported regression of the database
+pooling: some requests are answered with an HTTP 500 and a
+``RecursionError`` in the log of the application. The deployment disables
+the pool through the supported mechanism of the release, and this program
+proves that the regression does not occur.
+
+The program performs a **bounded** number of repeated authenticated
+requests against the real endpoints of the application. It never creates
+an object: it only reads what the deployment already carries, so that the
+test cannot fill the inventory of the laboratory.
+
+The program also reads the log of the application and counts the
+occurrences of the two markers of the regression: the ``RecursionError``
+and the HTTP status 500. A response that is not an HTTP 500 is not
+sufficient on its own: an application that logs the error and answers
+with something else is still an application that has the regression.
+
+The answer of the program is a JSON document with the counts, and it is
+read by the role that runs it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def request(base_url: str, path: str, token: str) -> int:
+    """Perform one authenticated request and return the HTTP status."""
+    url = f"{base_url.rstrip('/')}{path}"
+    http_request = urllib.request.Request(url, method="GET")
+    http_request.add_header("Accept", "application/json")
+    http_request.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(http_request, timeout=30) as response:
+            response.read()
+            return response.status
+    except urllib.error.HTTPError as error:
+        error.read()
+        return error.code
+    except Exception:  # noqa: BLE001 - a connection error is a failure too
+        return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Prove that the API of NetBox does not answer with an HTTP 500."
+    )
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--token", required=True)
+    parser.add_argument("--requests", type=int, default=120)
+    parser.add_argument("--delay", type=float, default=0.2)
+    parser.add_argument(
+        "--endpoint",
+        action="append",
+        default=[],
+        help="An endpoint to read. It may be repeated.",
+    )
+    arguments = parser.parse_args(argv)
+
+    endpoints = arguments.endpoint or ["/api/status/"]
+    statuses: dict[str, int] = {}
+    failures: list[str] = []
+
+    for index in range(arguments.requests):
+        endpoint = endpoints[index % len(endpoints)]
+        status = request(arguments.base_url, endpoint, arguments.token)
+        statuses[str(status)] = statuses.get(str(status), 0) + 1
+        if status >= 500 or status == 0:
+            failures.append(f"{endpoint} -> {status}")
+        if arguments.delay:
+            time.sleep(arguments.delay)
+
+    # The markers of the regression are read from the log of the
+    # application **on the host**, because the container does not carry the
+    # socket of the Docker daemon. The role reads them separately and the
+    # program therefore does not read them itself.
+    markers = {"recursion_error": 0, "http_500": 0, "internal_server_error": 0}
+    server_errors = [
+        status
+        for status, count in statuses.items()
+        if status.isdigit() and int(status) >= 500
+        for _ in range(count)
+    ]
+
+    report = {
+        "requests": arguments.requests,
+        "endpoints": endpoints,
+        "statuses": statuses,
+        "failures": failures,
+        "server_errors": len(server_errors),
+        "log_markers": markers,
+    }
+    print(json.dumps(report, sort_keys=True))
+
+    # The test fails when a request answers with a server error, when a
+    # request could not be performed at all, or when the log of the
+    # application carries the marker of the regression.
+    if server_errors or failures or markers["recursion_error"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

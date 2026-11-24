@@ -1,0 +1,135 @@
+---
+# The identity and the capacity of the data filesystem.
+#
+# The filesystem of the data disk is identified by its UUID and not by its
+# device name: the enumeration order of the virtio disks is not stable
+# across reboots.
+#
+# A directory that exists at the mount point without a mounted filesystem
+# is the operating system filesystem underneath a missing data disk. The
+# database of NetBox must never be written onto it, and the check below
+# refuses that situation.
+
+- name: Read the filesystem UUID of the data filesystem
+  ansible.builtin.command:
+    cmd: >-
+      findmnt --noheadings --output UUID --target
+      {{ flow_netbox_preflight_data_root }}
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_data_uuid
+  tags: [always, preflight]
+
+- name: Assert that the data filesystem is mounted with the expected identity
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_data_uuid.rc == 0
+      - flow_netbox_preflight_data_uuid.stdout | trim
+        == flow_netbox_preflight_expected_filesystem_uuid
+    fail_msg: >-
+      The data filesystem is not mounted at
+      {{ flow_netbox_preflight_data_root }} with the expected filesystem
+      UUID. The expected UUID is
+      {{ flow_netbox_preflight_expected_filesystem_uuid }} and the observed
+      one is {{ flow_netbox_preflight_data_uuid.stdout | default('') | trim }}.
+      A directory that exists at the mount point without a mounted
+      filesystem is the operating system filesystem underneath a missing
+      data disk, and the database of NetBox must never be written onto it.
+  when: flow_netbox_preflight_expected_filesystem_uuid | length > 0
+  tags: [always, preflight]
+
+- name: Read the free space of the data filesystem
+  ansible.builtin.shell:
+    cmd: >-
+      df --output=avail -B1 {{ flow_netbox_preflight_data_root }}
+      | tail -n 1
+    # The pipe of the command is guarded: a failure of `df` has to be a
+    # failure of the preflight, and not an empty answer.
+    executable: /bin/bash
+    # noqa risky-shell-pipe
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_data_space
+  tags: [always, preflight]
+
+- name: Read the free inodes of the data filesystem
+  ansible.builtin.shell:
+    # The option `-i` and the option `--output` are mutually exclusive in
+    # the implementation of `df`, so the inode count is read with the
+    # output selector alone.
+    cmd: >-
+      df --output=iavail {{ flow_netbox_preflight_data_root }}
+      | tail -n 1
+    # The pipe of the command is guarded: a failure of `df` has to be a
+    # failure of the preflight, and not an empty answer.
+    executable: /bin/bash
+    # noqa risky-shell-pipe
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_data_inodes
+  tags: [always, preflight]
+
+- name: Assert that the data filesystem has enough free space
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_data_space.stdout_lines[0] | trim | int
+        >= flow_netbox_preflight_minimum_free_bytes | int
+    fail_msg: >-
+      The data filesystem offers
+      {{ flow_netbox_preflight_data_space.stdout_lines[0] | trim | int }}
+      free bytes, while the deployment requires at least
+      {{ flow_netbox_preflight_minimum_free_bytes | int }}. The database of
+      NetBox and the seven-day retention of the analytics path share this
+      filesystem, and the deployment never starts without the room that it
+      needs.
+  tags: [always, preflight]
+
+- name: Assert that the data filesystem has enough free inodes
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_data_inodes.stdout_lines[0] | trim | int
+        >= flow_netbox_preflight_minimum_free_inodes | int
+    fail_msg: >-
+      The data filesystem offers
+      {{ flow_netbox_preflight_data_inodes.stdout_lines[0] | trim | int }}
+      free inodes, while the deployment requires at least
+      {{ flow_netbox_preflight_minimum_free_inodes | int }}. The archive
+      path of the laboratory writes a file every five minutes, and the
+      PostgreSQL cluster writes a file per relation.
+  tags: [always, preflight]
+
+- name: Read the total memory of the guest
+  ansible.builtin.command:
+    cmd: grep -E '^MemTotal:' /proc/meminfo
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_meminfo
+  tags: [always, preflight]
+
+- name: Record the live identity of the data filesystem
+  ansible.builtin.set_fact:
+    flow_netbox_preflight_live_filesystem_uuid: >-
+      {{ flow_netbox_preflight_data_uuid.stdout | default('') | trim }}
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Record the total memory of the guest
+  ansible.builtin.set_fact:
+    flow_netbox_preflight_memtotal_kib: >-
+      {{ flow_netbox_preflight_meminfo.stdout_lines[0].split()[1] }}
+  check_mode: false
+  tags: [always, preflight]
+
+- name: Assert that the guest exposes enough memory for the deployment
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_memtotal_kib | int
+        >= flow_netbox_preflight_minimum_ram_mib | int * 1024
+    fail_msg: >-
+      The guest exposes {{ flow_netbox_preflight_memtotal_kib | int }} kB of
+      total memory, while the deployment of NetBox requires at least
+      {{ flow_netbox_preflight_minimum_ram_mib | int }} MiB. The analytics
+      path of the laboratory carries its own workload, and the two must fit
+      into the same guest. A deficit is fixed in a separately approved
+      OpenTofu change; this playbook never resizes the guest.
+  tags: [always, preflight]

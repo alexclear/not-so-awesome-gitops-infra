@@ -1,0 +1,97 @@
+{
+  "act": "ACT-NETFLOW-LAB-06-REPAIR-06",
+  "authoritative_for_digest": true,
+  "base": "bd2ec5b80802518fff013cb1f4e6585210586db8",
+  "changed_files": [
+    ".factory/gate-summary.json",
+    "ansible/.ansible-lint-ignore",
+    "ansible/playbooks/akvorado_netbox.yml",
+    "ansible/playbooks/akvorado_netbox_qualification.yml",
+    "ansible/roles/flow_akvorado_netbox/defaults/main.yml",
+    "ansible/roles/flow_akvorado_netbox/files/netbox_provenance_flow",
+    "ansible/roles/flow_akvorado_netbox/files/netbox_provenance_send",
+    "ansible/roles/flow_akvorado_netbox/tasks/configure.yml",
+    "ansible/roles/flow_akvorado_netbox/tasks/main.yml",
+    "ansible/roles/flow_akvorado_netbox/tasks/outage.yml",
+    "ansible/roles/flow_akvorado_netbox/tasks/programs.yml",
+    "ansible/roles/flow_akvorado_netbox/tasks/provenance.yml",
+    "ansible/roles/flow_akvorado_netbox/tasks/verify.yml",
+    "ansible/roles/flow_netbox_backup/defaults/main.yml",
+    "ansible/roles/flow_netbox_backup/files/netbox_backup",
+    "ansible/roles/flow_netbox_backup/files/netbox_restore_test",
+    "ansible/roles/flow_netbox_backup/tasks/verify.yml",
+    "ansible/roles/flow_netbox_backup/templates/netbox-backup.service.j2",
+    "ansible/roles/flow_netbox_backup/templates/netbox-backup.timer.j2",
+    "ansible/roles/flow_netbox_backup/templates/netbox-restore-test.service.j2",
+    "ansible/roles/flow_netbox_backup/templates/netbox-restore-test.timer.j2",
+    "ansible/roles/flow_netbox_inventory/defaults/main.yml",
+    "ansible/roles/flow_netbox_inventory/tasks/create.yml",
+    "ansible/roles/flow_netbox_inventory/tasks/lookup.yml",
+    "ansible/tests/acceptance/callback_plugins/record_commands.py",
+    "ansible/tests/acceptance/fake_netbox.py",
+    "ansible/tests/acceptance/library_shim/clickhouse",
+    "ansible/tests/acceptance/library_shim/docker",
+    "ansible/tests/acceptance/library_shim/netbox_provenance_flow",
+    "ansible/tests/acceptance/library_shim/netbox_provenance_send",
+    "ansible/tests/acceptance/library_shim/systemctl",
+    "ansible/tests/acceptance/outage_recovery.yml",
+    "ansible/tests/acceptance/provenance_fixture.yml",
+    "ansible/tests/acceptance/run_outage_recovery.py",
+    "ansible/tests/acceptance/run_provenance_fixture.py",
+    "ansible/tests/netflow_v9.py",
+    "ansible/tests/test_flow_netbox_deployment.py",
+    "ansible/tests/test_flow_netbox_housekeeping.py",
+    "ansible/tests/test_flow_netbox_repair.py",
+    "ansible/tests/test_flow_netbox_repair_03.py",
+    "ansible/tests/test_flow_netbox_repair_04.py",
+    "ansible/tests/test_flow_netbox_repair_05.py",
+    "ansible/tests/test_flow_netbox_repair_06.py",
+    "ansible/tests/test_flow_netbox_repair_07.py",
+    "docs/operations/netflow-lab-06-backup-restore.md",
+    "docs/operations/netflow-lab-06-provenance.md",
+    "scripts/make_gate_summary.py"
+  ],
+  "gates": [
+    {
+      "name": "P0_COMBINED_PROVENANCE",
+      "status": "PASS"
+    },
+    {
+      "name": "P0_PHASE_SPECIFIC_DISCRIMINATOR",
+      "status": "PASS"
+    },
+    {
+      "name": "P2_AMBIENT_TRAFFIC_INFORMATIONAL",
+      "status": "PASS"
+    },
+    {
+      "name": "P1_SECRET_LOGGING",
+      "status": "PASS"
+    },
+    {
+      "name": "P2_PATCH_HYGIENE",
+      "status": "PASS"
+    },
+    {
+      "name": "P2_EVIDENCE_BINDING",
+      "status": "BOUND"
+    },
+    {
+      "name": "LIVE_QUALIFICATION",
+      "status": "NOT_EXECUTED"
+    },
+    {
+      "name": "OFF_HOST_DURABILITY",
+      "status": "NOT_PROVEN"
+    }
+  ],
+  "generated_at": "2026-11-24T01:08:28Z",
+  "head": "bd2ec5b80802518fff013cb1f4e6585210586db8",
+  "index": "277665bdcd62aacfcce3914514ea2bdfde2dcf9a",
+  "overall_status": "available",
+  "repository": "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra",
+  "source_status": "present",
+  "state_binding": "BOUND",
+  "untracked_files": [],
+  "whitespace_errors": []
+}

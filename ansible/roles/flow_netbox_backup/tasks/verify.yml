@@ -1,0 +1,400 @@
+---
+# The verification of the backup and of the restore.
+#
+# The role takes a backup and restores it into a **disposable** container.
+# The verification proves that both work, and that the production
+# deployment is untouched by the qualification.
+
+- name: Take a backup of the database
+  ansible.builtin.command:
+    cmd: >-
+      {{ flow_netbox_backup_program }}
+      --container {{ flow_netbox_backup_container_postgres }}
+      --staging {{ flow_netbox_backup_staging_directory }}
+      --backup {{ flow_netbox_backup_directory }}
+      --keep {{ flow_netbox_backup_retention_count }}
+      --manifest {{ flow_netbox_backup_manifest }}
+      --secret-reference {{ flow_netbox_backup_secret_reference }}
+      --media {{ flow_netbox_backup_media_directory }}
+  changed_when: true
+  register: flow_netbox_backup_run
+  tags: [netbox]
+
+- name: Read the report of the backup
+  ansible.builtin.set_fact:
+    flow_netbox_backup_report: >-
+      {{ flow_netbox_backup_run.stdout | default('{}') | from_json }}
+  tags: [netbox]
+
+- name: Assert that the backup was published
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_report.backup is defined
+      - flow_netbox_backup_report.dump_bytes | int > 0
+      - flow_netbox_backup_report.dump_sha256 | length == 64
+    fail_msg: >-
+      The backup of the database was not published. The report:
+      {{ flow_netbox_backup_report | to_json }}.
+  tags: [netbox]
+
+# The **media** of the application is part of a complete recovery of an
+# instance, and the backup therefore carries it. The report of the backup
+# carries the digest of the media, and the qualification below proves that
+# the media is really restorable.
+- name: Assert that the backup carries the media of the application
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_report.media_sha256 | length == 64
+      - flow_netbox_backup_report.media_files | int >= 0
+    fail_msg: >-
+      The backup does not carry the media of the application. The official
+      recovery documentation of NetBox requires the database **and** the
+      media for a complete recovery of an instance, and a backup of the
+      database alone recovers only the database. The report:
+      {{ flow_netbox_backup_report | to_json }}.
+  tags: [netbox]
+
+# The pointer `latest` names the backup that was published last, and it
+# is the pointer that the **scheduled** qualification reads. The
+# qualification therefore depends on it, and the pointer is proven here.
+- name: Read the pointer of the latest published backup
+  ansible.builtin.command:
+    cmd: readlink {{ flow_netbox_backup_directory }}/latest
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_backup_latest
+  tags: [netbox]
+
+- name: Assert that the pointer of the latest published backup is valid
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_latest.rc == 0
+      - flow_netbox_backup_latest.stdout | trim
+        == flow_netbox_backup_report.backup
+      - flow_netbox_backup_latest.stdout | trim | length > 0
+    fail_msg: >-
+      The pointer `latest` of the directory of the backups does not name
+      the backup that was just published. The scheduled qualification
+      reads that pointer, and a pointer that names another backup or none
+      would qualify the wrong object. The pointer reads
+      {{ flow_netbox_backup_latest.stdout | default('') | trim }} and the
+      published backup is {{ flow_netbox_backup_report.backup }}.
+  tags: [netbox]
+
+- name: Read the backups that the directory carries
+  ansible.builtin.find:
+    paths: "{{ flow_netbox_backup_directory }}"
+    file_type: directory
+    recurse: false
+  register: flow_netbox_backup_entries
+  tags: [netbox]
+
+- name: Assert that the accumulation of the backups is bounded
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_entries.matched | int <= flow_netbox_backup_retention_count | int
+    fail_msg: >-
+      The directory of the backups carries
+      {{ flow_netbox_backup_entries.matched | int }} directories, while the
+      policy keeps at most
+      {{ flow_netbox_backup_retention_count | int }}. An unbounded
+      accumulation of logical dumps would consume the very filesystem that
+      the capacity guard of the analytics path protects.
+  tags: [netbox]
+
+- name: Assert that the staging area carries no partial backup
+  ansible.builtin.find:
+    paths: "{{ flow_netbox_backup_staging_directory }}"
+    file_type: directory
+    recurse: false
+  register: flow_netbox_backup_staging_entries
+  tags: [netbox]
+
+- name: Assert that the publication of the backups is atomic
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_staging_entries.matched | int == 0
+    fail_msg: >-
+      The staging area of the backup carries
+      {{ flow_netbox_backup_staging_entries.matched | int }} directories. A
+      backup that is still in the staging area is a backup that was not
+      published, and the publication has to be atomic.
+  tags: [netbox]
+
+# --- The schedules of the timers ------------------------------------------------
+#
+# A timer whose calendar expression is refused by systemd never fires, and
+# a backup that is never taken is not a backup. The expressions are
+# therefore parsed by the **real** parser of systemd, and the next
+# execution of every timer is read back from the manager itself.
+#
+# The parser is the authority: `daily *-*-* 03:17:00` and
+# `weekly Sun *-*-* 04:23:00` are both refused with `Invalid argument`,
+# because `daily` and `weekly` are calendar specifications **of their
+# own** and they cannot be combined with a full specification.
+- name: Read the calendar expressions of the timers
+  ansible.builtin.command:
+    cmd: systemctl cat {{ item }}
+  loop:
+    - "{{ flow_netbox_backup_timer_name }}"
+    - "{{ flow_netbox_backup_restore_timer_name }}"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_backup_timer_units
+  tags: [netbox]
+
+- name: Record the calendar expressions of the timers
+  ansible.builtin.set_fact:
+    flow_netbox_backup_timer_calendars: >-
+      {{
+        flow_netbox_backup_timer_units.results
+        | map(attribute='stdout_lines') | flatten
+        | select('match', '^OnCalendar=') | map('regex_replace', '^OnCalendar=', '')
+        | list
+      }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the timers carry a calendar expression
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_timer_calendars | length == 2
+    fail_msg: >-
+      The timers of the backup carry
+      {{ flow_netbox_backup_timer_calendars | default([]) | length }} calendar
+      expressions, while the deployment declares two. A timer without a
+      calendar expression never fires, and a backup that is never taken is
+      not a backup.
+  tags: [netbox]
+
+# The real parser of systemd is the authority on the expressions. The
+# command exits with a non-zero status when the expression is refused.
+- name: Parse the calendar expressions of the timers with systemd
+  ansible.builtin.command:
+    cmd: systemd-analyze calendar {{ item | quote }}
+  loop: "{{ flow_netbox_backup_timer_calendars }}"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_backup_calendar_parse
+  tags: [netbox]
+
+- name: Assert that systemd accepts every calendar expression of the timers
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - "'Invalid argument' not in (item.stdout | default('') ~ item.stderr | default(''))"
+    fail_msg: >-
+      systemd refused the calendar expression
+      {{ item.item | default('') }}. The expression of a timer that
+      systemd refuses never fires, and the backup or the qualification
+      would never run. The answer of systemd:
+      {{ (item.stdout | default('') ~ item.stderr | default('')) | trim }}.
+  loop: "{{ flow_netbox_backup_calendar_parse.results }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"
+  tags: [netbox]
+
+# The next execution of every timer is read back from the **manager** of
+# systemd. The property that is proven is the existence of a next
+# execution: a timer that has no next execution is a timer that never
+# fires, whatever its expression says.
+- name: Read the next execution of every timer
+  ansible.builtin.command:
+    cmd: systemctl show {{ item }} --property=NextElapseUSecRealtime --value
+  loop:
+    - "{{ flow_netbox_backup_timer_name }}"
+    - "{{ flow_netbox_backup_restore_timer_name }}"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_backup_next_elapse
+  tags: [netbox]
+
+- name: Assert that every timer has a next execution
+  ansible.builtin.assert:
+    that:
+      - item.stdout | default('') | trim | length > 0
+      - item.stdout | default('') | trim != 'n/a'
+    fail_msg: >-
+      The timer {{ item.item }} carries no next execution. A timer without
+      a next execution never fires, and the backup or the qualification
+      would never run. The manager answered
+      {{ item.stdout | default('') | trim }}.
+  loop: "{{ flow_netbox_backup_next_elapse.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [netbox]
+
+# The timers must not be in a failed state: a timer that failed is a
+# timer whose last activation failed, and the schedule of the laboratory
+# is then not trustworthy.
+- name: Read the state of the timers
+  ansible.builtin.command:
+    cmd: systemctl is-failed {{ item }}
+  loop:
+    - "{{ flow_netbox_backup_timer_name }}"
+    - "{{ flow_netbox_backup_restore_timer_name }}"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_backup_timer_state
+  tags: [netbox]
+
+- name: Assert that no timer of the backup has failed
+  ansible.builtin.assert:
+    that:
+      - item.stdout | default('') | trim != 'failed'
+    fail_msg: >-
+      The timer {{ item.item }} is in the state `failed`. The schedule of
+      the backup is then not trustworthy, and the operator has to read the
+      journal of the unit.
+  loop: "{{ flow_netbox_backup_timer_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [netbox]
+
+# --- The restore qualification -------------------------------------------------
+#
+# The qualification restores into a disposable container. The production
+# PostgreSQL and the production NetBox are **untouched**.
+- name: Record the identity of the production containers before the qualification
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_netbox_backup_container_postgres }}"
+    - "{{ flow_netbox_backup_container_netbox }}"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_backup_containers_before
+  tags: [netbox]
+
+- name: Qualify the restore of the backup in isolation
+  ansible.builtin.command:
+    cmd: >-
+      {{ flow_netbox_backup_restore_program }}
+      --latest {{ flow_netbox_backup_directory }}
+      --image {{ flow_netbox_backup_postgres_image }}
+  environment:
+    # The password of the disposable container is passed through the
+    # **environment** and not through the command line. The command line
+    # of a process is visible to every account of the host, and the answer
+    # of the program is therefore not redacted.
+    NETBOX_RESTORE_PASSWORD: "{{ flow_netbox_backup_restore_password }}"
+  changed_when: true
+  # The program exits with a non-zero status when the qualification
+  # **failed**, and the report of the failure is its answer on the
+  # standard output. The task therefore tolerates the status, and the
+  # assertion below decides on the report.
+  failed_when: false
+  register: flow_netbox_backup_restore_run
+  tags: [netbox]
+
+- name: Read the report of the restore qualification
+  ansible.builtin.set_fact:
+    # The report carries the counters of the qualification and the list of
+    # the failures. It carries **no** secret: the program never prints the
+    # value of the password of the disposable container.
+    flow_netbox_backup_restore_report: >-
+      {{ flow_netbox_backup_restore_run.stdout | default('{}')
+         | trim | from_json }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the restore into the isolated target succeeded
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_restore_report.result | default('FAIL') == 'PASS'
+      - flow_netbox_backup_restore_report.ltree | default('') == '1'
+      - flow_netbox_backup_restore_report.migrations | default(0) | int > 0
+      - flow_netbox_backup_restore_report.sites | default(-1) | int >= 0
+      - flow_netbox_backup_restore_report.prefixes | default(-1) | int >= 0
+      - flow_netbox_backup_restore_report.permissions | default(-1) | int >= 0
+      - flow_netbox_backup_restore_report.orphan_prefixes | default(1) | int == 0
+      - flow_netbox_backup_restore_report.failures | default(['missing']) | length == 0
+      - flow_netbox_backup_restore_report.prefixes_with_site | default(0) | int > 0
+      - flow_netbox_backup_restore_report.orphan_machines | default(1) | int == 0
+      # The **media** of the backup is proven: its digest agrees with the
+      # manifest of the backup, and the qualification therefore proves a
+      # **complete** recovery of an instance and not only the recovery of
+      # its database. The media is also **restored** and compared with the
+      # archived one byte by byte, and the qualification therefore proves
+      # that the media can be put back in place.
+      - flow_netbox_backup_restore_report.media_sha256 | default('') | length == 64
+      - flow_netbox_backup_restore_report.media_files | default(-1) | int >= 0
+      - flow_netbox_backup_restore_report.media_restored_sha256 | default('') | length == 64
+      - flow_netbox_backup_restore_report.media_differences | default(1) | int == 0
+    fail_msg: >-
+      The restore of the backup into the isolated target did not pass. The
+      report: {{ flow_netbox_backup_restore_report | to_json }}.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identity of the production containers after the qualification
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_netbox_backup_container_postgres }}"
+    - "{{ flow_netbox_backup_container_netbox }}"
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_backup_containers_after
+  tags: [netbox]
+
+- name: Pair the identity of the production containers before and after the qualification
+  ansible.builtin.set_fact:
+    flow_netbox_backup_container_identity: >-
+      {{
+        flow_netbox_backup_container_identity | default({}) | combine({
+          item.item: item.stdout | trim
+        })
+      }}
+  loop: "{{ flow_netbox_backup_containers_before.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [netbox]
+
+- name: Assert that the qualification did not touch the production deployment
+  ansible.builtin.assert:
+    that:
+      - item.stdout | trim
+        == flow_netbox_backup_container_identity[item.item] | trim
+    fail_msg: >-
+      The restore qualification replaced the container
+      {{ item.item }}. The qualification restores into a disposable
+      container, and it must never touch the production deployment.
+  loop: "{{ flow_netbox_backup_containers_after.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [netbox]
+
+- name: Read the disposable containers that the qualification left behind
+  ansible.builtin.command:
+    cmd: docker ps --all --filter name=netbox-restore-test --format '{{ '{{' }}.Names{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_backup_leftovers
+  tags: [netbox]
+
+- name: Assert that the disposable resources of the qualification were removed
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_backup_leftovers.stdout | trim | length == 0
+    fail_msg: >-
+      The restore qualification left
+      {{ flow_netbox_backup_leftovers.stdout | default('') | trim }} behind.
+      The temporary resources of the qualification are removed safely, and
+      a leftover container would keep the resources of the laboratory.
+  tags: [netbox]
+
+- name: Record the verified backup
+  ansible.builtin.set_fact:
+    flow_netbox_backup_verified:
+      backup: "{{ flow_netbox_backup_report.backup }}"
+      dump_bytes: "{{ flow_netbox_backup_report.dump_bytes }}"
+      dump_sha256: "{{ flow_netbox_backup_report.dump_sha256 }}"
+      database_version: "{{ flow_netbox_backup_report.database_version }}"
+      retention: "{{ flow_netbox_backup_retention_count }}"
+      restore_result: "{{ flow_netbox_backup_restore_report.result }}"
+  check_mode: false
+  tags: [netbox]

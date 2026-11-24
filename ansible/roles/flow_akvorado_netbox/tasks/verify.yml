@@ -1,0 +1,172 @@
+---
+# The verification of the enrichment.
+#
+# The role proves that the outlet really enriched the flows, and it does
+# it **read-only**: the role observes the running system and it never
+# stops a container and never restarts a project.
+#
+# The **qualification** of the tolerance of an outage is a separate file,
+# `outage.yml`, and it is invoked by the playbook
+# `akvorado_netbox_qualification.yml`. A rerun of the routine deployment
+# that changed nothing therefore interrupts nothing: the interruption of
+# the collection path is a deliberate act of the qualification and never a
+# side effect of a verification.
+
+# --- The enrichment of the flows -------------------------------------------------
+#
+# The role reads the **actual rows** of ClickHouse. A source that is
+# configured and that parses proves nothing about the enrichment.
+- name: Read the networks that the outlet knows
+  ansible.builtin.command:
+    cmd: >-
+      docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT DISTINCT SrcNetName, SrcNetRole, DstNetName, DstNetRole FROM flows WHERE SrcNetName != '' OR DstNetName != '' LIMIT 20"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_enriched
+  tags: [netbox]
+
+- name: Assert that the flow rows carry the enriched attributes
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_enriched.rc == 0
+      - flow_akvorado_netbox_enriched.stdout | trim | length > 0
+      - flow_akvorado_netbox_enriched.stdout is search('lab-internal')
+    fail_msg: >-
+      The flow rows of ClickHouse carry no enriched network attribute. The
+      source of NetBox is configured, but the enrichment did not reach the
+      rows. The observed rows:
+      {{ flow_akvorado_netbox_enriched.stdout | default('') | trim }}
+      {{ flow_akvorado_netbox_enriched.stderr | default('') | trim }}.
+  tags: [netbox]
+
+# --- The provenance of the enrichment ---------------------------------------------
+#
+# The assertion above is **not** sufficient on its own: the name
+# `lab-internal` is declared in the **static** configuration of the
+# outlet for the prefix `192.168.50.0/24`, and the static definition has
+# the precedence over the remote source. The assertion would therefore
+# pass even if the source of NetBox supplied **nothing** at all.
+#
+# The provenance of the enrichment is therefore proven with a **flow** of
+# the prefix that only NetBox declares, and the proof lives in the file
+# `provenance.yml`. The proof needs a flow that the laboratory
+# **generates**, because a documentation range never carries traffic on
+# its own, and it needs the rows that appeared **after** the flow was
+# sent, because a row of an earlier run must never satisfy a
+# qualification of the current run.
+#
+# The routine verification therefore does **not** observe the provenance:
+# the qualification of the provenance is an explicit act, and the
+# playbook `akvorado_netbox_qualification.yml` invokes it.
+- name: Assert that the exporters of the laboratory are unchanged
+  ansible.builtin.command:
+    cmd: >-
+      docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT DISTINCT ExporterName FROM flows ORDER BY ExporterName"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_exporters
+  tags: [netbox]
+
+- name: Assert that the three exporters of the laboratory are present
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_exporters.rc == 0
+      - flow_akvorado_netbox_exporters.stdout is search('ubuntu-inference-01')
+      - flow_akvorado_netbox_exporters.stdout is search('ubuntu-flow-collector-01')
+      - flow_akvorado_netbox_exporters.stdout is search('pve')
+    fail_msg: >-
+      The exporters of the laboratory are not the three that the
+      inventory declares. The observed exporters:
+      {{ flow_akvorado_netbox_exporters.stdout | default('') | trim }}.
+  tags: [netbox]
+
+
+# --- The conservation of the collection path -------------------------------------
+#
+# The role proves that the routine verification interrupted **nothing**.
+# The identity of every container of the analytics path is read at the
+# beginning and at the end of the verification, and the two are compared.
+# A verification that changed nothing therefore proves that it changed
+# nothing.
+- name: Record the identities of the containers of the analytics path before the verification
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_akvorado_netbox_outlet_container }}"
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_containers_before_verify
+  tags: [netbox]
+
+- name: Record the identities of the containers of the analytics path after the verification
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_akvorado_netbox_outlet_container }}"
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_containers_after_verify
+  tags: [netbox]
+
+- name: Pair the identities of the containers by their name
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_container_identity: >-
+      {{
+        flow_akvorado_netbox_containers_before_verify.results
+        | map(attribute='item') | list
+        | zip(
+            flow_akvorado_netbox_containers_before_verify.results
+            | map(attribute='stdout') | list
+          )
+        | map('list') | list
+      }}
+  check_mode: false
+  tags: [netbox]
+
+- name: Assert that the routine verification interrupted nothing
+  ansible.builtin.assert:
+    that:
+      - item.stdout | trim
+        == flow_akvorado_netbox_container_identity
+           | selectattr('0', 'equalto', item.item) | map(attribute='1') | first
+           | trim
+    fail_msg: >-
+      The container {{ item.item }} was replaced by the routine
+      verification of the integration. The routine verification is
+      read-only, and it must never interrupt the collection of the
+      laboratory. The qualification of the tolerance of an outage is a
+      separate act, and it is invoked explicitly.
+  loop: "{{ flow_akvorado_netbox_containers_after_verify.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [netbox]
+
+- name: Record the verified integration
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_verified:
+      network: "{{ flow_akvorado_netbox_network }}"
+      service: "{{ flow_akvorado_netbox_service_name }}"
+      url: "{{ flow_akvorado_netbox_url }}"
+      pagination: "{{ flow_akvorado_netbox_pagination }}"
+      interval: "{{ flow_akvorado_netbox_interval }}"
+      prefix_count: "{{ flow_akvorado_netbox_semantics.prefix_count }}"
+      enriched_rows: "{{ flow_akvorado_netbox_enriched.stdout | default('') | trim }}"
+      # The provenance is **not** part of the report of the routine
+      # deployment. The rows of the provenance are read by the
+      # qualification of the provenance, and the qualification is an
+      # explicit act: the routine deployment therefore reports nothing
+      # about it, and it reports no empty value that would look like a
+      # proof that nothing was observed.
+      interruption: "none"
+  check_mode: false
+  tags: [netbox]

@@ -1,0 +1,59 @@
+---
+# The security and the lifecycle of the NetBox stack.
+#
+# The role installs the systemd unit that owns the lifecycle of the
+# Compose project, and it provisions the secrets of the deployment.
+#
+# The role is mutating and therefore begins with the authoritative preflight
+# of the current run.
+#
+# The role has two **stages**, and the playbook runs it twice:
+#
+#   * the stage `lifecycle` installs the unit of the project and decrypts
+#     the secret of the deployment. It runs **before** the roles that
+#     deploy the stack, because the stack starts **through** the unit and
+#     because the configuration of the application carries the values of
+#     the secret; and
+#   * the stage `identities` provisions the administrator and the
+#     read-only service identity of the analytics path. It runs **after**
+#     the stack, because the identities are objects of the running
+#     application.
+#
+# The stage is declared with the variable
+# `flow_netbox_security_stage`, and the default is the stage that a
+# direct invocation of the role performs: the lifecycle and the secret.
+
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always]
+
+- name: Install the lifecycle unit of the stack
+  ansible.builtin.include_tasks:
+    file: unit.yml
+  when: flow_netbox_security_stage in ['lifecycle', 'all']
+  tags: [netbox]
+
+- name: Decrypt the SOPS-managed secret of the deployment
+  ansible.builtin.include_tasks:
+    file: secrets.yml
+  when: flow_netbox_security_stage in ['lifecycle', 'all']
+  tags: [netbox]
+
+- name: Provision the identities of the application
+  ansible.builtin.include_tasks:
+    file: identities.yml
+  when: flow_netbox_security_stage in ['identities', 'all']
+  tags: [netbox]
+
+- name: Provision the read-only token of the analytics path
+  ansible.builtin.include_tasks:
+    file: token.yml
+  when: flow_netbox_security_stage in ['identities', 'all']
+  tags: [netbox]
+
+- name: Verify the read-only token of the analytics path
+  ansible.builtin.include_tasks:
+    file: token_verify.yml
+  when: flow_netbox_security_stage in ['identities', 'all']
+  tags: [netbox]

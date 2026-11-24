@@ -1,0 +1,63 @@
+---
+# The deployment of NetBox on the NetFlow laboratory collector.
+#
+# The play targets the `flow_collectors` group only. It never connects to
+# a host of the `flow_exporters` group: the exporters are a declaration
+# for the laboratory, and this ACT does not touch them.
+#
+# The roles are ordered so that the identity of the guest is proven
+# before anything mutating happens:
+#
+#   1. `flow_netbox_preflight` proves the identity of the guest, the
+#      identity of the data filesystem, the availability of Docker and the
+#      health of the existing collector, and it records an
+#      **authoritative** result that carries the identifier of the current
+#      run.
+#   2. `flow_netbox_security` installs the systemd unit that owns the
+#      lifecycle of the Compose project, and it decrypts the
+#      SOPS-managed secret of the deployment. The role runs **before** the
+#      roles that deploy the stack, because the stack starts **through**
+#      the unit and a unit that refers to a program that does not exist
+#      yet cannot start.
+#   3. `flow_netbox_storage` creates the directory layout of the
+#      deployment on the existing data disk. It never formats a disk and
+#      never mounts anything.
+#   4. `flow_netbox_stack` deploys the upstream release of NetBox Docker,
+#      renders the configuration, starts the project through its unit and
+#      verifies the running stack.
+#   5. `flow_netbox_security` provisions the identities of the
+#      application: the administrator and the read-only service identity
+#      of the analytics path.
+#
+# Every mutating role begins with the gate that requires the authoritative
+# preflight result of the current run, so the preflight cannot be
+# bypassed.
+#
+# The **verification** is a role of its own, and it runs at the end. It
+# reads the effective state of the deployment back from the running
+# system.
+- name: Deploy NetBox on the NetFlow laboratory collector
+  hosts: flow_collectors
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: flow_netbox_preflight
+    # The stage `lifecycle` installs the unit of the project and decrypts
+    # the secret of the deployment. It runs **before** the stack, because
+    # the stack starts through the unit and because the configuration of
+    # the application carries the values of the secret.
+    - role: flow_netbox_security
+      vars:
+        flow_netbox_security_stage: lifecycle
+    - role: flow_netbox_storage
+    - role: flow_netbox_stack
+    # The stage `identities` provisions the administrator and the
+    # read-only service identity of the analytics path. It runs **after**
+    # the stack, because the identities are objects of the running
+    # application.
+    - role: flow_netbox_security
+      vars:
+        flow_netbox_security_stage: identities
+    - role: flow_netbox_verify

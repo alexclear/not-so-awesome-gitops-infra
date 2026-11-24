@@ -1,0 +1,41 @@
+---
+# The handlers of the NetBox enrichment of the analytics path.
+
+- name: Restart the analytics path
+  ansible.builtin.systemd:
+    name: "{{ flow_akvorado_netbox_lifecycle_unit_name }}"
+    state: restarted
+  # The handler fires only when the declaration of the outlet changed,
+  # and the role restarts the project explicitly when the declaration of
+  # the Compose override changed. The two restarts are therefore never
+  # both effective, and the collection is interrupted at most once.
+  when: flow_akvorado_netbox_outlet_render.changed | default(false) | bool
+  # The outlet reads its configuration **once**, at the start of the
+  # process. A change of the source is therefore only effective after the
+  # project has been restarted, and the restart happens **through** the
+  # lifecycle unit of the project, so that the containers of the project
+  # are never left running behind a stopped unit.
+  #
+  # The unit of the analytics path is **not** the unit of NetBox: the two
+  # lifecycles are independent.
+
+- name: Restart the stack of NetBox
+  ansible.builtin.systemd:
+    name: "{{ flow_netbox_stack_unit_name }}"
+    state: restarted
+  # The stack of NetBox is restarted **through its lifecycle unit**. The
+  # unit is the authoritative owner of the project of NetBox, and a
+  # restart that bypassed it would leave the containers running behind a
+  # stopped unit.
+  #
+  # The lifecycle of NetBox is **independent** of the lifecycle of the
+  # analytics path: the restart of the stack does not touch the analytics
+  # path, and the restart of the analytics path does not touch NetBox.
+  # The outlet reads its configuration **once**, at the start of the
+  # process. A change of the source is therefore only effective after the
+  # project has been restarted, and the restart happens **through** the
+  # lifecycle unit of the project, so that the containers of the project
+  # are never left running behind a stopped unit.
+  #
+  # The unit of the analytics path is **not** the unit of NetBox: the two
+  # lifecycles are independent.

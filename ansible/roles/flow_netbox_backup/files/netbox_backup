@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""Take the logical backup of the NetBox database of the laboratory.
+
+The backup is a **logical** dump of the database, taken with the
+`pg_dump` of the **same major version** as the cluster that runs. A dump
+of another version is not guaranteed to restore, and the program therefore
+asks the cluster for its version and uses the `pg_dump` of the container
+of the database.
+
+The program publishes the backup **atomically**: the dump is written into
+a staging directory and it is renamed into the backup directory only
+after the program has verified that it is a complete and readable dump.
+An interrupted run therefore never leaves a half-written file that a
+later run would mistake for a successful backup.
+
+The backup carries:
+
+  * the logical dump of the database;
+  * the **media** of the application, the files that a user uploaded and
+    that a complete recovery of the instance needs;
+  * the manifest of the images and of the versions of the deployment;
+  * the restore metadata, and
+  * the references to the SOPS-managed secrets of the deployment, without
+    exporting the secrets themselves.
+
+The program never prints the value of a secret and never writes one into
+the backup.
+
+The publication of a backup is **collision-safe**. The name of a backup
+carries a **transaction identifier** that is unique, and the program
+refuses a destination that already exists: a published backup is never
+removed as a preparation of a rename, and a failed run therefore never
+destroys the backup that was published before it. A lock guards the
+directory against a concurrent manual run and a concurrent run of the
+timer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Run a command and return its result, without raising."""
+    return subprocess.run(command, capture_output=True, text=True, check=False, **kwargs)
+
+
+def container_version(container: str) -> str:
+    """Read the version of the PostgreSQL server of the container."""
+    completed = run(
+        [
+            "docker",
+            "exec",
+            container,
+            "psql",
+            "-U",
+            "netbox",
+            "-d",
+            "netbox",
+            "-tAc",
+            "SHOW server_version",
+        ]
+    )
+    return completed.stdout.strip()
+
+
+def take_dump(container: str, target: Path) -> tuple[bool, str]:
+    """Take the logical dump of the database into the target path.
+
+    The dump is a **binary** archive, and the program therefore captures
+    the standard output as bytes and not as text.
+    """
+    completed = subprocess.run(
+        [
+            "docker",
+            "exec",
+            container,
+            "pg_dump",
+            "-U",
+            "netbox",
+            "-d",
+            "netbox",
+            "--format=custom",
+            "--no-owner",
+            "--no-privileges",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if completed.returncode != 0:
+        return False, completed.stderr.decode("utf-8", errors="replace").strip()
+    target.write_bytes(completed.stdout)
+    return True, ""
+
+
+def verify_dump(container: str, path: Path) -> tuple[bool, str]:
+    """Verify that the dump is a readable archive of the cluster.
+
+    The dump is copied into the container of the cluster, because the
+    program `pg_restore` reads a **file** and not its standard input.
+    The copy is removed afterwards, so that the container of the
+    production deployment carries no leftover of the qualification.
+    """
+    copied = run(["docker", "cp", str(path), f"{container}:/tmp/netbox-verify.dump"])
+    if copied.returncode != 0:
+        return False, copied.stderr.strip()
+    try:
+        completed = run(
+            [
+                "docker",
+                "exec",
+                container,
+                "pg_restore",
+                "--list",
+                "/tmp/netbox-verify.dump",
+            ]
+        )
+        if completed.returncode != 0:
+            return False, completed.stderr.strip()
+        if "TABLE DATA" not in completed.stdout:
+            return False, "the archive carries no table data"
+        return True, ""
+    finally:
+        run(["docker", "exec", container, "rm", "-f", "/tmp/netbox-verify.dump"])
+
+
+def checksum(path: Path) -> str:
+    """Return the SHA-256 of a file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def checksum_tree(root: Path) -> tuple[str, int, int]:
+    """Return the digest, the number of the files and their total size.
+
+    The digest of a **tree** is the digest of the digests of its files,
+    taken in the order of their relative paths. The order matters: a tree
+    whose files are hashed in an arbitrary order has no stable digest, and
+    the verification of the backup would then never hold.
+    """
+    digest = hashlib.sha256()
+    files = 0
+    total = 0
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            relative = path.relative_to(root).as_posix()
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(checksum(path).encode("utf-8"))
+            digest.update(b"\n")
+            files += 1
+            total += path.stat().st_size
+    return digest.hexdigest(), files, total
+
+
+def take_media(source: Path, target: Path) -> tuple[bool, str]:
+    """Copy the media of the application into the target directory.
+
+    The copy is made into a **temporary** directory beside the target and
+    it is renamed into place only when it is complete. A media backup is
+    therefore published atomically, exactly like the dump: a reader never
+    sees a partial copy of the media.
+    """
+    if not source.is_dir():
+        return True, ""
+    staging = target.parent / f".{target.name}.incoming"
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        shutil.copytree(source, staging, symlinks=False)
+        os.rename(staging, target)
+    except OSError as error:
+        shutil.rmtree(staging, ignore_errors=True)
+        return False, str(error)
+    return True, ""
+
+
+class DirectoryLock:
+    """An exclusive lock over the directory of the backups.
+
+    A manual run of the backup and the run of the timer may overlap, and
+    two publications into the same directory would race. The lock is
+    held for the length of the run, and it is released when the run ends,
+    whatever happened.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.handle = None
+
+    def __enter__(self) -> "DirectoryLock":
+        self.handle = open(self.path, "a+")
+        try:
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.handle.close()
+            self.handle = None
+            raise
+        return self
+
+    def __exit__(self, *_: object) -> bool:
+        if self.handle is not None:
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+            self.handle.close()
+            self.handle = None
+        return False
+
+
+def unique_destination(backup_root: Path, stamp: str, transaction: str) -> Path:
+    """Return a destination that does not exist yet.
+
+    The name of a backup carries the moment of its creation **and** the
+    **transaction identifier**, and the identifier is **always** part of
+    the name: a backup whose name carried the transaction only on a
+    collision would have two different shapes, and a reader of the
+    directory of the backups could not tell a published backup from a
+    directory of another shape.
+
+    The identifier makes the name unique even when two runs start inside
+    the same second. A destination that still exists is refused rather
+    than removed: a published backup is the result of a successful run,
+    and it is never destroyed as a preparation of another publication.
+    """
+    candidate = backup_root / f"netbox-{stamp}-{transaction}"
+    if not candidate.exists():
+        return candidate
+    # The transaction identifier is unique in itself, and a destination
+    # that still exists is therefore a directory of another run. The
+    # program refuses it rather than removing it.
+    raise FileExistsError(
+        f"the destination {candidate} already exists; a published backup is "
+        "never removed as a preparation of another publication"
+    )
+
+
+def update_latest(backup_root: Path, published: Path) -> None:
+    """Move the pointer `latest` onto the backup that was just published.
+
+    The pointer is a **symbolic link**, and it is moved atomically: the
+    link is created under a temporary name and it is renamed over the
+    previous one. A reader of the pointer therefore never observes a
+    missing pointer, and the pointer never names a backup that does not
+    exist.
+    """
+    pointer = backup_root / "latest"
+    temporary = backup_root / f".latest.{uuid.uuid4().hex[:8]}"
+    try:
+        os.symlink(published.name, temporary)
+        os.rename(temporary, pointer)
+    except OSError:
+        # The temporary link is removed, and the previous pointer is left
+        # exactly as it was: a failed publication never breaks the
+        # pointer of the directory.
+        if temporary.is_symlink() or temporary.exists():
+            temporary.unlink(missing_ok=True)
+        raise
+
+
+def prune(directory: Path, keep: int) -> list[str]:
+    """Remove the oldest backups, so that the accumulation is bounded.
+
+    The **pointer** `latest` and the **lock** of the directory are not
+    backups, and they are never removed by the pruning.
+    """
+    removed: list[str] = []
+    if keep <= 0:
+        return removed
+    entries = sorted(
+        (
+            path
+            for path in directory.iterdir()
+            if path.is_dir() and not path.is_symlink()
+        ),
+        key=lambda path: path.name,
+        reverse=True,
+    )
+    for path in entries[keep:]:
+        shutil.rmtree(path, ignore_errors=True)
+        removed.append(path.name)
+    return removed
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Take the logical backup of the NetBox database."
+    )
+    parser.add_argument("--container", required=True)
+    parser.add_argument("--staging", required=True)
+    parser.add_argument("--backup", required=True)
+    parser.add_argument("--keep", type=int, default=7)
+    parser.add_argument("--manifest", default="")
+    parser.add_argument("--secret-reference", default="")
+    # The directory of the **media** of the application. A complete
+    # recovery of an instance of NetBox needs the database **and** the
+    # media: the official recovery documentation of the application
+    # requires both. The backup therefore carries the media, and the
+    # argument is optional so that a backup of a deployment that has no
+    # media yet is still possible.
+    parser.add_argument("--media", default="")
+    arguments = parser.parse_args(argv)
+
+    staging = Path(arguments.staging)
+    backup_root = Path(arguments.backup)
+    staging.mkdir(parents=True, exist_ok=True)
+    backup_root.mkdir(parents=True, exist_ok=True)
+
+    # The lock is taken **before** the staging area is emptied and it is
+    # held until the end of the run. A manual run of the backup and the
+    # run of the timer may otherwise overlap, and the two would publish
+    # into the same directory at the same time.
+    lock = DirectoryLock(backup_root / ".lock")
+    try:
+        with lock:
+            return run_backup(arguments, staging, backup_root)
+    except OSError as error:
+        print(
+            f"netbox_backup: REFUSED: the directory of the backups is locked "
+            f"by another run: {error}",
+            file=sys.stderr,
+        )
+        return 1
+
+
+def run_backup(arguments, staging: Path, backup_root: Path) -> int:
+    """Take the backup and publish it.
+
+    The function is the body of the backup, and it is separated from the
+    entry point so that the lock covers every step of the publication.
+    """
+    # The staging area is **emptied** before the backup starts. A backup
+    # that was interrupted leaves its staging directory behind, and the
+    # area would then carry a directory that is not a published backup.
+    for leftover in staging.iterdir():
+        if leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
+        else:
+            leftover.unlink(missing_ok=True)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    # The **transaction identifier** makes the name of the staging
+    # directory unique, even when two runs start inside the same second.
+    transaction = uuid.uuid4().hex[:8]
+    work = staging / f"netbox-{stamp}-{transaction}"
+    work.mkdir(parents=True, exist_ok=True)
+
+    version = container_version(arguments.container)
+    if not version:
+        print(
+            "netbox_backup: REFUSED: the version of the database could not "
+            "be read; the backup is not taken with a dump of an unknown "
+            "version.",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    dump = work / "netbox.dump"
+    succeeded, message = take_dump(arguments.container, dump)
+    if not succeeded:
+        print(
+            f"netbox_backup: REFUSED: the dump failed: {message}",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    succeeded, message = verify_dump(arguments.container, dump)
+    if not succeeded:
+        print(
+            f"netbox_backup: REFUSED: the dump is not a readable archive: "
+            f"{message}",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    manifest = {
+        "created": stamp,
+        "transaction": transaction,
+        "database_version": version,
+        "dump": dump.name,
+        "dump_sha256": checksum(dump),
+        "dump_bytes": dump.stat().st_size,
+    }
+    if arguments.manifest and Path(arguments.manifest).is_file():
+        manifest["images"] = json.loads(
+            Path(arguments.manifest).read_text(encoding="utf-8")
+        )
+
+    # The **media** of the application is copied into the backup, and the
+    # copy is published atomically. The digest of the tree is recorded in
+    # the manifest, and the qualification of the restore verifies it.
+    #
+    # The directory of the media is **required**. A backup that carries an
+    # empty media manifest is a backup that restores only the database,
+    # and the qualification of the restore refuses it: a backup that the
+    # qualification rejects is a backup that was never taken. The program
+    # therefore refuses to publish a backup whose media is missing.
+    if not arguments.media:
+        print(
+            "netbox_backup: REFUSED: the directory of the media was not "
+            "declared; a backup without the media recovers only the "
+            "database.",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    media_source = Path(arguments.media)
+    if not media_source.is_dir():
+        print(
+            f"netbox_backup: REFUSED: the directory of the media "
+            f"{media_source} does not exist; a backup without the media "
+            "recovers only the database.",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    media_target = work / "media"
+    succeeded, message = take_media(media_source, media_target)
+    if not succeeded:
+        print(
+            f"netbox_backup: REFUSED: the media could not be copied: "
+            f"{message}",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+    media_digest, media_files, media_bytes = checksum_tree(media_target)
+    manifest["media"] = {
+        "directory": "media",
+        "sha256": media_digest,
+        "files": media_files,
+        "bytes": media_bytes,
+    }
+
+    (work / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    # The restore metadata carries the **references** of the secrets and
+    # not their values. The plaintext of a secret never enters a backup.
+    restore = {
+        "database": "netbox",
+        "database_user": "netbox",
+        "postgres_version": version,
+        "restore_command": "pg_restore --no-owner --no-privileges --dbname netbox",
+        "required_extensions": ["ltree"],
+        "secret_references": arguments.secret_reference.split(",")
+        if arguments.secret_reference
+        else [],
+    }
+    (work / "restore.json").write_text(
+        json.dumps(restore, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    # The publication is atomic: the staging directory is renamed into the
+    # backup directory, and a reader of the backup directory never sees a
+    # partial backup.
+    #
+    # The destination is **unique** and it is never removed as a
+    # preparation of the rename. A backup that was published before is the
+    # result of a successful run, and a failed run destroys nothing: the
+    # previous backup survives every failure of this run.
+    published = unique_destination(backup_root, stamp, transaction)
+    try:
+        os.rename(work, published)
+    except OSError as error:
+        print(
+            f"netbox_backup: REFUSED: the backup could not be published: "
+            f"{error}",
+            file=sys.stderr,
+        )
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
+
+    # The pointer `latest` is moved **after** the publication, and it is
+    # moved atomically: the link is created under a temporary name and it
+    # is renamed over the old one. A reader of the pointer therefore never
+    # sees a missing pointer, and it never sees a pointer that names a
+    # backup that does not exist.
+    update_latest(backup_root, published)
+
+    removed = prune(backup_root, arguments.keep)
+    print(
+        json.dumps(
+            {
+                "backup": published.name,
+                "database_version": version,
+                "dump_bytes": manifest["dump_bytes"],
+                "dump_sha256": manifest["dump_sha256"],
+                "media_files": manifest["media"]["files"],
+                "media_sha256": manifest["media"]["sha256"],
+                "pruned": removed,
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

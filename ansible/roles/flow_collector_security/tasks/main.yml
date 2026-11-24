@@ -137,15 +137,43 @@
 
 # The published ports of Docker bypass the ordinary rules of UFW. The
 # restriction of the published port of the console therefore lives in the
-# `DOCKER-USER` chain, and the assertion below proves that the chain
+# chain of the firewall, and the assertion below proves that the chain
 # carries the rule.
 #
 # The rule is written by the role `flow_collector_lan_console`, and the
 # assertion **fails closed**: a chain without the rule means that the
 # console is reachable from the whole network, and the deployment stops.
+#
+# ACT-NETFLOW-LAB-05A corrected the rule. The predecessor of this role
+# asserted that the chain of Docker carried a rule that selected the
+# **host** port:
+#
+#   ! -s 192.168.50.0/24 -p tcp -m tcp --dport 18443 -j DROP
+#
+# Docker translates the published port **before** the `filter` table
+# reads the packet, and that rule therefore never matched the forwarded
+# traffic. The assertion below proves the presence of a rule that
+# **does** match it: the rule selects the original destination of the
+# connection, and the chain of Docker jumps into the chain of the
+# laboratory.
+- name: Read the rules of the chain of the laboratory
+  ansible.builtin.command:
+    cmd: >-
+      {{ flow_collector_security_iptables_binary }}
+      -t {{ flow_collector_security_firewall_table }}
+      -S {{ flow_collector_security_firewall_chain }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_collector_security_policy_chain
+  tags: [security]
+
 - name: Read the rules of the DOCKER-USER chain
   ansible.builtin.command:
-    cmd: iptables -S DOCKER-USER
+    cmd: >-
+      {{ flow_collector_security_iptables_binary }}
+      -t {{ flow_collector_security_firewall_table }}
+      -S {{ flow_collector_security_firewall_docker_chain }}
   changed_when: false
   check_mode: false
   failed_when: false
@@ -155,25 +183,40 @@
 - name: Assert that the published console is restricted to the trusted network
   ansible.builtin.assert:
     that:
-      # The specification of the rules is the one that `iptables -S`
-      # prints: the negation of the source comes **before** the protocol
-      # and the port, and not after them.
+      # The rule selects the **original** destination of the connection.
       - >-
-        flow_collector_security_docker_user.stdout is search(
-          '! -s ' ~ flow_collector_security_trusted_cidr
-          ~ ' -p tcp -m tcp --dport ' ~ flow_collector_security_lan_console_port
-          ~ ' -j DROP')
+        flow_collector_security_policy_chain.stdout is search(
+          '--ctorigdst ' ~ flow_collector_security_lan_console_address)
       - >-
-        flow_collector_security_docker_user.stdout is search(
-          '-s ' ~ flow_collector_security_trusted_cidr
-          ~ ' -p tcp -m tcp --dport ' ~ flow_collector_security_lan_console_port
-          ~ ' -j ACCEPT')
+        flow_collector_security_policy_chain.stdout is search(
+          '--ctorigdstport ' ~ flow_collector_security_lan_console_port)
+      - >-
+        flow_collector_security_policy_chain.stdout is search('--ctdir ORIGINAL')
+      # The rule refuses the traffic of an untrusted source.
+      - >-
+        flow_collector_security_policy_chain.stdout is search(
+          '! -s ' ~ flow_collector_security_trusted_cidr)
+      - >-
+        flow_collector_security_policy_chain.stdout is search('-j DROP')
+      # The rule does **not** select the host port: a rule that selects
+      # the host port never matches the forwarded traffic.
+      - >-
+        flow_collector_security_policy_chain.stdout is not search(
+          '--dport ' ~ flow_collector_security_lan_console_port)
+      # The chain of Docker reaches the chain of the laboratory, and it
+      # reaches it **first**.
+      - >-
+        (flow_collector_security_docker_user.stdout | default('') | trim
+         | split('\n') | map('trim') | select('match', '^-A') | list | first
+         | default('')) is search(
+          '-j ' ~ flow_collector_security_firewall_chain)
     fail_msg: >-
-      The DOCKER-USER chain does not restrict the published console to the
-      trusted network {{ flow_collector_security_trusted_cidr }}. A
-      Docker-published port bypasses the ordinary rules of UFW, and the
-      chain of Docker is the only place where the source of a published
-      port is filtered. The observed chain:
-      {{ flow_collector_security_docker_user.stdout | default('') }}.
+      The chain {{ flow_collector_security_firewall_chain }} does not
+      restrict the published console to the trusted network
+      {{ flow_collector_security_trusted_cidr }}. A Docker-published port
+      bypasses the ordinary rules of UFW, and the chain of Docker is the
+      only place where the source of a published port is filtered. The
+      observed chain:
+      {{ flow_collector_security_policy_chain.stdout | default('') }}.
     quiet: true
   tags: [security]

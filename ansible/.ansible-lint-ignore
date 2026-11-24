@@ -51,3 +51,41 @@ roles/flow_collector_nfdump/tasks/main.yml command-instead-of-module skip
 # and proves the authentication, so it cannot carry the name of the role
 # that publishes it.
 roles/sops_secret/tasks/main.yml var-naming[no-role-prefix] skip
+# The state of the units of the laboratory is read with `systemctl
+# is-active`, because the role has to know whether the collection paths
+# run *before* it starts anything, and the `systemd` module does not expose
+# the state of a unit without changing it.
+roles/flow_netbox_preflight/tasks/runtime.yml command-instead-of-module skip
+# The units of the NetBox deployment and of the laboratory are read with
+# `systemctl cat`, because the role has to prove that the unit **on the
+# guest** is the unit that the deployment manages, including the parts that
+# the `systemd` module does not write: the mount dependency, the absence
+# of `--volumes` and the absence of any unit of the analytics path.
+roles/flow_netbox_security/tasks/unit.yml command-instead-of-module skip
+# The lifecycle unit of the NetBox stack is read with `systemctl cat` and
+# with `systemctl is-active`, because the role that deploys the stack has
+# to prove that the unit exists before it starts the project through it,
+# and the `systemd` module does not expose the state of a unit without
+# changing it.
+roles/flow_netbox_stack/tasks/lifecycle.yml command-instead-of-module skip
+# The units of the laboratory and of the deployment are read with
+# `systemctl cat` and with `systemctl is-active`, because the role has to
+# prove that the lifecycle of NetBox is independent of the lifecycle of
+# Akvorado, and the `systemd` module does not expose the content of a
+# unit file.
+roles/flow_netbox_verify/tasks/lifecycle.yml command-instead-of-module skip
+# The state of the archive path is read with `systemctl is-active`, because
+# the role has to prove that the archive path of the laboratory survives
+# the outage of NetBox, and the `systemd` module does not expose the
+# state of a unit without changing it. The read lives in the file of the
+# **qualification** of the outage, and the routine verification of the
+# integration reads nothing of the lifecycle of a unit.
+roles/flow_akvorado_netbox/tasks/outage.yml command-instead-of-module skip
+# The timers of the backup are read with `systemctl cat`, with
+# `systemctl show` and with `systemctl is-failed`, because the role has
+# to prove that the calendar expressions of the timers are the ones that
+# the **real** parser of systemd accepts and that every timer has a next
+# execution, and the `systemd` module does not expose the content of a
+# unit file, nor the next elapse of a timer, nor the failed state of a
+# unit, without changing it.
+roles/flow_netbox_backup/tasks/verify.yml command-instead-of-module skip

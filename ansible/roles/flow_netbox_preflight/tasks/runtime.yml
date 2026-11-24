@@ -1,0 +1,114 @@
+---
+# The availability of Docker and the health of the existing collector.
+#
+# The NetBox deployment must never hide a broken analytics path. The health
+# of the existing collection paths is proved **before** the deployment, so
+# that a later failure can be attributed to the right component.
+
+- name: Read the version of the Docker Engine
+  ansible.builtin.command:
+    cmd: docker --version
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_docker_version
+  tags: [always, preflight]
+
+- name: Read the version of the Compose plugin
+  ansible.builtin.command:
+    cmd: docker compose version
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_compose_version
+  tags: [always, preflight]
+
+- name: Assert that Docker and the Compose plugin are available
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_docker_version.rc == 0
+      - flow_netbox_preflight_compose_version.rc == 0
+    fail_msg: >-
+      Docker Engine and the Compose plugin are not available on the
+      collector. The deployment of NetBox is a Compose deployment, and it
+      cannot be installed without them.
+  tags: [always, preflight]
+
+- name: Read the state of the units of the laboratory
+  ansible.builtin.command:
+    cmd: >-
+      systemctl is-active nfcapd-flow-archive.service
+      akvorado-stack.service
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_collector_units
+  # The unit of the analytics path starts the project **sequentially**:
+  # the Compose project waits for the health check of every dependency
+  # before it starts the next container. The unit is therefore
+  # `activating` for about a minute after a start, and the preflight
+  # waits for the unit to settle before it judges it.
+  until: >-
+    flow_netbox_preflight_collector_units.stdout_lines
+    | reject('equalto', 'activating') | list | length
+    == flow_netbox_preflight_collector_units.stdout_lines | length
+  retries: 24
+  delay: 5
+  tags: [always, preflight]
+
+- name: Assert that the collection paths of the laboratory are healthy
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_collector_units.stdout_lines
+        | select('equalto', 'active') | list | length == 2
+    fail_msg: >-
+      The collection paths of the laboratory are not healthy. The observed
+      states: {{ flow_netbox_preflight_collector_units.stdout_lines
+      | default([]) | join(', ') }}. The deployment of NetBox never starts
+      on a collector whose analytics path is broken, because the failure
+      would then be attributed to the wrong component.
+  tags: [always, preflight]
+
+# The state of the stack of NetBox is part of the preflight.
+#
+# A container of the project of NetBox that is **stopped** is a broken
+# deployment, and a role that starts on such a state would attribute its
+# own failure to the wrong cause. The preflight therefore proves that the
+# project of NetBox is healthy, when it is deployed at all.
+- name: Read the state of the stack of NetBox
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - netbox-stack.service
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_netbox_preflight_stack_unit
+  tags: [always, preflight]
+
+- name: Read the containers of the project of NetBox
+  ansible.builtin.command:
+    cmd: >-
+      docker ps --all --filter label=com.docker.compose.project=netbox
+      --format '{{ '{{' }}.Names{{ '}}' }}|{{ '{{' }}.Status{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  register: flow_netbox_preflight_stack_containers
+  tags: [always, preflight]
+
+- name: Assert that the project of NetBox is healthy when it is deployed
+  ansible.builtin.assert:
+    that:
+      - flow_netbox_preflight_stack_unit.rc != 0
+        or flow_netbox_preflight_stack_unit.stdout | trim == 'active'
+      - flow_netbox_preflight_stack_containers.stdout_lines | length == 0
+        or flow_netbox_preflight_stack_containers.stdout_lines
+           | select('search', 'Up') | list | length == 5
+    fail_msg: >-
+      The project of NetBox is not healthy. The unit is
+      {{ flow_netbox_preflight_stack_unit.stdout | default('') | trim }}
+      (the status {{ flow_netbox_preflight_stack_unit.rc | default('?') }}) and
+      the containers are:
+      {{ flow_netbox_preflight_stack_containers.stdout | default('') | trim }}.
+      A container of the project that is stopped is a broken deployment,
+      and the roles never start on such a state.
+    quiet: true
+  tags: [always, preflight]

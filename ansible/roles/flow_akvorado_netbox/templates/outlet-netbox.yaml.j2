@@ -1,0 +1,97 @@
+---
+# The outlet configuration of the analytics path, with the NetBox source.
+#
+# The file keeps the **static** network definition of the laboratory and
+# adds the remote source of NetBox beside it. The two coexist: the
+# static definition has the precedence for the prefix that it declares,
+# and the remote source supplies every other prefix of the inventory.
+#
+# The metadata provider of the upstream configuration is replaced by the
+# **static** provider, which carries the declared exporter and interface
+# metadata of the laboratory. The SNMP provider of the upstream file is
+# not installed: the exporters of the laboratory are static, and a network
+# request to every exporter would be an unnecessary exposure.
+
+geoip:
+  optional: true
+  asn-database:
+    - /usr/share/GeoIP/asn.mmdb
+  geo-database:
+    - /usr/share/GeoIP/country.mmdb
+
+metadata:
+  providers:
+    # The static provider carries the exporter identity and the interface
+    # metadata of every exporter of the laboratory. Each exporter is
+    # declared with its own /32, so that no exporter inherits the metadata
+    # of another one.
+    #
+    # The **existing** declaration of the laboratory is preserved exactly:
+    # the integration of NetBox does not change the identity of an
+    # exporter, and it does not touch the metadata of an interface. The
+    # declaration is rendered from the document that the role has read
+    # back from the guest.
+    - type: static
+      exporters:
+{% for exporter in flow_akvorado_netbox_exporters | dict2items %}
+        {{ exporter.key }}:
+          name: {{ exporter.value.name }}
+          default:
+            name: {{ exporter.value.default.name }}
+            description: {{ exporter.value.default.description | quote }}
+            speed: {{ exporter.value.default.speed }}
+          ifindexes:
+{% for interface in exporter.value.ifindexes | dict2items %}
+            {{ interface.key }}:
+              name: {{ interface.value.name }}
+              description: {{ interface.value.description | quote }}
+              speed: {{ interface.value.speed }}
+{% endfor %}
+{% endfor %}
+
+networks:
+  networks:
+    # The static networks of the laboratory. They are declared explicitly,
+    # so that the console can separate the traffic of the laboratory from
+    # the traffic that crosses the boundary of the network.
+    #
+    # The definition of the management network is **kept**: the remote
+    # source of NetBox adds the metadata of the prefix, and the static
+    # definition has the precedence for it.
+{% for network in flow_akvorado_netbox_internal_networks | dict2items %}
+    {{ network.key }}:
+      name: {{ network.value.name }}
+      role: {{ network.value.role }}
+      tenant: {{ network.value.tenant }}
+{% endfor %}
+  network-sources:
+    # The remote source of NetBox.
+    #
+    # The source is named `netbox`, and the release selects the type of
+    # the source by its name: a `type` key is **not** a valid key of the
+    # release, and the configuration with that key is refused.
+    #
+    # The token is the read-only token of the service identity of NetBox.
+    # It is written into this file by the role that renders it, and the
+    # file never enters the repository.
+    netbox:
+      url: {{ flow_akvorado_netbox_url | quote }}
+      interval: {{ flow_akvorado_netbox_interval }}
+      pagination: {{ flow_akvorado_netbox_pagination }}
+      headers:
+        Authorization: {{ ('Bearer ' ~ flow_netbox_security_integration_token) | quote }}
+        Accept: "application/json"
+      transform: |
+{{ flow_akvorado_netbox_transform | indent(8, true) }}
+
+core:
+  exporter-classifiers:
+    # The exporters of the laboratory are classified by their name, which
+    # is the static identity that the metadata provider carries.
+    - ClassifySiteRegex(Exporter.Name, "^(?P<site>ubuntu-inference-01|ubuntu-flow-collector-01|pve)$", "$site")
+    - ClassifyTenant("laboratory")
+    - ClassifyRole("internal")
+  interface-classifiers:
+    # Every interface of the laboratory is internal. The laboratory observes
+    # a single, private segment, and nothing of it is an external boundary.
+    - ClassifyInternal()

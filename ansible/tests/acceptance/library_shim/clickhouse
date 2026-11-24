@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""A fake archive of ClickHouse for the acceptance of the integration.
+
+The fake evaluates the **predicate** of the query against the rows that
+it simulates, and it answers the **count** of the rows that satisfy it.
+
+The qualification of the provenance evaluates its predicate **inside**
+the query, and the fake therefore has to evaluate it too: a fake that
+answered a constant would accept a qualification that a real archive
+would refuse, and a fake that answered nothing would refuse a
+qualification that a real archive would accept.
+
+The rows are the ones that the **environment** declares, and the
+environment is the way in which the acceptance reproduces the
+counterexamples of the review:
+
+  * the name and the role of the provenance, on the source and on the
+    destination, as **two separate** declarations;
+
+  * the address and the name of the exporter that the collector
+    resolved, as **two separate** declarations; and
+
+  * the ports of the flow, as the discriminator of the phase.
+
+The evaluator is a **real** evaluation of the terms of the `WHERE`
+clause that the role writes: the conjunctions, the disjunctions, the
+parenthesis, the comparisons of equality, the comparisons of address,
+and the comparison of the moment of the reception. A term that the fake
+does not know is a term that the fake **refuses**, and it never answers
+a count for it.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from typing import Any
+
+
+def value_of(text: str) -> str:
+    """Return the text of a literal of the query."""
+    text = text.strip()
+    if text.startswith("'") and text.endswith("'"):
+        return text[1:-1]
+    return text
+
+
+def literal(text: str) -> Any:
+    """Return the value of a literal of the query."""
+    text = text.strip()
+    if text.startswith("'") and text.endswith("'"):
+        return text[1:-1]
+    if re.fullmatch(r"-?[0-9]+", text):
+        return int(text)
+    return text
+
+
+def moment_of(text: str) -> str:
+    """Return the moment of a literal of the column of the reception.
+
+    The query writes the bound of the moment with the function
+    `toDateTime`, and the argument of the function is the moment in the
+    form `YYYY-MM-DD HH:MM:SS`. The column `TimeReceived` carries the
+    moment in the form `YYYY-MM-DDTHH:MM:SS`, and the two forms denote
+    the same instant.
+    """
+    text = text.strip()
+    match = re.fullmatch(r"toDateTime\('([^']*)'\s*,\s*'[^']*'\)", text)
+    if match:
+        return match.group(1).replace(" ", "T")
+    return value_of(text).replace(" ", "T")
+
+
+def address_of(text: str) -> str:
+    """Return the address of a literal, in the form that the archive carries.
+
+    The column `ExporterAddress` carries the type `LowCardinality(IPv6)`,
+    and an IPv4 address is therefore stored in its **IPv4-mapped** form.
+    The comparison of the query is **typed**, and the fake therefore
+    compares two **addresses** and not two **spellings**.
+    """
+    text = value_of(text)
+    match = re.fullmatch(r"(?:toIPv6\()?::ffff:([0-9.]+)\)?", text)
+    if match:
+        return match.group(1)
+    match = re.fullmatch(r"toIPv6\('([0-9.]+)'\)", text)
+    if match:
+        return match.group(1)
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", text)
+    if match:
+        return match.group(1)
+    return text
+
+
+def split_terms(text: str) -> list[str]:
+    """Return the terms of a conjunction or of a disjunction.
+
+    The separator is the **keyword** `AND` or `OR`, and the keyword is
+    a word: the letters of an address or of a name never spell it. The
+    separator is therefore read as a word and not as a substring.
+    """
+    terms, _ = split_terms_of(text)
+    return terms
+
+
+def split_terms_of(text: str) -> tuple[list[str], str]:
+    """Return the terms of a predicate and the kind of the separator.
+
+    The kind is `AND` or `OR`, and it is the kind of the separator that
+    joins the terms at the **outermost** level of the predicate.
+    """
+    terms: list[str] = []
+    kind = "AND"
+    depth = 0
+    current = ""
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if character == "(":
+            depth += 1
+            current += character
+            index += 1
+            continue
+        if character == ")":
+            depth -= 1
+            current += character
+            index += 1
+            continue
+        if character == "'":
+            current += character
+            index += 1
+            while index < len(text):
+                current += text[index]
+                if text[index] == "'":
+                    index += 1
+                    break
+                index += 1
+            continue
+        if depth == 0 and character.isalpha():
+            word = ""
+            while index < len(text) and (text[index].isalnum() or text[index] == "_"):
+                word += text[index]
+                index += 1
+            if word in ("AND", "OR"):
+                terms.append(current)
+                current = ""
+                if word == "OR":
+                    kind = "OR"
+                continue
+            current += word
+            continue
+        current += character
+        index += 1
+    if current.strip():
+        terms.append(current)
+    return [term.strip() for term in terms if term.strip()], kind
+
+
+def is_disjunction(text: str) -> bool:
+    """Return whether the predicate joins its terms with `OR`."""
+    _, kind = split_terms_of(text)
+    return kind == "OR"
+
+
+def is_parenthesised(text: str) -> bool:
+    """Return whether the parenthesis of the text enclose the **whole** of it.
+
+    The check counts the parenthesis from the **first** character of the
+    text, and it stops at the parenthesis that closes the group. A text
+    that begins with a parenthesis and that ends with another one is
+    **not** necessarily a parenthesised group: the group `(a) OR (b)`
+    begins and ends with a parenthesis, and the two parenthesis are
+    **two** groups.
+
+    The parenthesis of a **function** are not parenthesis of a group:
+    the argument of the function `toDateTime` is a literal and the
+    parenthesis of the function are balanced on their own.
+    """
+    if not text.startswith("("):
+        return False
+    depth = 0
+    for index, character in enumerate(text):
+        if character == "'":
+            index += 1
+            while index < len(text):
+                if text[index] == "'":
+                    break
+                index += 1
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth == 0:
+                return index == len(text) - 1
+    return False
+
+
+def evaluate(text: str, row: dict[str, Any]) -> bool:
+    """Return the value of the predicate for **one** row."""
+    text = text.strip()
+    if not text:
+        return True
+    if is_parenthesised(text):
+        return evaluate(text[1:-1], row)
+    terms = split_terms(text)
+    if len(terms) > 1:
+        if is_disjunction(text):
+            return any(evaluate(term, row) for term in terms)
+        return all(evaluate(term, row) for term in terms)
+    match = re.fullmatch(
+        r"(\w+)\s*(=|!=|<=|>=|<|>)\s*(.+)", text, flags=re.DOTALL
+    )
+    if not match:
+        raise ValueError(f"the fake archive does not know the term {text!r}")
+    column, operator, operand = match.group(1), match.group(2), match.group(3)
+    if column not in row:
+        raise ValueError(f"the fake archive does not know the column {column!r}")
+    left = row[column]
+    if left is None:
+        return False
+    if column in ("ExporterAddress", "SrcAddr", "DstAddr"):
+        right = address_of(operand)
+        left = address_of(str(left))
+    elif column == "TimeReceived":
+        right = moment_of(operand)
+        left = moment_of(str(left))
+    else:
+        right = literal(operand)
+    if operator == "=":
+        return left == right
+    if operator == "!=":
+        return left != right
+    if operator == "<=":
+        return left <= right
+    if operator == ">=":
+        return left >= right
+    if operator == "<":
+        return left < right
+    if operator == ">":
+        return left > right
+    raise ValueError(f"the fake archive does not know the operator {operator!r}")
+
+
+def columns_of(query: str) -> list[str]:
+    """Return the columns that the query reads."""
+    match = re.search(r"SELECT\s+(.*?)\s+FROM", query, flags=re.DOTALL | re.I)
+    if not match:
+        return []
+    selected = match.group(1)
+    if selected.strip().lower() == "count()":
+        return []
+    return [column.strip() for column in selected.split(",") if column.strip()]
+
+
+def where_of(query: str) -> str:
+    """Return the predicate of the query."""
+    match = re.search(
+        r"WHERE\s+(.*?)(?:\s+GROUP\s|\s+ORDER\s|\s+LIMIT\s|$)",
+        query,
+        flags=re.DOTALL | re.I,
+    )
+    if not match:
+        return ""
+    return match.group(1)
+
+
+# The **names** of the environment variables that declare the rows. The
+# names are declared **here** and not built by a format, so that a
+# reader of the fake finds the **whole** of every name.
+PROVENANCE_SRC_NAME = "NETBOX_ACCEPTANCE_PROVENANCE_SRC_NAME"
+PROVENANCE_SRC_ROLE = "NETBOX_ACCEPTANCE_PROVENANCE_SRC_ROLE"
+PROVENANCE_DST_NAME = "NETBOX_ACCEPTANCE_PROVENANCE_DST_NAME"
+PROVENANCE_DST_ROLE = "NETBOX_ACCEPTANCE_PROVENANCE_DST_ROLE"
+PROVENANCE_SOURCE_ADDRESS = "NETBOX_ACCEPTANCE_PROVENANCE_SOURCE_ADDRESS"
+PROVENANCE_EXPORTER_NAME = "NETBOX_ACCEPTANCE_PROVENANCE_EXPORTER_NAME"
+PROVENANCE_PORT = "NETBOX_ACCEPTANCE_PROVENANCE_PORT"
+PROVENANCE_DESTINATION_PORT = "NETBOX_ACCEPTANCE_PROVENANCE_DESTINATION_PORT"
+PROVENANCE_SECOND_ROW = "NETBOX_ACCEPTANCE_PROVENANCE_SECOND_ROW"
+PROVENANCE_2ND_SRC_NAME = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_SRC_NAME"
+PROVENANCE_2ND_SRC_ROLE = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_SRC_ROLE"
+PROVENANCE_2ND_DST_NAME = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_DST_NAME"
+PROVENANCE_2ND_DST_ROLE = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_DST_ROLE"
+PROVENANCE_2ND_SOURCE_ADDRESS = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_SOURCE_ADDRESS"
+PROVENANCE_2ND_EXPORTER_NAME = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_EXPORTER_NAME"
+PROVENANCE_2ND_PORT = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_PORT"
+PROVENANCE_2ND_DESTINATION_PORT = "NETBOX_ACCEPTANCE_PROVENANCE_2ND_DESTINATION_PORT"
+OUTAGE_FLOW_ARRIVED = "NETBOX_ACCEPTANCE_OUTAGE_FLOW_ARRIVED"
+OUTAGE_PORT = "NETBOX_ACCEPTANCE_OUTAGE_PORT"
+OUTAGE_DESTINATION_PORT = "NETBOX_ACCEPTANCE_OUTAGE_DESTINATION_PORT"
+
+
+def rows_of_the_environment() -> list[dict[str, Any]]:
+    """Return the rows that the environment declares.
+
+    The rows are the ones that the **collector** really resolved, and
+    the environment declares them column by column. The two rows of the
+    counterexample of the review are declared by the two blocks of the
+    environment.
+
+    The archive carries the row of the flow of the **provenance** and
+    the row of the flow of the **outage**, and the two rows carry two
+    **different** pairs of ports: the discriminator of a flow is
+    specific to its phase. The row of the outage is present only when
+    the flow of the outage really arrived.
+    """
+    rows: list[dict[str, Any]] = []
+
+    def moment() -> str:
+        """Return the moment of the reception of a row."""
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+    def add(
+        prefix: str,
+        source_name: str,
+        source_role: str,
+        destination_name: str,
+        destination_role: str,
+        address: str,
+        exporter: str,
+        port: int,
+        destination_port: int,
+    ) -> None:
+        rows.append(
+            {
+                "SrcNetName": os.environ.get(source_name, "netbox-provenance"),
+                "SrcNetRole": os.environ.get(source_role, "provenance"),
+                "DstNetName": os.environ.get(destination_name, ""),
+                "DstNetRole": os.environ.get(destination_role, ""),
+                "ExporterAddress": os.environ.get(address, "127.0.0.1"),
+                "ExporterName": os.environ.get(exporter, "ubuntu-flow-collector-01"),
+                "SrcPort": int(port),
+                "DstPort": int(destination_port),
+                "SrcAddr": os.environ.get(f"{prefix}SRC_ADDRESS", "198.51.100.1"),
+                "DstAddr": os.environ.get(f"{prefix}DST_ADDRESS", "192.168.50.69"),
+                # The **moment of the reception**. The row was received
+                # **now**, and the bound that the qualification reads from
+                # the **live clock** of the guest is therefore **before**
+                # the moment of the row.
+                "TimeReceived": os.environ.get(f"{prefix}RECEIVED", moment()),
+            }
+        )
+
+    add(
+        "NETBOX_ACCEPTANCE_PROVENANCE_",
+        PROVENANCE_SRC_NAME,
+        PROVENANCE_SRC_ROLE,
+        PROVENANCE_DST_NAME,
+        PROVENANCE_DST_ROLE,
+        PROVENANCE_SOURCE_ADDRESS,
+        PROVENANCE_EXPORTER_NAME,
+        int(os.environ.get(PROVENANCE_PORT, "0") or 0),
+        int(os.environ.get(PROVENANCE_DESTINATION_PORT, "0") or 0),
+    )
+    if os.environ.get(PROVENANCE_SECOND_ROW):
+        add(
+            "NETBOX_ACCEPTANCE_PROVENANCE_2ND_",
+            PROVENANCE_2ND_SRC_NAME,
+            PROVENANCE_2ND_SRC_ROLE,
+            PROVENANCE_2ND_DST_NAME,
+            PROVENANCE_2ND_DST_ROLE,
+            PROVENANCE_2ND_SOURCE_ADDRESS,
+            PROVENANCE_2ND_EXPORTER_NAME,
+            int(os.environ.get(PROVENANCE_2ND_PORT, "0") or 0),
+            int(os.environ.get(PROVENANCE_2ND_DESTINATION_PORT, "0") or 0),
+        )
+    # The row of the flow of the **outage**. The archive carries it only
+    # when the flow of the outage really arrived, and its pair of ports
+    # is the pair of the **phase** of the outage.
+    if os.environ.get(OUTAGE_FLOW_ARRIVED, "yes") == "yes":
+        add(
+            "NETBOX_ACCEPTANCE_OUTAGE_",
+            PROVENANCE_SRC_NAME,
+            PROVENANCE_SRC_ROLE,
+            PROVENANCE_DST_NAME,
+            PROVENANCE_DST_ROLE,
+            PROVENANCE_SOURCE_ADDRESS,
+            PROVENANCE_EXPORTER_NAME,
+            int(os.environ.get(OUTAGE_PORT, "0") or 0),
+            int(os.environ.get(OUTAGE_DESTINATION_PORT, "0") or 0),
+        )
+    return rows
+
+
+def main() -> int:
+    query = " ".join(sys.argv[1:])
+    if "system.columns" in query:
+        for column in (
+            "DstAddr",
+            "DstPort",
+            "ExporterAddress",
+            "ExporterName",
+            "SrcAddr",
+            "SrcPort",
+            "TimeReceived",
+        ):
+            print(column)
+        return 0
+
+    predicate = where_of(query)
+    selected = columns_of(query)
+    matching = []
+    for row in rows_of_the_environment():
+        try:
+            if evaluate(predicate, row):
+                matching.append(row)
+        except ValueError as error:
+            print(f"the fake archive refuses the query: {error}", file=sys.stderr)
+            return 1
+
+    if selected == []:
+        print(len(matching))
+        return 0
+    for row in matching:
+        print("\t".join(str(row.get(column, "")) for column in selected))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

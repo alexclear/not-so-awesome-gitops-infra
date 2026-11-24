@@ -1,0 +1,101 @@
+---
+# The defaults of the security and of the lifecycle of the NetBox stack.
+#
+# The role installs the systemd unit that owns the lifecycle of the
+# Compose project, and it provisions the secrets of the deployment.
+#
+# The unit is **separate** from `akvorado-stack.service`. The capacity
+# guard of the analytics path names only the units of the analytics path,
+# and the firewall containment of the console names only the publisher of
+# the console. Neither of them can suspend or stop NetBox.
+
+# The stage of the role.
+#
+# The role is run twice by the playbook: the stage `lifecycle` installs
+# the unit and decrypts the secret, and the stage `identities` provisions
+# the accounts of the running application.
+flow_netbox_security_stage: lifecycle
+
+# The unit that owns the lifecycle of the Compose project of NetBox.
+flow_netbox_security_unit_name: netbox-stack.service
+
+# The container of the web interface of the application.
+#
+# The role provisions the identities of the **running** application, and
+# it therefore needs the name of its container.
+flow_netbox_security_container_netbox: netbox-netbox-1
+
+# The Compose project and its files.
+flow_netbox_security_compose_project: netbox
+flow_netbox_security_compose_root: /srv/flow-data/netbox
+flow_netbox_security_compose_files:
+  - /srv/flow-data/netbox/docker-compose.yml
+  - /srv/flow-data/netbox/docker-compose-lab.yml
+
+# The mount point of the dedicated data filesystem and the filesystem UUID
+# that it has to carry.
+flow_netbox_security_data_root: /srv/flow-data
+flow_netbox_security_expected_filesystem_uuid: ""
+
+# The program that verifies the identity of the data filesystem before the
+# Compose project starts.
+#
+# The program is **read-only**: it verifies the UUID of the filesystem and
+# it exits with a non-zero status when the identity does not hold. It
+# never writes anything.
+flow_netbox_security_mount_verify_program: /usr/local/sbin/netbox-mount-verify
+
+# The bounds of the unit.
+flow_netbox_security_stop_timeout_seconds: 60
+
+# The timeout of the start of the project.
+#
+# The first start of the application applies every migration of NetBox
+# 4.7, and it takes longer than five minutes on the collector. The
+# timeout is therefore 1800 seconds, and it is still **bounded**.
+flow_netbox_security_start_timeout_seconds: 1800
+
+# --- The secrets of the deployment ---------------------------------------------
+#
+# The names of the entries of the SOPS-managed secret. The values are
+# published by the role that decrypts the secret, and they are read under
+# exactly these names.
+flow_netbox_security_secret_file: "{{ playbook_dir }}/../secrets/netbox-credentials.sops.yaml"
+flow_netbox_security_age_identity_file: "{{ lookup('env', 'SOPS_AGE_KEY_FILE') | default(omit, true) }}"
+
+# The names of the published values of the secret.
+flow_netbox_security_secret_key_name: flow_netbox_security_secret_key
+flow_netbox_security_api_token_pepper_name: flow_netbox_security_api_token_pepper
+flow_netbox_security_database_password_name: flow_netbox_security_database_password
+flow_netbox_security_redis_password_name: flow_netbox_security_redis_password
+flow_netbox_security_redis_cache_password_name: flow_netbox_security_redis_cache_password
+flow_netbox_security_admin_password_name: flow_netbox_security_admin_password
+flow_netbox_security_admin_api_token_name: flow_netbox_security_admin_api_token
+flow_netbox_security_integration_token_name: flow_netbox_security_integration_token
+
+# The minimum length of every secret of the deployment. A value that is
+# shorter than this is a value that is not a secret.
+flow_netbox_security_minimum_secret_length: 32
+
+# --- The service identity of the analytics path --------------------------------
+#
+# The account that the outlet of Akvorado uses to read the prefixes of
+# NetBox. It is a **read-only** identity.
+flow_netbox_security_integration_user: akvorado-enrichment
+flow_netbox_security_integration_email: akvorado-enrichment@netflow-lab.invalid
+
+# The lifetime of the read-only token, in days.
+flow_netbox_security_integration_token_expires_days: 365
+
+# The base URL of the application, as the container of the integration
+# reaches it.
+flow_netbox_security_internal_base_url: http://netbox:8080
+
+# The administrator of the application.
+flow_netbox_security_admin_username: admin
+flow_netbox_security_admin_email: admin@netflow-lab.invalid
+
+# The published port of the web interface, and the address that it is
+# bound to.
+flow_netbox_security_web_bind_address: 127.0.0.1
+flow_netbox_security_web_host_port: 18082

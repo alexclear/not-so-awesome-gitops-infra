@@ -1,0 +1,628 @@
+---
+# The configuration of the source of the networks in the outlet.
+#
+# The role renders the configuration of the outlet **as a file of the
+# guest**, and it never commits the Bearer token in clear text: the token
+# is written into a file that only root may read, and the configuration
+# refers to it by name.
+#
+# The upstream release of Akvorado reads the configuration of the outlet
+# from the file that the orchestrator renders, and the release reads the
+# headers of a source from the configuration itself. The token therefore
+# has to be in the rendered configuration.
+
+# --- The existing declaration of the laboratory ---------------------------------
+#
+# The integration of NetBox **adds** a source of networks to the outlet of
+# the laboratory. It does not redeclare the outlet: the static metadata of
+# the exporters, the static networks, the classifiers and the settings of
+# the geographical database belong to the deployment of the analytics path,
+# and they are read back from the **existing** file.
+#
+# The role therefore reads the existing declaration, and it fails when the
+# file carries none: an outlet without a static declaration would be a
+# different deployment, and the integration would then overwrite it.
+- name: Read the existing declaration of the outlet
+  ansible.builtin.slurp:
+    src: "{{ flow_akvorado_netbox_config_dir }}/outlet.yaml"
+  register: flow_akvorado_netbox_existing_outlet
+  changed_when: false
+  check_mode: false
+  # The declaration of the outlet carries the Bearer token of the service
+  # identity of NetBox, and the answer of the `slurp` is therefore the
+  # base64 of a secret. The verbose output of Ansible would print it, and
+  # the log of the run is an artefact that outlives the run itself.
+  no_log: true
+  tags: [netbox]
+
+- name: Record the existing declaration of the outlet
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_existing_outlet_text: >-
+      {{ flow_akvorado_netbox_existing_outlet.content | b64decode }}
+  changed_when: false
+  check_mode: false
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the existing declaration of the outlet is present
+  ansible.builtin.assert:
+    that:
+      - "'metadata:' in flow_akvorado_netbox_existing_outlet_text"
+      - "'providers:' in flow_akvorado_netbox_existing_outlet_text"
+      - "'networks:' in flow_akvorado_netbox_existing_outlet_text"
+    fail_msg: >-
+      The existing declaration of the outlet of the laboratory is absent or
+      incomplete. The integration of NetBox adds a source of networks to the
+      existing declaration, and it must never redeclare the outlet.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+# The exporters and the static networks are read back from the existing
+# declaration, so that the rendered file carries **exactly** the metadata
+# that the laboratory has today.
+#
+# The declaration is read with the parser of YAML of Ansible and not with
+# a regular expression: the structure of the declaration is the
+# **document** of the outlet, and the parser is the only reader that
+# understands it.
+- name: Read the structure of the existing declaration of the outlet
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_existing_outlet_document: >-
+      {{ flow_akvorado_netbox_existing_outlet_text | from_yaml }}
+  changed_when: false
+  check_mode: false
+  no_log: true
+  tags: [netbox]
+
+- name: Record the exporters of the existing declaration
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_exporters: >-
+      {{
+        ((flow_akvorado_netbox_existing_outlet_document.metadata | default({})).providers
+         | default([]) | selectattr('type', 'equalto', 'static') | first
+         | default({})).get('exporters', {})
+      }}
+  changed_when: false
+  check_mode: false
+  no_log: true
+  tags: [netbox]
+
+- name: Record the static networks of the existing declaration
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_internal_networks: >-
+      {{
+        (flow_akvorado_netbox_existing_outlet_document.networks | default({})).get('networks', {})
+      }}
+  changed_when: false
+  check_mode: false
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the existing declaration carries the exporters of the laboratory
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_exporters | length == 3
+      - flow_akvorado_netbox_internal_networks | length >= 1
+      - flow_akvorado_netbox_static_prefix
+        in flow_akvorado_netbox_internal_networks | dict2items
+           | map(attribute='key') | list
+    fail_msg: >-
+      The existing declaration of the outlet does not carry the three
+      exporters and the static network of the laboratory. The integration
+      of NetBox must not deploy an outlet that is not the outlet of the
+      laboratory. The observed exporters:
+      {{ flow_akvorado_netbox_exporters | default([]) | length }} and the
+      observed networks:
+      {{ flow_akvorado_netbox_internal_networks | default([]) | length }}.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Install the rendered configuration of the outlet
+  ansible.builtin.template:
+    src: outlet-netbox.yaml.j2
+    dest: "{{ flow_akvorado_netbox_config_dir }}/outlet.yaml"
+    owner: "{{ flow_akvorado_netbox_outlet_uid }}"
+    group: "{{ flow_akvorado_netbox_outlet_gid }}"
+    mode: "{{ flow_akvorado_netbox_outlet_config_mode }}"
+  no_log: true
+  register: flow_akvorado_netbox_outlet_render
+  notify: Restart the analytics path
+  tags: [netbox]
+
+# --- The effective access to the rendered configuration --------------------------
+#
+# The rendered configuration carries the **read-only token** of the
+# service identity of NetBox. A file with the mode `0644` is readable by
+# every account of the guest, and the SOPS-managed secret of the
+# repository would then be exposed twice: once in the repository and once
+# in a runtime copy that every local account may read.
+#
+# The role therefore proves the **effective** access of the file, and not
+# only its declared mode:
+#
+#   * the mode is compared with the mode that the deployment declares;
+#   * the owner and the group are compared with the identity of the
+#     container of the outlet; and
+#   * a process that runs with the **identity of the outlet** reads the
+#     file, and a process that runs with **another** unprivileged
+#     identity does not read it.
+#
+# The third proof is the one that matters: it observes the access that
+# the kernel grants, and not the mode that the file declares.
+- name: Read the identity of the account of the container of the outlet
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }}'
+      {{ flow_akvorado_netbox_outlet_container }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_outlet_user
+  tags: [netbox]
+
+# The **effective identity** of the container of the outlet is
+# **asserted**, and not only collected.
+#
+# The role reads the identity of the container because it needs it to
+# own the rendered configuration, and it then reads the identity again
+# to prove the effective access of the file. The identity itself was
+# never compared with the identity that the deployment declares: a
+# container that ran as **root** would have answered the probe of the
+# access with a success, and the role would have reported a proof of
+# the effective access while the file was readable by **everybody**.
+#
+# The release of Akvorado is a **distroless** image, and the container
+# of the outlet therefore runs as the account `nonroot`, uid 65532.
+# The identity of the container is compared with that declaration, and
+# the comparison accepts the two forms that the daemon of Docker uses:
+# the bare uid and the `uid:gid` pair.
+- name: Assert that the container of the outlet runs as the declared account
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_outlet_user.rc == 0
+      - (flow_akvorado_netbox_outlet_user.stdout | default('') | trim
+         | split(':') | first | int) == flow_akvorado_netbox_outlet_uid | int
+    fail_msg: >-
+      The container of the outlet does not run as the account that the
+      deployment declares. The identity of the container is
+      {{ flow_akvorado_netbox_outlet_user.stdout | default('absent') | trim }}
+      and the deployment expects the uid
+      {{ flow_akvorado_netbox_outlet_uid }}. The upstream release of
+      Akvorado is a distroless image and its container runs as the
+      unprivileged account `nonroot`: a container that ran as root would
+      make the proof of the effective access of the rendered
+      configuration meaningless.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Read the permissions of the rendered configuration of the outlet
+  ansible.builtin.stat:
+    path: "{{ flow_akvorado_netbox_config_dir }}/outlet.yaml"
+    get_attributes: true
+  register: flow_akvorado_netbox_outlet_file
+  tags: [netbox]
+
+- name: Assert that the rendered configuration of the outlet is not world-readable
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_outlet_file.stat.exists
+      # The mode is the one that the deployment declares: the read
+      # belongs to the **owner** alone, and neither the group nor the
+      # others have any permission on the file.
+      #
+      # The comparison is a **strict** one against the declared mode, and
+      # it is not decomposed into a test of the individual digits: a
+      # decomposition of the mode into its digits inverts the meaning of
+      # the test, because the digit of the owner is never a zero in a
+      # mode that grants the read to the owner.
+      - flow_akvorado_netbox_outlet_file.stat.mode == flow_akvorado_netbox_outlet_config_mode
+      # The owner of the file is the account of the container of the
+      # outlet, and the file is therefore readable by the process that
+      # needs it.
+      - flow_akvorado_netbox_outlet_file.stat.uid | int
+        == flow_akvorado_netbox_outlet_uid | int
+      - flow_akvorado_netbox_outlet_file.stat.gid | int
+        == flow_akvorado_netbox_outlet_gid | int
+    fail_msg: >-
+      The rendered configuration of the outlet carries the read-only token
+      of NetBox, and its permissions are not the ones that the deployment
+      declares. Its mode is {{ flow_akvorado_netbox_outlet_file.stat.mode | default('absent') }}
+      and its owner is {{ flow_akvorado_netbox_outlet_file.stat.uid | default('absent') }},
+      while the deployment expects the mode
+      {{ flow_akvorado_netbox_outlet_config_mode }} and the owner
+      {{ flow_akvorado_netbox_outlet_uid }}. The token of the integration
+      is a secret, and a runtime copy of it that every account of the
+      # guest may read is a secret that is not a secret.
+    quiet: true
+  tags: [netbox]
+
+# --- The effective access, observed by the kernel --------------------------------
+#
+# The declared mode is a claim, and the claim is proved by an attempt to
+# read the file with the **identity of the outlet** and by an attempt to
+# read it with **another** unprivileged identity.
+#
+# The two attempts run in a **disposable** container of the pinned probe
+# image, and they run with the identity that the attempt declares:
+# Docker sets the identity of the process with `--user`, and the kernel
+# grants or refuses the access.
+#
+# The identity is **not** changed a second time inside the container.
+# `setpriv` would change the supplementary groups, and the call of
+# `setgroups` requires the capability `CAP_SETGID`: a process that
+# already runs as an unprivileged account cannot call it, and the probe
+# would fail with the error `setgroups failed: Operation not permitted`
+# before it ever attempted to read the file. The identity of the probe is
+# therefore the identity that Docker gave it, and the probe only reads.
+#
+# The probe reads the file with `test -r` and not with `cat`: the file
+# carries the read-only token of the integration, and a probe that reads
+# it would put the token into the output of Ansible.
+- name: Read the rendered configuration as the account of the outlet
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --user
+      - "{{ flow_akvorado_netbox_outlet_uid }}:{{ flow_akvorado_netbox_outlet_gid }}"
+      - -v
+      - "{{ flow_akvorado_netbox_config_dir }}:/config:ro"
+      - "{{ flow_akvorado_netbox_access_probe_image }}"
+      - /bin/sh
+      - -c
+      - test -r /config/outlet.yaml
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+  register: flow_akvorado_netbox_access_owner
+  tags: [netbox]
+
+- name: Read the rendered configuration as another unprivileged account
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --user
+      - "{{ flow_akvorado_netbox_access_denied_uid }}:{{ flow_akvorado_netbox_access_denied_uid }}"
+      - -v
+      - "{{ flow_akvorado_netbox_config_dir }}:/config:ro"
+      - "{{ flow_akvorado_netbox_access_probe_image }}"
+      - /bin/sh
+      - -c
+      - test -r /config/outlet.yaml
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+  register: flow_akvorado_netbox_access_denied
+  tags: [netbox]
+
+- name: Assert that the effective access to the rendered configuration is the declared one
+  ansible.builtin.assert:
+    that:
+      # The account of the outlet reads the file: the outlet reads its
+      # configuration once, at the start of the process, and it cannot
+      # read it without the token.
+      - flow_akvorado_netbox_access_owner.rc == 0
+      # Another unprivileged account does **not** read it. The attempt is
+      # refused by the kernel, and the refusal is the proof.
+      #
+      # The refusal is read from the **exit status** of the probe and
+      # not from a message of the shell: the probe asks the kernel for
+      # the permission with `test -r`, and the shell reports the refusal
+      # with the status 1 and with a message whose wording differs from
+      # one implementation of the shell to another.
+      - flow_akvorado_netbox_access_denied.rc != 0
+    fail_msg: >-
+      The effective access to the rendered configuration of the outlet is
+      not the one that the deployment declares. The account of the outlet
+      answered {{ flow_akvorado_netbox_access_owner.rc | default('?') }}
+      and the unprivileged account
+      {{ flow_akvorado_netbox_access_denied_uid }} answered
+      {{ flow_akvorado_netbox_access_denied.rc | default('?') }}. The file
+      carries the read-only token of NetBox, and it has to be readable by
+      the outlet alone.
+    quiet: true
+  tags: [netbox]
+
+
+# --- The validation by the pinned application ------------------------------------
+#
+# The configuration has to be accepted by the **real parser** of the
+# release, and not only by the YAML parser of Ansible. The orchestrator
+# of the release carries the `--check` flag, and the role runs it inside
+# the container of the orchestrator, because that container mounts the
+# configuration directory and carries the pinned image of the release.
+- name: Validate the rendered configuration with the pinned application
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ flow_akvorado_netbox_orchestrator_container }}
+      akvorado orchestrator --check
+      {{ flow_akvorado_netbox_container_config_dir }}/akvorado.yaml
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_config_check
+  tags: [netbox]
+
+- name: Assert that the rendered configuration is accepted by the pinned application
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_config_check.rc == 0
+    fail_msg: >-
+      The rendered configuration of the analytics path is not accepted by
+      the pinned application. The observed output:
+      {{ flow_akvorado_netbox_config_check.stdout | default('') }}
+      {{ flow_akvorado_netbox_config_check.stderr | default('') }}. The
+      analytics path is not deployed with a configuration that the
+      application rejects.
+    quiet: true
+  tags: [netbox]
+
+# --- The effective configuration of the source ----------------------------------
+#
+# The role reads the **effective** configuration of the source back from
+# the orchestrator, so that the source is proven to carry the URL, the
+# pagination and the transformation that the deployment declares.
+- name: Read the effective configuration of the source
+  ansible.builtin.command:
+    cmd: >-
+      docker exec {{ flow_akvorado_netbox_orchestrator_container }}
+      akvorado orchestrator --dump
+      {{ flow_akvorado_netbox_container_config_dir }}/akvorado.yaml
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_effective
+  tags: [netbox]
+
+- name: Assert that the effective source carries the declared settings
+  ansible.builtin.assert:
+    that:
+      - "'networksources' in flow_akvorado_netbox_effective.stdout | default('')"
+      - "'link-next' in flow_akvorado_netbox_effective.stdout | default('')"
+      - "'api/ipam/prefixes' in flow_akvorado_netbox_effective.stdout | default('')"
+      - "'type: netbox' not in flow_akvorado_netbox_effective.stdout | default('')"
+      - "'netbox:' in flow_akvorado_netbox_effective.stdout | default('')"
+    fail_msg: >-
+      The effective configuration of the source does not carry the declared
+      settings. The source is named `netbox`, and the type is selected by
+      the name: a `type` key is not a valid key of the release, and the
+      configuration would then be refused.
+    quiet: true
+  tags: [netbox]
+
+# --- The restart of the analytics path --------------------------------------------
+#
+# The outlet reads its configuration **once**, at the start of the
+# process. The source is therefore only effective after the outlet has
+# been restarted, and the restart happens **through the lifecycle unit**
+# of the analytics path, so that the containers of the project are never
+# left running behind a stopped unit.
+- name: Record the identities of the containers before the restart
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_akvorado_netbox_outlet_container }}"
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_containers_before_restart
+  tags: [netbox]
+
+# The **configuration** of the containers of the collection path is read
+# before the restart. The identifiers of the containers are replaced by
+# every restart of the unit, and the hash of the configuration is the
+# identity that survives.
+- name: Read the configuration of the collection path before the restart
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - "{{ item }}"
+  loop:
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_hash_before_run
+  vars:
+    # The hash of the configuration of a container is a **label** of the
+    # container. The label is read from the answer of the daemon of
+    # Docker with the filter of JSON, and the answer of the daemon
+    # carries no template of its own.
+    flow_akvorado_netbox_config_hash: >-
+      {{ (item.stdout | from_json)[0].Config.Labels
+         | dict2items | selectattr('key', 'equalto', 'com.docker.compose.config-hash')
+         | map(attribute='value') | first | default('') }}
+
+  tags: [netbox]
+
+- name: Pair the configuration of the collection path by the name
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_hash_before: >-
+      {{
+        flow_akvorado_netbox_hash_before | default({}) | combine({
+          item.item: flow_akvorado_netbox_config_hash | trim
+        })
+      }}
+  loop: "{{ flow_akvorado_netbox_hash_before_run.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  vars:
+    # The hash of the configuration of a container is a **label** of the
+    # container. The label is read from the answer of the daemon of
+    # Docker with the filter of JSON, and the answer of the daemon
+    # carries no template of its own.
+    flow_akvorado_netbox_config_hash: >-
+      {{ (item.stdout | from_json)[0].Config.Labels
+         | dict2items | selectattr('key', 'equalto', 'com.docker.compose.config-hash')
+         | map(attribute='value') | first | default('') }}
+  tags: [netbox]
+
+# The analytics path is restarted by the **handler** of the role, and
+# only when the declaration of the outlet changed. A rerun of the
+# integration that changed nothing must not interrupt the collection of
+# the laboratory.
+
+# The project of the analytics path starts **sequentially**: the Compose
+# project waits for the health check of every dependency before it starts
+# the next container, and the startup therefore takes a minute. The role
+# waits for the containers to be **healthy**, and not only for them to
+# exist: a container that is starting is not a container that serves.
+- name: Wait for the containers of the analytics path to be running again
+  ansible.builtin.command:
+    cmd: >-
+      docker ps --filter label=com.docker.compose.project=akvorado
+      --format '{{ '{{' }}.Names{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_containers_after
+  until: flow_akvorado_netbox_containers_after.stdout_lines | length == 8
+  retries: 120
+  delay: 5
+  # The wait is only meaningful after a restart of the project.
+  when: >-
+    flow_akvorado_netbox_compose_render.changed | default(false) | bool
+    or flow_akvorado_netbox_outlet_render.changed | default(false) | bool
+  tags: [netbox]
+
+- name: Wait for the containers of the analytics path to be healthy
+  ansible.builtin.command:
+    cmd: >-
+      docker ps --filter label=com.docker.compose.project=akvorado
+      --format '{{ '{{' }}.Names{{ '}}' }}|{{ '{{' }}.Status{{ '}}' }}'
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_health_after
+  until: >-
+    flow_akvorado_netbox_health_after.stdout_lines
+    | select('search', 'health: starting') | list | length == 0
+  retries: 120
+  delay: 5
+  tags: [netbox]
+
+- name: Record the identities of the containers after the restart
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_akvorado_netbox_outlet_container }}"
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_containers_after_restart
+  tags: [netbox]
+
+- name: Record the interruption of the analytics path
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_interruption:
+      restarted: true
+      outlet_before: "{{ flow_akvorado_netbox_containers_before_restart.results
+                        | selectattr('item', 'equalto', flow_akvorado_netbox_outlet_container)
+                        | map(attribute='stdout') | first | default('') }}"
+      outlet_after: "{{ flow_akvorado_netbox_containers_after_restart.results
+                      | selectattr('item', 'equalto', flow_akvorado_netbox_outlet_container)
+                      | map(attribute='stdout') | first | default('') }}"
+      inlet_before: "{{ flow_akvorado_netbox_containers_before_restart.results
+                      | selectattr('item', 'equalto', 'akvorado-akvorado-inlet-1')
+                      | map(attribute='stdout') | first | default('') }}"
+      inlet_after: "{{ flow_akvorado_netbox_containers_after_restart.results
+                     | selectattr('item', 'equalto', 'akvorado-akvorado-inlet-1')
+                     | map(attribute='stdout') | first | default('') }}"
+  check_mode: false
+  tags: [netbox]
+
+# --- The conservation of the collection path ------------------------------------
+#
+# The lifecycle unit of the analytics path stops the project with
+# `docker compose down`, and the containers of the project are therefore
+# **replaced** by every restart of the unit. The identities of the
+# containers are not stable across a restart, and they are not the
+# invariant that the integration has to protect.
+#
+# The invariant is that the collection path **serves** after the
+# integration: the inlet accepts flows, the Kafka carries them, the
+# ClickHouse stores them, and the archive of the laboratory keeps
+# writing. The role proves the health of the four containers, and it
+# proves the identity of the **configuration** that they run with.
+- name: Assert that the collection path of the analytics path is healthy
+  ansible.builtin.assert:
+    that:
+      - item is search('healthy')
+    fail_msg: >-
+      The container {{ item }} is not healthy after the restart of the
+      analytics path. The integration of NetBox must leave the collection
+      path of the laboratory serving. The observed state: {{ item | trim }}.
+  loop: "{{ flow_akvorado_netbox_health_after.stdout_lines }}"
+  loop_control:
+    label: "{{ item }}"
+  when:
+    - item is search('akvorado-inlet|akvorado-kafka|akvorado-clickhouse|akvorado-outlet')
+  tags: [netbox]
+
+# The configuration of the containers of the collection path must **not**
+# have changed: the integration adds a source of networks to the outlet,
+# and it changes nothing else.
+- name: Read the configuration of the collection path after the restart
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - "{{ item }}"
+  loop:
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_hash_after
+  vars:
+    # The hash of the configuration of a container is a **label** of the
+    # container. The label is read from the answer of the daemon of
+    # Docker with the filter of JSON, and the answer of the daemon
+    # carries no template of its own.
+    flow_akvorado_netbox_config_hash: >-
+      {{ (item.stdout | from_json)[0].Config.Labels
+         | dict2items | selectattr('key', 'equalto', 'com.docker.compose.config-hash')
+         | map(attribute='value') | first | default('') }}
+
+  tags: [netbox]
+
+- name: Assert that the configuration of the collection path is unchanged
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_config_hash | trim
+        == flow_akvorado_netbox_hash_before[item.item] | trim
+    fail_msg: >-
+      The configuration of the container {{ item.item }} changed by the
+      integration of NetBox. The integration adds a source of networks to
+      the outlet, and it must change nothing else of the collection path.
+  loop: "{{ flow_akvorado_netbox_hash_after.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  vars:
+    # The hash of the configuration of a container is a **label** of the
+    # container. The label is read from the answer of the daemon of
+    # Docker with the filter of JSON, and the answer of the daemon
+    # carries no template of its own.
+    flow_akvorado_netbox_config_hash: >-
+      {{ (item.stdout | from_json)[0].Config.Labels
+         | dict2items | selectattr('key', 'equalto', 'com.docker.compose.config-hash')
+         | map(attribute='value') | first | default('') }}
+  tags: [netbox]

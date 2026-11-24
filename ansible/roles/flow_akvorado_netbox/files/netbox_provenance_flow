@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""Emit a synthetic NetFlow v9 datagram for the provenance of the enrichment.
+
+The qualification of the enrichment of the analytics path has to prove
+that the **remote source** of the networks reached the rows of
+ClickHouse. The proof needs a flow whose source address belongs to a
+prefix that **only** the remote source declares, because the static
+configuration of the outlet carries the management network and nothing
+else.
+
+A documentation range never carries traffic on its own: a prefix that
+exists only in the inventory would never produce a row, and the
+qualification would wait for a row that can never come. The program
+therefore **generates** the flow.
+
+The program emits a **real** NetFlow v9 datagram, as the version 9 of
+the export protocol of Cisco defines it in RFC 3954:
+
+  * the header carries the version 9, the number of the records, the
+    uptime of the exporter, the moment of the export, the number of the
+    sequence and the identifier of the observation domain;
+
+  * a **Template FlowSet** follows the header. It carries the FlowSet
+    ID `0` and its length, and it declares the fields of the flow
+    record, so that the inlet parses the datagram without a template
+    exchange; and
+
+  * a **Data FlowSet** follows the template. It carries the FlowSet ID
+    of the template, its length, and the record itself.
+
+The order of the two FlowSets is the one that the specification
+requires: the template comes first, and the record that refers to it
+follows it. The fields of the record are the identifiers that RFC 3954
+declares, and the lengths of the counters are the ones that the
+specification gives by default.
+
+The **Template Record** carries the **descriptors** of the fields, and
+not their values: a descriptor is the pair of the identifier of the
+field and of the length of its value. The values belong exclusively to
+the **Data FlowSet**. A template that embeds the values shifts every
+field that follows it, and a collector that follows the specification
+then reads the address of the source as the identifier of a field.
+
+The **Data Record** carries the **values** of the fields, and not the
+identifier of its template: the FlowSet that carries the record already
+declares the template, and the record itself begins with the first
+value. A record that repeats the identifier of the template shifts
+every value that follows it.
+
+The FlowSets are **aligned** on a four-byte boundary, as the section
+3.3.1 of RFC 3954 recommends, and the length that the header of a
+FlowSet declares includes the padding that aligns it.
+
+The datagram is written to the **standard output** as the raw bytes,
+and the program never writes a file and never prints a report. The
+caller sends the bytes to the listener of the inlet.
+
+The source address is the only thing that the program is asked for, and
+the address is always inside the prefix of the provenance: the caller
+reads it back from the inventory of NetBox, and the program therefore
+never invents an address of its own.
+
+The **discriminator** of the qualification is the port of the source of
+the flow. The port is unique to the run of the qualification, and the
+rows of ClickHouse therefore carry it: two qualifications that run in
+the same second cannot accept each other's rows.
+
+The record carries the **indexes of the interfaces** of the exporter
+and the **rate of the sampling**. The two indexes are mandatory for
+the collector of the release: the enricher of the outlet refuses every
+flow whose `InIf` and whose `OutIf` are both zero, and it counts the
+refusal under the error `input and output interfaces missing`. The rate
+is mandatory as well, unless the outlet declares a
+`default-sampling-rate` for the exporter of the flow, and the
+laboratory declares none: a flow without a rate is refused under the
+error `sampling rate missing`.
+
+The **uptime** of the exporter is a bounded and plausible constant and
+not the epoch of 1970, and the two switched times are the two ends of
+it. The three fields therefore agree on the wire, and a collector that
+decodes them never sees a flow that ends before it begins.
+"""
+
+from __future__ import annotations
+
+import argparse
+import struct
+import sys
+import time
+
+
+# The identifiers of the fields, as the section 8 of RFC 3954 declares
+# them. The program uses **only** the identifiers that the specification
+# lists, and it never invents one: a collector that does not know a
+# field skips it, and a collector that misreads one stores a wrong
+# value.
+FIELD_IN_BYTES = 1
+FIELD_IN_PKTS = 2
+FIELD_PROTOCOL = 4
+FIELD_SRC_PORT = 7
+FIELD_IPV4_SRC_ADDR = 8
+FIELD_INPUT_SNMP = 10
+FIELD_DST_PORT = 11
+FIELD_IPV4_DST_ADDR = 12
+FIELD_OUTPUT_SNMP = 14
+FIELD_LAST_SWITCHED = 21
+FIELD_FIRST_SWITCHED = 22
+FIELD_SAMPLING_INTERVAL = 34
+
+# The identifiers of the two **interface indexes** are the ones of the
+# section 8 of RFC 3954: `INPUT_SNMP` is `10` and `OUTPUT_SNMP` is
+# `14`. A collector of NetFlow v9 reads them as the indexes of the
+# interfaces of the exporter.
+#
+# The indexes are **not** optional for the collector of Akvorado. The
+# enricher of the outlet of the release refuses every flow whose two
+# indexes are zero, and it counts the refusal under the error
+# `input and output interfaces missing`. A datagram without the two
+# fields is therefore a datagram that no row of ClickHouse will ever
+# carry.
+#
+# The **sampling rate** is the identifier `34`, and it is the field
+# `SAMPLING_INTERVAL` of the specification. The enricher of the outlet
+# refuses a flow whose sampling rate is zero, unless the configuration
+# of the outlet declares a `default-sampling-rate` for the exporter of
+# the flow. The laboratory does not declare one, and the fixture
+# therefore carries the rate explicitly: a flow without it would be
+# refused under the error `sampling rate missing`.
+
+# The identifier of the **Template FlowSet**. The specification reserves
+# the value `0` for it, and the value `1` for the template of the
+# options.
+TEMPLATE_FLOWSET_ID = 0
+
+# The identifier of the **Template Record**. The identifiers below 256
+# are reserved, and the identifiers of the data records start at 256.
+TEMPLATE_ID = 256
+
+# The number of the protocol that the flow of the provenance carries.
+# The proof is about the enrichment of the **source** of the flow, and
+# the protocol of the flow is therefore a constant of the fixture.
+PROTOCOL_TCP = 6
+
+# The **alignment** of the FlowSets.
+#
+# The section 3.3.1 of RFC 3954 recommends that the FlowSets of an
+# export packet be aligned on a four-byte boundary, and the length that
+# the header of a FlowSet declares includes the padding that aligns it.
+#
+# The padding is therefore **inside** the length of the FlowSet and not
+# after it: a collector that reads the FlowSets one after the other
+# would read the padding as the beginning of the next FlowSet.
+FLOWSET_ALIGNMENT = 4
+
+# The **uptime** of the exporter of the fixture, in milliseconds.
+#
+# The value is a **bounded** and **plausible** life of an exporter: a
+# collector that has been up for a little more than an hour. The
+# previous revision derived the uptime from the moment of the export,
+# and a flow that began at the first millisecond of the uptime and
+# ended at the last described a flow of about 1.89 days. A fixture of
+# a provenance cannot claim such a duration: the value is a constant
+# of the program, and the two switched times are the two ends of it.
+#
+# The value fits in 32 bits, and the counter of the header never wraps
+# around for the lifetime of the fixture.
+SYNTHETIC_UPTIME_MILLISECONDS = 3_600_000
+
+
+def pad_to_alignment(payload: bytes) -> bytes:
+    """Return the payload with the padding that aligns it to four bytes."""
+    remainder = len(payload) % FLOWSET_ALIGNMENT
+    if remainder == 0:
+        return payload
+    return payload + b"\x00" * (FLOWSET_ALIGNMENT - remainder)
+
+
+def address_to_bytes(address: str) -> bytes:
+    """Return the four bytes that the address carries."""
+    parts = address.split(".")
+    if len(parts) != 4:
+        raise ValueError(f"the address {address} carries no four octets")
+    octets = bytes(int(part) for part in parts)
+    if any(octet < 0 or octet > 255 for octet in octets):
+        raise ValueError(f"the address {address} carries an octet out of range")
+    return struct.pack(">I", struct.unpack(">I", octets)[0])
+
+
+def build_datagram(
+    source: str,
+    destination: str,
+    start: int,
+    end: int,
+    packets: int,
+    octets: int,
+    *,
+    now: int | None = None,
+    source_id: int = TEMPLATE_ID,
+    sequence: int = 0,
+    source_port: int = 0,
+    destination_port: int = 0,
+    uptime: int | None = None,
+    input_interface: int = 0,
+    output_interface: int = 0,
+    sampling_rate: int = 0,
+) -> bytes:
+    """Build the NetFlow v9 datagram of a single flow.
+
+    The datagram carries a **Template FlowSet** that declares the fields
+    of the flow record, and a **Data FlowSet** that carries the record
+    itself. The order is the one that the version 9 of NetFlow requires:
+    the template comes first, and the flow record follows it.
+
+    The header of the datagram carries the moment of the export, and the
+    moments of the flow are derived from it: the flow of the provenance
+    begins and ends at the moment of the export. The two moments are
+    therefore **consistent** with each other, and a collector that reads
+    the datagram never sees a flow that ends before it begins.
+
+    The `now` argument is the moment of the export, in seconds since the
+    epoch of 1970. It is a parameter and not a call to the clock, so
+    that the datagram is reproducible and so that a test can prove that
+    the fields of the header and the fields of the record agree.
+
+    The `uptime` argument is the **uptime of the exporter**, in
+    milliseconds. RFC 3954 defines `FIRST_SWITCHED` and `LAST_SWITCHED`
+    as the milliseconds of the uptime of the exporter, and not as the
+    moments of the epoch: the two are therefore read from the **same**
+    clock, and a collector that decodes the switched times never sees a
+    flow that ends before it begins.
+
+    The `input_interface` and the `output_interface` arguments are the
+    **indexes** of the interfaces of the exporter. The enricher of the
+    outlet of Akvorado refuses a flow whose two indexes are zero, and
+    the caller therefore declares an index that the static metadata of
+    the outlet knows. The two indexes default to zero, and a caller that
+    declares nothing builds the **negative control** of the
+    qualification: a datagram that the release refuses.
+
+    The `sampling_rate` argument is the rate of the sampling of the
+    exporter. The enricher of the outlet refuses a flow whose rate is
+    zero, unless the outlet declares a `default-sampling-rate` for the
+    exporter of the flow, and the laboratory declares none.
+    """
+    export = int(time.time()) if now is None else int(now)
+
+    # The **uptime** of the exporter is the clock of the switched times.
+    #
+    # The uptime of the header is a **counter of milliseconds**, and the
+    # counter of the specification is 32 bits wide. The uptime that the
+    # header declares is therefore the uptime of the exporter **reduced**
+    # to 32 bits, and the switched times are the milliseconds of the
+    # **same** counter. The relationship between the three fields is
+    # validated on the values that travel on the wire, and not on the
+    # values before the reduction: a switched time that is greater than
+    # the reduced uptime belongs to a counter that has already wrapped.
+    #
+    # When the caller declares no uptime, the uptime of the exporter is
+    # the **bounded** synthetic uptime of the fixture: a short and
+    # plausible life of an exporter, and not the epoch of 1970. The
+    # previous revision derived the uptime from the moment of the
+    # export, and a flow that began at the first millisecond of the
+    # uptime and ended at the last described a flow of about 1.89 days,
+    # which is a duration that no fixture of a provenance can claim.
+    if uptime is None:
+        exporter_uptime = SYNTHETIC_UPTIME_MILLISECONDS
+    else:
+        exporter_uptime = int(uptime)
+
+    # The **switched times** are the milliseconds of the uptime of the
+    # exporter, and the uptime of the header is the **same** clock.
+    #
+    # The two times are reduced to 32 bits **before** the comparison
+    # with the uptime, and the uptime of the header is then **raised**
+    # to the last of them when the caller declares a time that the
+    # reduced uptime does not cover. The three fields therefore agree on
+    # the wire, and a collector that decodes them never sees a flow
+    # that ends before it begins.
+    #
+    # When the caller declares no uptime, the **defaults** of the flow
+    # are the beginning of the uptime of the exporter and the uptime
+    # itself: the flow of the provenance is a flow of the last moment
+    # of the life of the exporter.
+    first_switched = int(start) & 0xFFFFFFFF
+    last_switched = int(end) & 0xFFFFFFFF
+    if uptime is None:
+        first_switched = 1
+        last_switched = exporter_uptime & 0xFFFFFFFF
+    else:
+        exporter_uptime = max(exporter_uptime, last_switched)
+    exporter_uptime &= 0xFFFFFFFF
+
+    source_bytes = address_to_bytes(source)
+    destination_bytes = address_to_bytes(destination)
+
+    # The template record: the template id, the number of the fields and
+    # the **descriptors** of the fields. Every field is declared with the
+    # identifier that RFC 3954 gives it and with the length of its
+    # value, and the record carries **no value at all**: the values
+    # belong to the data record, and a template that carries them shifts
+    # every descriptor that follows it.
+    #
+    # The counters are 64 bits wide: the specification gives the width of
+    # a counter as a parameter of the exporter, and the width of eight
+    # bytes is the one that a core router uses. The width of the
+    # counters is **fixed** by the template, and the record therefore
+    # carries counters of the very same width.
+    fields = [
+        (FIELD_IPV4_SRC_ADDR, source_bytes),  # IPV4_SRC_ADDR
+        (FIELD_IPV4_DST_ADDR, destination_bytes),  # IPV4_DST_ADDR
+        (FIELD_SRC_PORT, struct.pack(">H", int(source_port))),  # SRC_PORT
+        (FIELD_DST_PORT, struct.pack(">H", int(destination_port))),  # DST_PORT
+        (FIELD_PROTOCOL, struct.pack(">B", PROTOCOL_TCP)),  # PROTOCOL
+        (FIELD_INPUT_SNMP, struct.pack(">I", int(input_interface))),  # INPUT_SNMP
+        (FIELD_OUTPUT_SNMP, struct.pack(">I", int(output_interface))),  # OUTPUT_SNMP
+        (FIELD_FIRST_SWITCHED, struct.pack(">I", first_switched)),  # FIRST_SWITCHED
+        (FIELD_LAST_SWITCHED, struct.pack(">I", last_switched)),  # LAST_SWITCHED
+        (FIELD_IN_PKTS, struct.pack(">Q", int(packets))),  # IN_PKTS
+        (FIELD_IN_BYTES, struct.pack(">Q", int(octets))),  # IN_BYTES
+        (FIELD_SAMPLING_INTERVAL, struct.pack(">I", int(sampling_rate))),  # SAMPLING_INTERVAL
+    ]
+
+    template_record = struct.pack(">HH", TEMPLATE_ID, len(fields))
+    for identifier, value in fields:
+        template_record += struct.pack(">HH", identifier, len(value))
+
+    # The **Template FlowSet**: the FlowSet ID `0`, the length of the
+    # FlowSet and the template record itself. The length is the sum of
+    # the identifier, of the length and of the record, exactly as the
+    # specification defines it, and it includes the padding that aligns
+    # the FlowSet.
+    template_body = pad_to_alignment(template_record)
+    template_flowset = (
+        struct.pack(">HH", TEMPLATE_FLOWSET_ID, 4 + len(template_body))
+        + template_body
+    )
+
+    # The **Data FlowSet**: the FlowSet ID of the template, the length of
+    # the FlowSet and the record itself. The record carries the
+    # **values** of the fields, in the order that the template declares,
+    # and it carries **no identifier of the template**: the FlowSet that
+    # carries the record already declares it.
+    record = b"".join(value for _, value in fields)
+
+    # The **padding** of the Data FlowSet is inside the length that the
+    # FlowSet declares, exactly as the padding of the template is.
+    data_body = pad_to_alignment(record)
+    data_flowset = struct.pack(">HH", TEMPLATE_ID, 4 + len(data_body)) + data_body
+
+    # The header of the version 9: the version, the count of the
+    # records, the uptime of the exporter, the moment of the export, the
+    # number of the sequence and the identifier of the observation
+    # domain.
+    #
+    # The count is the **total** number of the records of the datagram:
+    # the template record and the flow record are two of them.
+    #
+    # The identifier of the source is the identifier of the observation
+    # domain, and it is **not** the length of the datagram: the length
+    # has a field of its own, and a collector that reads the length of
+    # the datagram as the domain would keep the templates of two domains
+    # apart.
+    header = struct.pack(
+        ">HHIIII",
+        9,
+        2,
+        exporter_uptime & 0xFFFFFFFF,
+        export,
+        int(sequence),
+        int(source_id),
+    )
+
+    # The two FlowSets are **aligned** on a four-byte boundary, and the
+    # length that the header of a FlowSet declares includes the padding.
+    # The alignment of the first FlowSet follows the header, which is
+    # twenty bytes long and is therefore already aligned.
+    datagram = header + template_flowset + data_flowset
+    return datagram
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Emit a synthetic NetFlow v9 datagram for the provenance."
+    )
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--destination", required=True)
+    parser.add_argument("--start", type=int, default=1)
+    parser.add_argument("--end", type=int, default=1)
+    parser.add_argument("--packets", type=int, default=100)
+    parser.add_argument("--octets", type=int, default=10000)
+    parser.add_argument(
+        "--source-id",
+        type=int,
+        default=TEMPLATE_ID,
+        help="the identifier of the observation domain of the exporter",
+    )
+    parser.add_argument(
+        "--sequence",
+        type=int,
+        default=0,
+        help="the number of the sequence of the datagram",
+    )
+    parser.add_argument(
+        "--source-port",
+        type=int,
+        default=0,
+        help="the port of the source of the flow; the discriminator of the run",
+    )
+    parser.add_argument(
+        "--destination-port",
+        type=int,
+        default=0,
+        help="the port of the destination of the flow",
+    )
+    parser.add_argument(
+        "--uptime",
+        type=int,
+        default=0,
+        help="the uptime of the exporter, in milliseconds",
+    )
+    parser.add_argument(
+        "--input-interface",
+        type=int,
+        default=0,
+        help=(
+            "the index of the input interface of the exporter; the outlet of "
+            "Akvorado refuses a flow whose two interface indexes are zero"
+        ),
+    )
+    parser.add_argument(
+        "--output-interface",
+        type=int,
+        default=0,
+        help="the index of the output interface of the exporter",
+    )
+    parser.add_argument(
+        "--sampling-rate",
+        type=int,
+        default=0,
+        help=(
+            "the rate of the sampling of the exporter; the outlet of Akvorado "
+            "refuses a flow whose rate is zero when it declares no default"
+        ),
+    )
+    parser.add_argument(
+        "--now",
+        type=int,
+        default=0,
+        help="the moment of the export, in seconds since the epoch of 1970",
+    )
+    parser.add_argument(
+        "--output",
+        default="",
+        help="the file that receives the datagram; the standard output when absent",
+    )
+    arguments = parser.parse_args(argv)
+
+    try:
+        datagram = build_datagram(
+            arguments.source,
+            arguments.destination,
+            arguments.start,
+            arguments.end,
+            arguments.packets,
+            arguments.octets,
+            now=arguments.now or None,
+            source_id=arguments.source_id,
+            sequence=arguments.sequence,
+            source_port=arguments.source_port,
+            destination_port=arguments.destination_port,
+            uptime=arguments.uptime or None,
+            input_interface=arguments.input_interface,
+            output_interface=arguments.output_interface,
+            sampling_rate=arguments.sampling_rate,
+        )
+    except (OSError, ValueError, struct.error) as error:
+        print(
+            f"netbox_provenance_flow: REFUSED: the datagram could not be "
+            f"built: {error}",
+            file=sys.stderr,
+        )
+        return 1
+
+    if arguments.output:
+        with open(arguments.output, "wb") as handle:
+            handle.write(datagram)
+        return 0
+
+    sys.stdout.buffer.write(datagram)
+    sys.stdout.buffer.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
