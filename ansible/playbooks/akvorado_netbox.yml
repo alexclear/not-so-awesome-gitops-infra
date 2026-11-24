@@ -14,6 +14,14 @@
 # **through the lifecycle unit** of the analytics path, and the role
 # records the identities of the containers before and after the change,
 # so that the report can state exactly which container was replaced.
+#
+# The restart is bound to a **change** of the declaration: a rerun of the
+# integration that changed nothing interrupts nothing.
+#
+# The play performs **no** fault injection. The qualification of the
+# tolerance of an outage of NetBox is destructive, and it lives in the
+# playbook `akvorado_netbox_qualification.yml`, which the operator
+# invokes explicitly. The verification of this play is read-only.
 - name: Enrich the analytics path with the networks of NetBox
   hosts: flow_collectors
   become: true

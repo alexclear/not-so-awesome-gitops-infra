@@ -1,0 +1,28 @@
+---
+# The programs of the qualification of the provenance.
+#
+# The two programs emit the datagram of the flow of the provenance and
+# put it on the wire. They are installed by the role of the integration,
+# and they are installed **before** the qualification that uses them.
+#
+# The programs carry no secret, and they are therefore readable by root
+# and executable by everybody: the qualification of the integration runs
+# as root, and the programs are never executed by another account.
+
+- name: Install the program that emits the datagram of the provenance
+  ansible.builtin.copy:
+    src: netbox_provenance_flow
+    dest: "{{ flow_akvorado_netbox_provenance_program }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]
+
+- name: Install the program that sends the datagram of the provenance
+  ansible.builtin.copy:
+    src: netbox_provenance_send
+    dest: "{{ flow_akvorado_netbox_provenance_sender }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [netbox]

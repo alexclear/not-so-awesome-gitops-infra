@@ -28,6 +28,11 @@
   register: flow_akvorado_netbox_existing_outlet
   changed_when: false
   check_mode: false
+  # The declaration of the outlet carries the Bearer token of the service
+  # identity of NetBox, and the answer of the `slurp` is therefore the
+  # base64 of a secret. The verbose output of Ansible would print it, and
+  # the log of the run is an artefact that outlives the run itself.
+  no_log: true
   tags: [netbox]
 
 - name: Record the existing declaration of the outlet
@@ -118,13 +123,217 @@
   ansible.builtin.template:
     src: outlet-netbox.yaml.j2
     dest: "{{ flow_akvorado_netbox_config_dir }}/outlet.yaml"
-    owner: root
-    group: root
-    mode: "0644"
+    owner: "{{ flow_akvorado_netbox_outlet_uid }}"
+    group: "{{ flow_akvorado_netbox_outlet_gid }}"
+    mode: "{{ flow_akvorado_netbox_outlet_config_mode }}"
   no_log: true
   register: flow_akvorado_netbox_outlet_render
   notify: Restart the analytics path
   tags: [netbox]
+
+# --- The effective access to the rendered configuration --------------------------
+#
+# The rendered configuration carries the **read-only token** of the
+# service identity of NetBox. A file with the mode `0644` is readable by
+# every account of the guest, and the SOPS-managed secret of the
+# repository would then be exposed twice: once in the repository and once
+# in a runtime copy that every local account may read.
+#
+# The role therefore proves the **effective** access of the file, and not
+# only its declared mode:
+#
+#   * the mode is compared with the mode that the deployment declares;
+#   * the owner and the group are compared with the identity of the
+#     container of the outlet; and
+#   * a process that runs with the **identity of the outlet** reads the
+#     file, and a process that runs with **another** unprivileged
+#     identity does not read it.
+#
+# The third proof is the one that matters: it observes the access that
+# the kernel grants, and not the mode that the file declares.
+- name: Read the identity of the account of the container of the outlet
+  ansible.builtin.command:
+    cmd: docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }}'
+      {{ flow_akvorado_netbox_outlet_container }}
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_outlet_user
+  tags: [netbox]
+
+# The **effective identity** of the container of the outlet is
+# **asserted**, and not only collected.
+#
+# The role reads the identity of the container because it needs it to
+# own the rendered configuration, and it then reads the identity again
+# to prove the effective access of the file. The identity itself was
+# never compared with the identity that the deployment declares: a
+# container that ran as **root** would have answered the probe of the
+# access with a success, and the role would have reported a proof of
+# the effective access while the file was readable by **everybody**.
+#
+# The release of Akvorado is a **distroless** image, and the container
+# of the outlet therefore runs as the account `nonroot`, uid 65532.
+# The identity of the container is compared with that declaration, and
+# the comparison accepts the two forms that the daemon of Docker uses:
+# the bare uid and the `uid:gid` pair.
+- name: Assert that the container of the outlet runs as the declared account
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_outlet_user.rc == 0
+      - (flow_akvorado_netbox_outlet_user.stdout | default('') | trim
+         | split(':') | first | int) == flow_akvorado_netbox_outlet_uid | int
+    fail_msg: >-
+      The container of the outlet does not run as the account that the
+      deployment declares. The identity of the container is
+      {{ flow_akvorado_netbox_outlet_user.stdout | default('absent') | trim }}
+      and the deployment expects the uid
+      {{ flow_akvorado_netbox_outlet_uid }}. The upstream release of
+      Akvorado is a distroless image and its container runs as the
+      unprivileged account `nonroot`: a container that ran as root would
+      make the proof of the effective access of the rendered
+      configuration meaningless.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+- name: Read the permissions of the rendered configuration of the outlet
+  ansible.builtin.stat:
+    path: "{{ flow_akvorado_netbox_config_dir }}/outlet.yaml"
+    get_attributes: true
+  register: flow_akvorado_netbox_outlet_file
+  tags: [netbox]
+
+- name: Assert that the rendered configuration of the outlet is not world-readable
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_outlet_file.stat.exists
+      # The mode is the one that the deployment declares: the read
+      # belongs to the **owner** alone, and neither the group nor the
+      # others have any permission on the file.
+      #
+      # The comparison is a **strict** one against the declared mode, and
+      # it is not decomposed into a test of the individual digits: a
+      # decomposition of the mode into its digits inverts the meaning of
+      # the test, because the digit of the owner is never a zero in a
+      # mode that grants the read to the owner.
+      - flow_akvorado_netbox_outlet_file.stat.mode == flow_akvorado_netbox_outlet_config_mode
+      # The owner of the file is the account of the container of the
+      # outlet, and the file is therefore readable by the process that
+      # needs it.
+      - flow_akvorado_netbox_outlet_file.stat.uid | int
+        == flow_akvorado_netbox_outlet_uid | int
+      - flow_akvorado_netbox_outlet_file.stat.gid | int
+        == flow_akvorado_netbox_outlet_gid | int
+    fail_msg: >-
+      The rendered configuration of the outlet carries the read-only token
+      of NetBox, and its permissions are not the ones that the deployment
+      declares. Its mode is {{ flow_akvorado_netbox_outlet_file.stat.mode | default('absent') }}
+      and its owner is {{ flow_akvorado_netbox_outlet_file.stat.uid | default('absent') }},
+      while the deployment expects the mode
+      {{ flow_akvorado_netbox_outlet_config_mode }} and the owner
+      {{ flow_akvorado_netbox_outlet_uid }}. The token of the integration
+      is a secret, and a runtime copy of it that every account of the
+      # guest may read is a secret that is not a secret.
+    quiet: true
+  tags: [netbox]
+
+# --- The effective access, observed by the kernel --------------------------------
+#
+# The declared mode is a claim, and the claim is proved by an attempt to
+# read the file with the **identity of the outlet** and by an attempt to
+# read it with **another** unprivileged identity.
+#
+# The two attempts run in a **disposable** container of the pinned probe
+# image, and they run with the identity that the attempt declares:
+# Docker sets the identity of the process with `--user`, and the kernel
+# grants or refuses the access.
+#
+# The identity is **not** changed a second time inside the container.
+# `setpriv` would change the supplementary groups, and the call of
+# `setgroups` requires the capability `CAP_SETGID`: a process that
+# already runs as an unprivileged account cannot call it, and the probe
+# would fail with the error `setgroups failed: Operation not permitted`
+# before it ever attempted to read the file. The identity of the probe is
+# therefore the identity that Docker gave it, and the probe only reads.
+#
+# The probe reads the file with `test -r` and not with `cat`: the file
+# carries the read-only token of the integration, and a probe that reads
+# it would put the token into the output of Ansible.
+- name: Read the rendered configuration as the account of the outlet
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --user
+      - "{{ flow_akvorado_netbox_outlet_uid }}:{{ flow_akvorado_netbox_outlet_gid }}"
+      - -v
+      - "{{ flow_akvorado_netbox_config_dir }}:/config:ro"
+      - "{{ flow_akvorado_netbox_access_probe_image }}"
+      - /bin/sh
+      - -c
+      - test -r /config/outlet.yaml
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+  register: flow_akvorado_netbox_access_owner
+  tags: [netbox]
+
+- name: Read the rendered configuration as another unprivileged account
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - --user
+      - "{{ flow_akvorado_netbox_access_denied_uid }}:{{ flow_akvorado_netbox_access_denied_uid }}"
+      - -v
+      - "{{ flow_akvorado_netbox_config_dir }}:/config:ro"
+      - "{{ flow_akvorado_netbox_access_probe_image }}"
+      - /bin/sh
+      - -c
+      - test -r /config/outlet.yaml
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+  register: flow_akvorado_netbox_access_denied
+  tags: [netbox]
+
+- name: Assert that the effective access to the rendered configuration is the declared one
+  ansible.builtin.assert:
+    that:
+      # The account of the outlet reads the file: the outlet reads its
+      # configuration once, at the start of the process, and it cannot
+      # read it without the token.
+      - flow_akvorado_netbox_access_owner.rc == 0
+      # Another unprivileged account does **not** read it. The attempt is
+      # refused by the kernel, and the refusal is the proof.
+      #
+      # The refusal is read from the **exit status** of the probe and
+      # not from a message of the shell: the probe asks the kernel for
+      # the permission with `test -r`, and the shell reports the refusal
+      # with the status 1 and with a message whose wording differs from
+      # one implementation of the shell to another.
+      - flow_akvorado_netbox_access_denied.rc != 0
+    fail_msg: >-
+      The effective access to the rendered configuration of the outlet is
+      not the one that the deployment declares. The account of the outlet
+      answered {{ flow_akvorado_netbox_access_owner.rc | default('?') }}
+      and the unprivileged account
+      {{ flow_akvorado_netbox_access_denied_uid }} answered
+      {{ flow_akvorado_netbox_access_denied.rc | default('?') }}. The file
+      carries the read-only token of NetBox, and it has to be readable by
+      the outlet alone.
+    quiet: true
+  tags: [netbox]
+
 
 # --- The validation by the pinned application ------------------------------------
 #

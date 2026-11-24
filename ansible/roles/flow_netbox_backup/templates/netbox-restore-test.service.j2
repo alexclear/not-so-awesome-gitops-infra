@@ -15,10 +15,22 @@ Type=oneshot
 User=root
 Group=root
 WorkingDirectory={{ flow_netbox_backup_data_root }}
-# The qualification reads the **latest** backup of the directory. The
-# program creates its own disposable container, and it removes it when it
-# ends.
-ExecStart={{ flow_netbox_backup_restore_program }} --backup {{ flow_netbox_backup_directory }}/latest --image {{ flow_netbox_backup_postgres_image }} --password {{ flow_netbox_backup_restore_password }}
+# The qualification reads the **latest** published backup of the
+# directory. The selection is a **validated** one: the program takes the
+# newest backup whose manifest matches the digest of its dump, and it
+# refuses a backup whose manifest and whose files disagree.
+#
+# The program creates its own disposable container, and it removes it when
+# it ends.
+#
+# The password of the disposable container is **omitted** when the
+# deployment has none to offer: a rendered unit that carries a bare
+# `--password` is refused by the parser of the arguments, and the
+# qualification would never run at all. The program then generates a
+# random password of its own, and the disposable container lives for the
+# length of the qualification.
+ExecStart={{ flow_netbox_backup_restore_program }} --latest {{ flow_netbox_backup_directory }} --image {{ flow_netbox_backup_postgres_image }}{% if flow_netbox_backup_restore_password | length > 0 %} --password {{ flow_netbox_backup_restore_password }}{% endif %}
+
 TimeoutStartSec=1800
 SuccessExitStatus=0
 Restart=no

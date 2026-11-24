@@ -7,7 +7,7 @@ Documentation=file:///usr/local/share/doc/netflow-lab-06/backup-restore.md
 # hour: every timer of the laboratory that runs on the hour competes for
 # the same I/O of the data disk, and the capacity guard of the analytics
 # path measures that I/O.
-OnCalendar={{ flow_netbox_backup_schedule }} *-*-* {{ flow_netbox_backup_schedule_hour }}:{{ flow_netbox_backup_schedule_minute }}:00
+OnCalendar=*-*-* {{ flow_netbox_backup_schedule_hour }}:{{ flow_netbox_backup_schedule_minute }}:00
 # The backup is not run immediately after the timer is enabled: the
 # deployment itself takes the first backup, and a second one a moment
 # later would be a duplicate.

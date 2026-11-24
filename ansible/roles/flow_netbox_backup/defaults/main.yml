@@ -30,6 +30,15 @@ flow_netbox_backup_restore_program: /usr/local/sbin/netbox-restore-test
 flow_netbox_backup_directory: /srv/flow-data/netbox/backups
 flow_netbox_backup_staging_directory: /srv/flow-data/netbox/backup-staging
 
+# The directory of the **media** of the application.
+#
+# The official recovery documentation of NetBox requires **both** the
+# database and the media for a complete recovery of an instance: the
+# attachments that a user uploaded live in the media and nowhere else.
+# The backup therefore carries the media, and the qualification of the
+# restore proves that it is restorable with its digest.
+flow_netbox_backup_media_directory: /srv/flow-data/netbox/media
+
 # The number of the backups that the role keeps.
 flow_netbox_backup_retention_count: 7
 
@@ -48,12 +57,25 @@ flow_netbox_backup_postgres_image: >-
   docker.io/library/postgres@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
 
 # The schedule of the daily backup.
-flow_netbox_backup_schedule: daily
+#
+# The expression of the timer is a **full calendar specification**:
+# `*-*-* 03:17:00` is every day at 03:17. The shorthand `daily` is a
+# calendar specification **of its own**, and it cannot be combined with a
+# full specification: `daily *-*-* 03:17:00` is refused by systemd with
+# `Invalid argument`, and the timer would then never fire.
+#
+# The schedule is deliberately **off** the hour: every timer of the
+# laboratory that runs on the hour competes for the same I/O of the data
+# disk, and the capacity guard of the analytics path measures that I/O.
 flow_netbox_backup_schedule_hour: 3
 flow_netbox_backup_schedule_minute: 17
 
 # The schedule of the weekly restore qualification.
-flow_netbox_backup_restore_schedule: weekly
+#
+# The expression is a full calendar specification **with a weekday**:
+# `Sun *-*-* 04:23:00` is every Sunday at 04:23. The shorthand `weekly`
+# is a calendar specification of its own, and it cannot be combined with
+# a full specification either.
 flow_netbox_backup_restore_schedule_hour: 4
 flow_netbox_backup_restore_schedule_minute: 23
 flow_netbox_backup_restore_schedule_weekday: Sun

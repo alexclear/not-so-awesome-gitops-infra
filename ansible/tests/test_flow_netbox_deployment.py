@@ -760,7 +760,51 @@ class TestTheNegativeControls(unittest.TestCase):
         self.assertIn("conflicting_listeners", joined)
 
     def test_the_integration_role_stops_only_the_web_interface(self):
-        """The failure injection touches only the service of NetBox."""
+        """The failure injection touches only the service of NetBox.
+
+        The injection lives in the **playbook** of the qualification and
+        not in the file `outage.yml` of the role: the file only
+        observes, and the fact that records the injection has to be
+        written immediately after the container was stopped. The routine
+        verification is read-only, and the two are separated: a rerun of
+        the deployment that changed nothing interrupts nothing.
+        """
+        document = yaml.safe_load(
+            (
+                ROOT / "playbooks" / "akvorado_netbox_qualification.yml"
+            ).read_text(encoding="utf-8")
+        )
+        stops = []
+        for task in document[0].get("tasks", []):
+            for nested in (task.get("block") or []):
+                if "docker stop" in json.dumps(nested):
+                    stops.append(nested)
+        self.assertEqual(len(stops), 1)
+        self.assertIn(
+            "flow_netbox_stack_container_netbox",
+            stops[0]["ansible.builtin.command"]["cmd"],
+        )
+
+        # The file of the role **observes** and never stops anything.
+        role = yaml.safe_load(
+            (
+                ROOT
+                / "roles"
+                / "flow_akvorado_netbox"
+                / "tasks"
+                / "outage.yml"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertNotIn("docker stop", json.dumps(role))
+
+    def test_the_routine_verification_injects_no_fault(self):
+        """The routine verification of the integration interrupts nothing.
+
+        The verification is **read-only**: it never stops a container and
+        it never restarts a project. The interruption of the collection
+        path is a deliberate act of the qualification, and it lives in a
+        file of its own.
+        """
         document = yaml.safe_load(
             (
                 ROOT
@@ -770,14 +814,26 @@ class TestTheNegativeControls(unittest.TestCase):
                 / "verify.yml"
             ).read_text(encoding="utf-8")
         )
-        stops = [
-            task for task in document if "docker stop" in json.dumps(task)
-        ]
-        self.assertEqual(len(stops), 1)
-        self.assertIn(
-            "flow_netbox_stack_container_netbox",
-            stops[0]["ansible.builtin.command"]["cmd"],
+        joined = json.dumps(document)
+        self.assertNotIn("docker stop", joined)
+        self.assertNotIn("state: restarted", joined)
+        self.assertNotIn("state: stopped", joined)
+
+    def test_the_qualification_restores_netbox_whatever_happens(self):
+        """The qualification carries a recovery contract.
+
+        The injection stops the web interface of NetBox, and the
+        qualification therefore restores it whatever happened in between.
+        The restoration lives in the `always` block of the playbook.
+        """
+        document = yaml.safe_load(
+            (
+                ROOT / "playbooks" / "akvorado_netbox_qualification.yml"
+            ).read_text(encoding="utf-8")
         )
+        joined = json.dumps(document)
+        self.assertIn("always", joined)
+        self.assertIn("flow_netbox_stack_unit_name", joined)
 
 
 class TestTheExecutedNegativeControls(unittest.TestCase):

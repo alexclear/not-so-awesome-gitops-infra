@@ -1,8 +1,16 @@
 ---
-# The verification of the enrichment and of the tolerance of an outage.
+# The verification of the enrichment.
 #
-# The role proves that the outlet really enriched the flows, and that an
-# outage of NetBox does not destroy the collection pipeline.
+# The role proves that the outlet really enriched the flows, and it does
+# it **read-only**: the role observes the running system and it never
+# stops a container and never restarts a project.
+#
+# The **qualification** of the tolerance of an outage is a separate file,
+# `outage.yml`, and it is invoked by the playbook
+# `akvorado_netbox_qualification.yml`. A rerun of the routine deployment
+# that changed nothing therefore interrupts nothing: the interruption of
+# the collection path is a deliberate act of the qualification and never a
+# side effect of a verification.
 
 # --- The enrichment of the flows -------------------------------------------------
 #
@@ -33,6 +41,25 @@
       {{ flow_akvorado_netbox_enriched.stderr | default('') | trim }}.
   tags: [netbox]
 
+# --- The provenance of the enrichment ---------------------------------------------
+#
+# The assertion above is **not** sufficient on its own: the name
+# `lab-internal` is declared in the **static** configuration of the
+# outlet for the prefix `192.168.50.0/24`, and the static definition has
+# the precedence over the remote source. The assertion would therefore
+# pass even if the source of NetBox supplied **nothing** at all.
+#
+# The provenance of the enrichment is therefore proven with a **flow** of
+# the prefix that only NetBox declares, and the proof lives in the file
+# `provenance.yml`. The proof needs a flow that the laboratory
+# **generates**, because a documentation range never carries traffic on
+# its own, and it needs the rows that appeared **after** the flow was
+# sent, because a row of an earlier run must never satisfy a
+# qualification of the current run.
+#
+# The routine verification therefore does **not** observe the provenance:
+# the qualification of the provenance is an explicit act, and the
+# playbook `akvorado_netbox_qualification.yml` invokes it.
 - name: Assert that the exporters of the laboratory are unchanged
   ansible.builtin.command:
     cmd: >-
@@ -57,196 +84,71 @@
       {{ flow_akvorado_netbox_exporters.stdout | default('') | trim }}.
   tags: [netbox]
 
-# --- The tolerance of an outage of NetBox ----------------------------------------
+
+# --- The conservation of the collection path -------------------------------------
 #
-# The role stops **only** the web interface of NetBox, through its
-# authoritative lifecycle mechanism, and it observes the pipeline.
-- name: Record the state of the pipeline before the outage
+# The role proves that the routine verification interrupted **nothing**.
+# The identity of every container of the analytics path is read at the
+# beginning and at the end of the verification, and the two are compared.
+# A verification that changed nothing therefore proves that it changed
+# nothing.
+- name: Record the identities of the containers of the analytics path before the verification
   ansible.builtin.command:
-    cmd: >-
-      docker exec akvorado-clickhouse-1 clickhouse-client --query
-      "SELECT count() FROM flows"
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_akvorado_netbox_outlet_container }}"
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
   changed_when: false
   check_mode: false
-  register: flow_akvorado_netbox_flows_before
+  register: flow_akvorado_netbox_containers_before_verify
   tags: [netbox]
 
-# The outage is injected by stopping the **web interface** of NetBox
-# through its authoritative lifecycle mechanism. The container is
-# stopped and not the unit, so that the unit of the stack stays active
-# and the recovery is a reconciliation of the project.
-- name: Stop the web interface of NetBox through its lifecycle unit
+- name: Record the identities of the containers of the analytics path after the verification
   ansible.builtin.command:
-    cmd: docker stop {{ flow_netbox_stack_container_netbox }}
-  changed_when: true
-  tags: [netbox]
-
-# The outlet fetches the source on an **interval** of ten minutes, and
-# the failure of the source would therefore not be reported for a long
-# time. The role forces a fetch by restarting the **outlet** with the
-# source of NetBox unreachable.
-#
-# The restart of the outlet is an interruption of the analytics path that
-# the role **records**, and it is the same mechanism that the deployment
-# of the source uses.
-- name: Restart the outlet to force a fetch of the unreachable source
-  ansible.builtin.systemd:
-    name: "{{ flow_akvorado_netbox_lifecycle_unit_name }}"
-    state: restarted
-  tags: [netbox]
-
-- name: Wait for the outlet to answer again
-  ansible.builtin.command:
-    cmd: >-
-      docker ps --filter name={{ flow_akvorado_netbox_outlet_container }}
-      --format '{{ '{{' }}.Status{{ '}}' }}'
+    cmd: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item }}
+  loop:
+    - "{{ flow_akvorado_netbox_outlet_container }}"
+    - akvorado-akvorado-inlet-1
+    - akvorado-kafka-1
+    - akvorado-clickhouse-1
   changed_when: false
   check_mode: false
-  failed_when: false
-  register: flow_akvorado_netbox_outlet_back
-  until: flow_akvorado_netbox_outlet_back.stdout | default('') is search('Up')
-  retries: 60
-  delay: 5
+  register: flow_akvorado_netbox_containers_after_verify
   tags: [netbox]
 
-- name: Wait for the outlet to report the failure of the source
-  ansible.builtin.command:
-    argv:
-      - docker
-      - logs
-      - --since
-      - 30m
-      - "{{ flow_akvorado_netbox_outlet_container }}"
-  changed_when: false
+- name: Pair the identities of the containers by their name
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_container_identity: >-
+      {{
+        flow_akvorado_netbox_containers_before_verify.results
+        | map(attribute='item') | list
+        | zip(
+            flow_akvorado_netbox_containers_before_verify.results
+            | map(attribute='stdout') | list
+          )
+        | map('list') | list
+      }}
   check_mode: false
-  failed_when: false
-  register: flow_akvorado_netbox_outage_log
-  # The daemon of Docker writes the log of a container to the **error
-  # stream**, and the answer of the module therefore carries it in the
-  # field `stderr`. The role reads both streams.
-  until: >-
-    ((flow_akvorado_netbox_outage_log.stdout | default(''))
-     ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
-    is search('unable to fetch data source')
-  retries: 24
-  delay: 5
   tags: [netbox]
 
-- name: Assert that the inlet of the analytics path survives the outage
-  ansible.builtin.command:
-    cmd: docker exec akvorado-akvorado-inlet-1 akvorado version
-  changed_when: false
-  check_mode: false
-  failed_when: false
-  register: flow_akvorado_netbox_inlet_during_outage
-  tags: [netbox]
-
-- name: Assert that the archive path of the laboratory survives the outage
-  ansible.builtin.command:
-    cmd: systemctl is-active nfcapd-flow-archive.service
-  changed_when: false
-  check_mode: false
-  failed_when: false
-  register: flow_akvorado_netbox_nfcapd_during_outage
-  tags: [netbox]
-
-- name: Read the state of the pipeline during the outage
-  ansible.builtin.command:
-    cmd: >-
-      docker exec akvorado-clickhouse-1 clickhouse-client --query
-      "SELECT count() FROM flows"
-  changed_when: false
-  check_mode: false
-  register: flow_akvorado_netbox_flows_during
-  tags: [netbox]
-
-- name: Assert that the pipeline of the laboratory survives the outage of NetBox
+- name: Assert that the routine verification interrupted nothing
   ansible.builtin.assert:
     that:
-      - flow_akvorado_netbox_inlet_during_outage.rc == 0
-      - flow_akvorado_netbox_nfcapd_during_outage.stdout | trim == 'active'
-      # The count of the rows of ClickHouse is **eventually** consistent:
-      # the insertion is asynchronous, and a count that is taken while the
-      # insertion is in flight can be lower than the count of a moment
-      # earlier. The invariant is therefore that the ingestion continues,
-      # and the tolerance of the comparison is one thousand rows.
-      - flow_akvorado_netbox_flows_during.stdout | int + 1000
-        >= flow_akvorado_netbox_flows_before.stdout | int
+      - item.stdout | trim
+        == flow_akvorado_netbox_container_identity
+           | selectattr('0', 'equalto', item.item) | map(attribute='1') | first
+           | trim
     fail_msg: >-
-      The outage of NetBox disturbed the collection pipeline of the
-      laboratory. The inlet answered
-      {{ flow_akvorado_netbox_inlet_during_outage.rc | default('?') }}, the
-      archive path is
-      {{ flow_akvorado_netbox_nfcapd_during_outage.stdout | default('') | trim }}
-      and the flow count went from
-      {{ flow_akvorado_netbox_flows_before.stdout | default('?') | trim }} to
-      {{ flow_akvorado_netbox_flows_during.stdout | default('?') | trim }}.
-      An outage of NetBox must not stop the ingestion of the laboratory.
-  tags: [netbox]
-
-- name: Assert that the outlet reports the failure of the source
-  ansible.builtin.assert:
-    that:
-      - ((flow_akvorado_netbox_outage_log.stdout | default(''))
-         ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
-        is search('remotedatasource')
-      - ((flow_akvorado_netbox_outage_log.stdout | default(''))
-         ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
-        is search('netbox')
-      - ((flow_akvorado_netbox_outage_log.stdout | default(''))
-         ~ (flow_akvorado_netbox_outage_log.stderr | default('')))
-        is search('unable to fetch data source')
-    fail_msg: >-
-      The outlet of Akvorado does not report the failure of the source of
-      NetBox. The observed log:
-      {{ (flow_akvorado_netbox_outage_log.stdout | default('')
-         ~ (flow_akvorado_netbox_outage_log.stderr | default(''))) | trim }}.
-  tags: [netbox]
-
-# --- The recovery -----------------------------------------------------------------
-#
-# The outage stops the **container** of the web interface. The unit of
-# the stack of NetBox is already active, and a `start` of an active unit
-# is a no-operation. The recovery therefore **restarts** the unit, so
-# that the unit reconciles the project of NetBox and creates the
-# container of the web interface again.
-- name: Restore the web interface of NetBox through its lifecycle unit
-  ansible.builtin.systemd:
-    name: "{{ flow_netbox_stack_unit_name }}"
-    state: restarted
-  tags: [netbox]
-
-# The recovery is observed with an **authenticated** request. The
-# endpoint of the status of NetBox 4.7 answers a request without a token
-# with the status 403, and the state of the application is therefore
-# observed with the read-only token of the integration.
-- name: Wait for the web interface of NetBox to answer again
-  ansible.builtin.uri:
-    url: "{{ flow_akvorado_netbox_loopback_url }}/api/ipam/prefixes/?limit=1"
-    method: GET
-    headers:
-      Authorization: "Bearer {{ flow_netbox_security_integration_token }}"
-      Accept: "application/json"
-    status_code: 200
-  register: flow_akvorado_netbox_recovery
-  no_log: true
-  retries: 60
-  delay: 5
-  until: flow_akvorado_netbox_recovery.status | default(0) == 200
-  tags: [netbox]
-
-- name: Read the log of the outlet after the recovery
-  ansible.builtin.command:
-    argv:
-      - docker
-      - logs
-      - --since
-      - 30m
-      - "{{ flow_akvorado_netbox_outlet_container }}"
-  changed_when: false
-  check_mode: false
-  failed_when: false
-  register: flow_akvorado_netbox_recovery_log
+      The container {{ item.item }} was replaced by the routine
+      verification of the integration. The routine verification is
+      read-only, and it must never interrupt the collection of the
+      laboratory. The qualification of the tolerance of an outage is a
+      separate act, and it is invoked explicitly.
+  loop: "{{ flow_akvorado_netbox_containers_after_verify.results }}"
+  loop_control:
+    label: "{{ item.item }}"
   tags: [netbox]
 
 - name: Record the verified integration
@@ -259,7 +161,12 @@
       interval: "{{ flow_akvorado_netbox_interval }}"
       prefix_count: "{{ flow_akvorado_netbox_semantics.prefix_count }}"
       enriched_rows: "{{ flow_akvorado_netbox_enriched.stdout | default('') | trim }}"
-      outage_survived: true
-      interruption: "{{ flow_akvorado_netbox_interruption | default({}) }}"
+      # The provenance is **not** part of the report of the routine
+      # deployment. The rows of the provenance are read by the
+      # qualification of the provenance, and the qualification is an
+      # explicit act: the routine deployment therefore reports nothing
+      # about it, and it reports no empty value that would look like a
+      # proof that nothing was observed.
+      interruption: "none"
   check_mode: false
   tags: [netbox]

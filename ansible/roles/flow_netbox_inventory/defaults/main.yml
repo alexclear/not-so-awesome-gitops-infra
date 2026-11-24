@@ -134,6 +134,44 @@ flow_netbox_inventory_management_role:
   slug: management
   description: "Management network of the homelab"
 
+# --- The prefix of the provenance of the enrichment -------------------------------
+#
+# The prefix of the provenance exists **only** in NetBox. The static
+# configuration of the outlet of Akvorado carries the management network
+# and nothing else, and the prefix of the provenance is therefore the
+# only object whose name and whose role can only come from the remote
+# source. The qualification of the integration observes the rows of
+# ClickHouse that carry that name, and it therefore proves that the
+# enrichment really came from NetBox.
+#
+# The **description** of the prefix is the name that the outlet sees.
+# The transformation of the source of Akvorado reads the name of a
+# prefix from its description:
+#
+#   name: (.description // .prefix)
+#
+# The description of the prefix is therefore the **name** that the rows
+# of ClickHouse carry, and it has to be the name that the qualification
+# of the integration expects. The two are declared apart on purpose: a
+# name that the declaration does not carry would never appear in the
+# rows, and the qualification would wait for a row that can never come.
+#
+# The prefix is a **documentation** range of the laboratory: it is
+# declared, it is never routed, and it is the evidence of the provenance
+# of the enrichment. The range is the one of the documentation of
+# RFC 5737, and it is therefore never a real network of the laboratory.
+flow_netbox_inventory_provenance_prefix:
+  prefix: 198.51.100.0/24
+  description: netbox-provenance
+  status: active
+
+# The role of the prefix of the provenance. The role is an object of the
+# application, and it is created before the prefix that refers to it.
+flow_netbox_inventory_provenance_role:
+  name: provenance
+  slug: provenance
+  description: "Prefix that only the remote source of the networks carries"
+
 # The container of the management prefix. The prefix is not scoped to a
 # site in the initial inventory: it is a network of the homelab, and it
 # reaches every host of the laboratory, including the guests that are not

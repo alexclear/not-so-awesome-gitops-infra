@@ -51,6 +51,13 @@
     file: semantics.yml
   tags: [netbox]
 
+# The programs of the qualification of the provenance are installed
+# **before** the qualification that uses them.
+- name: Install the programs of the qualification of the provenance
+  ansible.builtin.include_tasks:
+    file: programs.yml
+  tags: [netbox]
+
 - name: Create the dedicated network of the integration
   ansible.builtin.include_tasks:
     file: network.yml

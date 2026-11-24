@@ -1,0 +1,794 @@
+---
+# The qualification of the provenance of the enrichment.
+#
+# The qualification proves that the **remote source** of the networks
+# really reached the rows of ClickHouse. The proof needs a flow whose
+# source address belongs to a prefix that **only** the remote source
+# declares, because the static configuration of the outlet carries the
+# management network and nothing else.
+#
+# A documentation range never carries traffic on its own, and the
+# qualification therefore **generates** the flow that carries the
+# provenance. The datagram is a real NetFlow v9 datagram, and it is sent
+# to the listener of the inlet of the analytics path.
+#
+# The qualification is **freshness-bound**: the rows that it accepts are
+# the rows that appeared after the flow was sent. A row of an earlier
+# run of the laboratory therefore never satisfies a qualification of the
+# current run.
+#
+# The file is included with `tasks_from`, and `tasks_from` runs the
+# selected file **instead of** `tasks/main.yml`. The gate of the
+# preflight that `tasks/main.yml` carries therefore does **not** run, and
+# the file carries the gate **itself**: a qualification that reads the
+# inventory of a guest whose identity nobody proved is refused.
+- name: Require the authoritative preflight of the current run
+  ansible.builtin.include_tasks:
+    file: "{{ role_path }}/../flow_netbox_preflight/tasks/require_preflight.yml"
+  tags: [always, preflight]
+
+# --- The address of the provenance -------------------------------------------------
+#
+# The address is read from the **API** of NetBox, and it is the first
+# address of the prefix of the provenance. The address is therefore the
+# one that the remote source declares, and the flow that is generated
+# carries it.
+- name: Read the prefix of the provenance from the API of NetBox
+  ansible.builtin.uri:
+    url: "{{ flow_akvorado_netbox_loopback_url }}/api/ipam/prefixes/?prefix={{ flow_akvorado_netbox_provenance_prefix }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_integration_token }}"
+      Accept: "application/json"
+    status_code: 200
+  register: flow_akvorado_netbox_provenance_api
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the prefix of the provenance exists in NetBox
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_api.json is mapping
+      - flow_akvorado_netbox_provenance_api.json.count | int >= 1
+      - flow_akvorado_netbox_provenance_api.json.results | length >= 1
+    fail_msg: >-
+      The prefix {{ flow_akvorado_netbox_provenance_prefix }} does not
+      exist in NetBox. The provenance of the enrichment cannot be proven
+      without a prefix that only the remote source carries.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+# The **description** of the prefix is the name that the transformation
+# of the source reads, and it is therefore the name that the rows of
+# ClickHouse carry. The declaration of the prefix and the expectation of
+# the qualification have to agree, and the role proves it here.
+- name: Assert that the name of the prefix of the provenance is the expected one
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_api.json.results[0].description
+        == flow_akvorado_netbox_provenance_name
+    fail_msg: >-
+      The description of the prefix
+      {{ flow_akvorado_netbox_provenance_prefix }} is
+      {{ flow_akvorado_netbox_provenance_api.json.results[0].description | default('absent') }},
+      while the qualification expects
+      {{ flow_akvorado_netbox_provenance_name }}. The transformation of
+      the source reads the name of a prefix from its description, and the
+      two declarations therefore have to agree: a name that the
+      declaration does not carry would never appear in the rows.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+# The **role** of the prefix is the second half of the proof: the name
+# comes from the description of the prefix, and the role comes from the
+# object of the role. Both of them can only come from the remote source.
+- name: Assert that the role of the prefix of the provenance is the expected one
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_api.json.results[0].role.name
+        == flow_akvorado_netbox_provenance_role
+    fail_msg: >-
+      The role of the prefix {{ flow_akvorado_netbox_provenance_prefix }}
+      is {{ flow_akvorado_netbox_provenance_api.json.results[0].role.name | default('absent') }},
+      while the qualification expects
+      is an object of NetBox, and it is the second half of the proof of
+      the provenance.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+# --- The generation of the flow -----------------------------------------------------
+#
+# The address of the flow is the **first** address of the prefix of the
+# provenance. The address is derived from the prefix that the API
+# answers, and the role therefore never invents an address.
+- name: Record the address of the flow of the provenance
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_provenance_address: >-
+      {{ flow_akvorado_netbox_provenance_api.json.results[0].prefix
+         | ansible.utils.ipaddr('1')
+         | ansible.utils.ipaddr('address') }}
+  check_mode: false
+  tags: [netbox]
+
+# The moment of the qualification is recorded **before** the flow is
+# sent, and the rows that the qualification accepts are the rows that
+# appeared after that moment. A row of an earlier run of the laboratory
+# therefore never satisfies the qualification of the current run.
+#
+# The moment is read from the **live clock of the guest** and not from
+# the facts of the run: the facts of `ansible_date_time` are gathered at
+# the beginning of the run, and the qualification of the provenance runs
+# at its end. The moment of the export is therefore the moment that the
+# flow really carries.
+#
+# The clock is read with the module `command` and **on the guest**: the
+# lookup `pipe` runs on the **controller**, and the controller and the
+# guest are two machines with two clocks. A bound that the controller
+# read is therefore not the bound of the rows that the guest wrote, and
+# the qualification would accept the rows of the interval that separates
+# the two clocks. The command runs on the guest that carries the rows.
+#
+# The identifier of the qualification is recorded as well. The name of
+# the prefix of the provenance is a constant of the deployment, and the
+# bound of the moment alone therefore accepts a row that an earlier run
+# left behind. The identifier of the current run makes the acceptance
+# stricter: only the rows of this very qualification may pass.
+- name: Read the live clock of the guest
+  ansible.builtin.command:
+    argv:
+      - date
+      - -u
+      - "+%Y-%m-%d %H:%M:%S"
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_provenance_clock
+  tags: [netbox]
+
+- name: Assert that the clock of the guest answered
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_clock.rc == 0
+      - flow_akvorado_netbox_provenance_clock.stdout | trim | length > 0
+    fail_msg: >-
+      The clock of the guest did not answer, and the qualification cannot
+      bound the rows of the provenance in time. The observed output:
+      {{ flow_akvorado_netbox_provenance_clock.stdout | default('') | trim }}
+      {{ flow_akvorado_netbox_provenance_clock.stderr | default('') | trim }}.
+    quiet: true
+  tags: [netbox]
+
+- name: Record the moment and the identifier of the qualification
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_provenance_since: >-
+      {{ flow_akvorado_netbox_provenance_clock.stdout | trim }}
+    flow_akvorado_netbox_provenance_run_id: >-
+      {{ flow_netbox_preflight_result.run_id | default('unknown') }}
+  check_mode: false
+  tags: [netbox]
+
+# The **discriminator** of the qualification is the pair of the ports of
+# the flow.
+#
+# The identifier of the run is recorded, but it is **not** part of the
+# flow: a collector that reads only the name of the prefix and the
+# moment of the qualification therefore accepts the rows of another
+# qualification that ran in the same second. The ports of the flow are
+# encoded in every flow that the qualification generates, and the query
+# of the rows asks for them.
+#
+# The ports are derived from the identifier of the run, and they are
+# derived from it in a way that is **reproducible**: the same run always
+# yields the same ports, and two different runs **usually** yield
+# different ones.
+#
+# The derivation is a checksum of the identifier of the run, reduced to
+# the range of the ports that the collector accepts. The reduction
+# **permits collisions**: the range carries 49 152 values and the
+# checksum carries 128 bits, and two different runs therefore collide
+# with a probability of about one in 49 152. A single port is a
+# **probabilistic** discriminator and never a proof of the uniqueness
+# of a run.
+#
+# The qualification therefore combines **two** independent
+# derivations, and the rows that it accepts carry the two of them:
+#
+#   * the **port of the source**, and
+#
+#   * the **port of the destination**.
+#
+# The two derivations use **different** digests of the identifier of
+# the run, and the two reductions are therefore independent. The
+# probability that two different runs share the two ports is the
+# product of the two probabilities, and the combination is therefore
+# **much** stronger than the port of the source alone.
+#
+# The two ports are also the columns that the archive of the release
+# really carries: `SrcPort` and `DstPort`. The archive carries no
+# column for the observation domain and no column for the sequence
+# number of the exporter, and a discriminator that the archive does not
+# carry could never be read back.
+#
+# --- The discriminator is **specific to the phase** ------------------------------
+#
+# The laboratory qualifies **two** phases with two synthetic flows: the
+# flow of the **provenance** and the flow of the **outage**. The two
+# flows are generated by two different files of the role, and they are
+# generated during the **same** run of the preflight: the identifier of
+# the run is therefore the **same** for the two of them.
+#
+# The revision that preceded this one derived the port of the source of
+# the flow of the outage from the identifier of the run **alone**, exactly
+# as the qualification of the provenance derives it. The two flows
+# therefore carried the **same** port of the source **by construction**,
+# and not merely by a collision of a checksum: the flow of the outage was
+# not distinguishable from the flow of the provenance, and a row of the
+# flow of the provenance satisfied the proof of the continuity of the
+# ingestion during the outage.
+#
+# The discriminator is therefore **specific to the phase**. The two
+# phases derive their ports from the identifier of the run and from the
+# **name of their phase**:
+#
+#   * the flow of the **provenance**: `run_id` and `:provenance`;
+#
+#   * the flow of the **outage**: `run_id` and `:outage`.
+#
+# The two derivations are therefore independent by construction, and the
+# two flows carry two **different** pairs of ports. The role asserts the
+# difference of the two **tuples**, and a pair that collided would be
+# refused before a single datagram was sent.
+- name: Derive the discriminator of the qualification from the identifier of the run
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_provenance_source_port: >-
+      {{ ((flow_akvorado_netbox_provenance_run_id ~ ':provenance')
+          | hash('md5') | int(base=16) % 49152) + 1024 }}
+    # The **port of the destination**. The port is the second half of
+    # the discriminator, and it is derived with a **different** digest
+    # of the identifier of the run and of the phase.
+    flow_akvorado_netbox_provenance_destination_port: >-
+      {{ ((flow_akvorado_netbox_provenance_run_id ~ ':provenance')
+          | hash('sha1') | int(base=16) % 49152) + 1024 }}
+  check_mode: false
+  tags: [netbox]
+
+# The datagram is written into a **temporary** file, and the file is
+# removed as soon as it has been sent. The datagram carries no secret,
+# and it is nevertheless not left behind on the disk of the guest.
+#
+# The file is created by the module `tempfile`, which returns the path
+# that it really created. The path is therefore **known**: it is
+# registered as a fact, and the facts are visible to every task that
+# follows.
+#
+# The path is **not** declared in the `vars` of the task that writes the
+# file. The `vars` of a task have the scope of that task alone, and the
+# task that sends the datagram would therefore read an undefined path
+# and the task that removes the file would remove nothing.
+- name: Create the temporary file of the datagram of the flow of the provenance
+  ansible.builtin.tempfile:
+    state: file
+    suffix: .netflow
+    prefix: provenance-flow-
+  register: flow_akvorado_netbox_provenance_datagram
+  changed_when: true
+  check_mode: false
+  tags: [netbox]
+
+# The path of the file is recorded as a fact, so that every task that
+# follows reads the very path that the module created.
+- name: Record the path of the datagram of the flow of the provenance
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_provenance_datagram_file: >-
+      {{ flow_akvorado_netbox_provenance_datagram.path }}
+  changed_when: false
+  check_mode: false
+  tags: [netbox]
+
+# The **generation** and the **transmission** of the datagram are in the
+# **same** protected block, and the removal of the file is in its
+# `always` block.
+#
+# The previous revision generated the datagram **before** the block, and
+# a generation that failed therefore never reached the `always` block:
+# the file of the datagram was left behind on the disk of the guest, and
+# the file of the next qualification was not the file that this one
+# wrote. The generation and the transmission are therefore inside the
+# block, and the file is removed whether the generation succeeded or
+# failed.
+#
+# The datagram is sent to the listener of the inlet. The listener is
+# reached on the **loopback** of the guest, and the container of the
+# outlet is not involved: the flow travels the path of the laboratory.
+- name: Generate and send the datagram of the flow of the provenance
+  block:
+    - name: Generate the datagram of the flow of the provenance
+      ansible.builtin.command:
+        cmd: >-
+          {{ flow_akvorado_netbox_provenance_program }}
+          --source {{ flow_akvorado_netbox_provenance_address }}
+          --destination {{ flow_akvorado_netbox_provenance_destination }}
+          --packets {{ flow_akvorado_netbox_provenance_packets }}
+          --octets {{ flow_akvorado_netbox_provenance_octets }}
+          --source-id {{ flow_akvorado_netbox_provenance_source_id }}
+          --sequence {{ flow_akvorado_netbox_provenance_sequence }}
+          --source-port {{ flow_akvorado_netbox_provenance_source_port }}
+          --destination-port {{ flow_akvorado_netbox_provenance_destination_port }}
+          --input-interface {{ flow_akvorado_netbox_provenance_input_interface }}
+          --output-interface {{ flow_akvorado_netbox_provenance_output_interface }}
+          --sampling-rate {{ flow_akvorado_netbox_provenance_sampling_rate }}
+          --output {{ flow_akvorado_netbox_provenance_datagram_file }}
+      changed_when: true
+      check_mode: false
+      tags: [netbox]
+
+    # The socket is bound to the address of the exporter of the fixture,
+    # and the datagram therefore names the exporter that the static
+    # metadata of the outlet declares.
+    - name: Put the datagram of the flow of the provenance on the wire
+      ansible.builtin.command:
+        cmd: >-
+          {{ flow_akvorado_netbox_provenance_sender }}
+          --target {{ flow_akvorado_netbox_provenance_listener }}
+          --file {{ flow_akvorado_netbox_provenance_datagram_file }}
+          --source-address {{ flow_akvorado_netbox_provenance_source_address }}
+      changed_when: true
+      check_mode: false
+      tags: [netbox]
+
+    - name: Wait for the inlet to accept the datagram of the provenance
+      ansible.builtin.command:
+        cmd: docker exec akvorado-akvorado-inlet-1 akvorado version
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: flow_akvorado_netbox_provenance_inlet
+      tags: [netbox]
+  always:
+    - name: Remove the datagram of the flow of the provenance
+      ansible.builtin.file:
+        path: "{{ flow_akvorado_netbox_provenance_datagram_file }}"
+        state: absent
+      changed_when: true
+      tags: [netbox]
+
+# --- The observation of the rows ----------------------------------------------------
+#
+# The rows are read **by the name of the provenance**, **by the moment of
+# the qualification** and **by the discriminator of the run**.
+#
+# The name and the moment alone are not enough: two qualifications that
+# run in the same second carry the same name and the same moment, and
+# they would therefore accept each other's rows. The discriminator is
+# the port of the source of the flow, and the port is unique to the
+# run: the rows that the qualification accepts are therefore the rows of
+# **this** qualification.
+#
+# The two columns of the query are **verified** against the schema of the
+# archive, and they are verified by their **exact** name.
+#
+# The column of the moment of the reception is `TimeReceived`. The
+# previous revision read a column named `Timestamp`, and the archive of
+# the release carries no such column: the query failed with an error of
+# a missing column, and the qualification never reached the assertion
+# that proves the enrichment. The documentation of the release and the
+# schema of the archive agree on `TimeReceived`, and the role therefore
+# verifies that the archive really carries it.
+#
+# The column of the port of the source is `SrcPort`. The previous
+# revision **discovered** it with the pattern `LIKE '%SrcPort%'`, and a
+# discovery accepts a column whose name merely **contains** the pattern:
+# a release that carried `SrcPortSomethingElse` would satisfy the
+# discovery, and the query would then read the wrong column. The
+# official configuration of the release names `SrcPort` as a standard
+# column, and the role therefore verifies the **exact** name.
+#
+# The verification reads the schema and it **fails** when the archive
+# carries neither column, and the qualification therefore never accepts
+# a row that it did not prove.
+- name: Read the columns of the query from the schema of the archive
+  ansible.builtin.command:
+    cmd: >-
+      docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT name FROM system.columns WHERE database = currentDatabase()
+      AND table = 'flows' AND name IN ('TimeReceived', 'SrcPort', 'DstPort',
+      'SrcAddr', 'DstAddr', 'ExporterAddress', 'ExporterName')
+      ORDER BY name"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_provenance_columns
+  tags: [netbox]
+
+- name: Assert that the archive carries the columns of the query
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_columns.rc == 0
+      - "'TimeReceived' in flow_akvorado_netbox_provenance_columns.stdout | default('')"
+      - "'SrcPort' in flow_akvorado_netbox_provenance_columns.stdout | default('')"
+      - "'DstPort' in flow_akvorado_netbox_provenance_columns.stdout | default('')"
+      # The columns of the **identity of the exporter** are verified with
+      # their exact name as well. The qualification observes the identity
+      # of the exporter at the collector, and the archive carries it in
+      # these two columns.
+      - "'ExporterAddress' in flow_akvorado_netbox_provenance_columns.stdout | default('')"
+      - "'ExporterName' in flow_akvorado_netbox_provenance_columns.stdout | default('')"
+      # The columns of the **endpoints** of the flow are verified as well.
+      # The qualification of the outage reads them, and a column that the
+      # archive does not carry would make the query of the proof of the
+      # continuity fail.
+      - "'SrcAddr' in flow_akvorado_netbox_provenance_columns.stdout | default('')"
+      - "'DstAddr' in flow_akvorado_netbox_provenance_columns.stdout | default('')"
+    fail_msg: >-
+      The archive of the analytics path carries none of the columns
+      `TimeReceived`, `SrcPort`, `DstPort`, `SrcAddr`, `DstAddr`,
+      `ExporterAddress` and `ExporterName`, and the qualification cannot
+      read the rows of the provenance nor the identity of the exporter
+      that the collector observed. The observed schema:
+      {{ flow_akvorado_netbox_provenance_columns.stdout | default('') | trim }}
+      {{ flow_akvorado_netbox_provenance_columns.stderr | default('') | trim }}.
+    quiet: true
+  tags: [netbox]
+
+# --- The qualification of the provenance -----------------------------------------
+#
+# The qualification of the provenance is **one** predicate, and the
+# predicate is evaluated by the **database**.
+#
+# The revision that preceded this one evaluated it in **Jinja**, in two
+# **separate** existential assertions over **different** subsets of the
+# answer:
+#
+#   * one assertion asked whether **some** row carried the enrichment,
+#
+#   * the other asked whether **some** row carried the identity of the
+#     exporter.
+#
+# The two assertions are **not** the invariant. The invariant is:
+#
+#   exists r: E(r) and I(r)
+#
+# The two assertions prove:
+#
+#   (exists r: E(r)) and (exists r: I(r))
+#
+# The two expressions are **not** equivalent, and the difference is
+# observable:
+#
+#   | Column          | Row A             | Row B             |
+#   | --------------- | ----------------- | ----------------- |
+#   | SrcNetName      | netbox-provenance | netbox-provenance |
+#   | SrcNetRole      | provenance        | UNCLASSIFIED      |
+#   | ExporterAddress | Correct           | Correct           |
+#   | ExporterName    | wrong-exporter    | Correct           |
+#
+#   The enrichment exists:          TRUE  (Row A)
+#   The identity of the exporter:   TRUE  (Row B)
+#   Both in the same row:            FALSE
+#   The qualification:              PASS  (it should not)
+#
+# The predicate is therefore **moved into the query**, and the query
+# asks for the **count** of the rows that satisfy the **whole** of it.
+# The qualification qualifies when the count is **not null**, and the
+# count is the count of the rows of **one** row that carries the
+# enrichment **and** the identity of the exporter.
+#
+# ClickHouse is the engine that evaluates predicates over structured
+# rows, and the qualification no longer implements a relational algebra
+# in the templates of Ansible.
+#
+# --- The comparison of the address is **typed** ----------------------------------
+#
+# The address of the exporter is compared **inside** the query, and the
+# comparison is **typed**. The column `ExporterAddress` carries the type
+# `LowCardinality(IPv6)`, and the address of the exporter is therefore
+# compared as an **IPv6** value and not as a string: a string comparison
+# of an address whose dots are **not** escaped accepts an address whose
+# dots are arbitrary characters.
+#
+# The typed comparison is written with the function `toIPv6`, and the
+# address is therefore given in the **IPv4-mapped** form that the archive
+# really carries: `::ffff:192.168.50.69`. The function `toIPv6` accepts
+# the plain form `192.168.50.69` as well, and it maps it to the very same
+# value, and the qualification therefore compares two **addresses** and
+# not two **spellings**.
+#
+# The comparison is `=`, and it is therefore **exact**: an address that
+# differs in a single bit is a different address, and the row that
+# carries it is refused.
+#
+# --- The enrichment is compared **exactly** --------------------------------------
+#
+# The name of the provenance and the role of the provenance are **two
+# separate** declarations of NetBox, and the qualification proves the two
+# of them **in one row**. The comparison is `=`, and it is therefore
+# **exact**: the role `provenance` is a **substring** of the name
+# `netbox-provenance`, and a comparison that searched the name for the
+# role was therefore **vacuous**.
+#
+# The outlet enriches the **two** ends of the flow, and the qualification
+# accepts the pair on either end: the two alternatives are therefore
+# joined by an `OR` **inside** the parenthesis, and the parenthesis is
+# one term of the `AND` of the predicate.
+#
+
+#
+# The **name** of the exporter is not invented by the qualification. The
+# declaration of the outlet is the authority on the names of the
+# exporters, and the declaration lives on the guest. The qualification
+# reads the declaration and it resolves the name of the exporter whose
+# address is the address of the fixture.
+#
+# The declaration is read here, and not in the file `configure.yml`,
+# because the qualification includes the file `provenance.yml` with
+# `tasks_from`, and `tasks_from` runs the selected file **instead of**
+# the file `main.yml` of the role: the facts that `configure.yml`
+# records therefore never exist in this run.
+#
+# The name is read **before** the query of the rows, because the query
+# carries it: the predicate of the qualification is **one** predicate,
+# and the predicate names the exporter of the fixture.
+- name: Read the declaration of the outlet of the analytics path
+  ansible.builtin.slurp:
+    src: "{{ flow_akvorado_netbox_config_dir }}/outlet.yaml"
+  changed_when: false
+  check_mode: false
+  register: flow_akvorado_netbox_provenance_outlet
+  # The declaration of the outlet carries the Bearer token of the service
+  # identity of NetBox, and the answer of the `slurp` is therefore the
+  # base64 of a secret. The verbose output of Ansible would print it, and
+  # the log of the run is an artefact that outlives the run itself.
+  no_log: true
+  tags: [netbox]
+
+- name: Record the exporters of the declaration of the outlet
+  ansible.builtin.set_fact:
+    # The **static** provider of the declaration. The declaration of
+    # the outlet carries the metadata of the exporters in the static
+    # provider, and the qualification reads the name of the exporter
+    # from it.
+    flow_akvorado_netbox_provenance_exporters: >-
+      {{ ((flow_akvorado_netbox_provenance_outlet.content | b64decode
+           | from_yaml).metadata.providers
+          | selectattr('type', 'equalto', 'static') | first
+          | default({})).get('exporters', {}) }}
+    # The **key** of the exporter of the fixture. The declaration
+    # declares one exporter per /32, and the key is therefore the
+    # address of the exporter with the mask of the laboratory.
+    flow_akvorado_netbox_provenance_exporter_key: >-
+      {{ flow_akvorado_netbox_provenance_source_address ~ '/32' }}
+  changed_when: false
+  check_mode: false
+  no_log: true
+  tags: [netbox]
+
+- name: Record the name of the exporter of the fixture
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_provenance_exporter_name: >-
+      {{ (flow_akvorado_netbox_provenance_exporters
+          | dict2items
+          | selectattr('key', 'equalto',
+                       flow_akvorado_netbox_provenance_exporter_key)
+          | map(attribute='value') | map(attribute='name') | list
+          | first | default('')) }}
+  changed_when: false
+  check_mode: false
+  no_log: true
+  tags: [netbox]
+
+# The declaration has to carry **exactly one** exporter for the address
+# of the fixture. A declaration that carries none leaves the identity of
+# the exporter unknown, and the assertion that follows would then be an
+# assertion about nothing. A declaration that carries more than one is
+# ambiguous, and the qualification would accept one of them at random.
+- name: Assert that the outlet declares the exporter of the fixture
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_outlet is not failed
+      - flow_akvorado_netbox_provenance_exporter_name | trim | length > 0
+    fail_msg: >-
+      The declaration of the outlet of the analytics path declares no
+      exporter for the address
+      {{ flow_akvorado_netbox_provenance_source_address }}, and the
+      qualification cannot establish the identity that the collector is
+      expected to resolve. The declaration of the outlet is the authority
+      on the names of the exporters, and the qualification reads it back
+      from the guest.
+    quiet: true
+  no_log: true
+  tags: [netbox]
+
+# --- The rows are read with a **bounded** polling --------------------------------
+#
+# The ingestion of the analytics path is **asynchronous**: the inlet
+# decodes the datagram, Kafka carries it and the outlet writes it into
+# ClickHouse. The row of the flow of the provenance therefore appears
+# some time after the datagram was sent, and a query that runs
+# immediately after the send observes **no** row. The previous revision
+# ran the query exactly once, and the qualification failed whenever the
+# row had not arrived yet: the failure was a race and not a defect.
+#
+# The polling waits for the row, and it distinguishes the two reasons
+# why the row is absent:
+#
+#   * a **query error** is a defect of the deployment, and it is
+#     reported as such; and
+#
+#   * a **timeout** is a defect of the ingestion, and it is reported as
+#     such.
+#
+# The two are never conflated, and a query that failed is never read as
+# a query that found nothing.
+#
+# The polling **stops at once** when the query **fails**. The revision
+# that preceded this one waited for the return code to be zero **and**
+# for the output to be non-empty, and a query that failed therefore
+# exhausted the whole bound of the polling before the task failed: the
+# failure of the query was never reported as the failure of the query,
+# and the assertions that follow could not distinguish a broken query
+# from a missing row. The polling now retries **only** on a query that
+# **succeeded** and that found **nothing**, and it lets a failed query
+# fail at once.
+#
+# The condition reads the count as a **number**: the query is a
+# `SELECT count()`, and a successful `count()` always answers **one**
+# row, even when the count is **zero**. The condition therefore never
+# measures the **length** of the answer.
+- name: Count the rows that carry the provenance and the identity of the exporter
+  ansible.builtin.command:
+    cmd: >-
+      docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT count() FROM flows
+      WHERE TimeReceived >= toDateTime('{{ flow_akvorado_netbox_provenance_since }}', 'UTC')
+      AND SrcPort = {{ flow_akvorado_netbox_provenance_source_port }}
+      AND DstPort = {{ flow_akvorado_netbox_provenance_destination_port }}
+      AND ExporterAddress = toIPv6('{{ flow_akvorado_netbox_provenance_source_address }}')
+      AND ExporterName = '{{ flow_akvorado_netbox_provenance_exporter_name }}'
+      AND (
+      (
+      SrcNetName = '{{ flow_akvorado_netbox_provenance_name }}'
+      AND SrcNetRole = '{{ flow_akvorado_netbox_provenance_role }}'
+      )
+      OR
+      (
+      DstNetName = '{{ flow_akvorado_netbox_provenance_name }}'
+      AND DstNetRole = '{{ flow_akvorado_netbox_provenance_role }}'
+      )
+      )"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_provenance_rows
+  until: >-
+    (flow_akvorado_netbox_provenance_rows.rc | default(1)) != 0
+    or ((flow_akvorado_netbox_provenance_rows.stdout | default(''))
+        | trim | int) > 0
+  retries: "{{ flow_akvorado_netbox_provenance_poll_retries }}"
+  delay: "{{ flow_akvorado_netbox_provenance_poll_delay }}"
+  tags: [netbox]
+
+# A **query error** is reported apart from a **missing row**. The two
+# failures have different causes and different remedies, and a reader
+# that confuses them reads a broken query as an ingestion that never
+# happened.
+- name: Assert that the query of the rows of the provenance did not fail
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_rows.rc == 0
+    fail_msg: >-
+      The query of the rows of the provenance failed. The failure is a
+      defect of the query and not a missing row, and the two are never
+      conflated. The observed output:
+      {{ flow_akvorado_netbox_provenance_rows.stdout | default('') | trim }}
+      {{ flow_akvorado_netbox_provenance_rows.stderr | default('') | trim }}.
+    quiet: true
+  tags: [netbox]
+
+# The **qualification** of the provenance. The query answered the number
+# of the rows that carry the **whole** of the predicate, and the
+# qualification is therefore the number itself:
+#
+#   exists r: E(r) and I(r)
+#
+# A count of **zero** row is a **missing** row, and the count is read as
+# a **number**: a successful `count()` always answers **one** row, even
+# when the count is zero.
+- name: Assert that the enrichment of the flow of the provenance is NetBox-derived
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_rows.rc == 0
+      - flow_akvorado_netbox_provenance_rows.stdout | trim | int > 0
+    fail_msg: >-
+      The rows of the flow of the provenance carry no enriched attribute,
+      or they carry no identity of the exporter that the collector
+      resolved. The source of NetBox is configured, but the enrichment
+      did not reach the rows. The polling waited for
+      {{ flow_akvorado_netbox_provenance_poll_retries }} attempts, and
+      the row of the flow never appeared.
+
+      The qualification expects **one** row that carries the **whole** of
+      the predicate: the ports of the flow, the address of the exporter
+      that the collector resolved, the name that the static metadata of
+      the outlet attached to that address, and the pair of the name and
+      of the role of the provenance on either end of the flow. The
+      qualification does **not** accept two rows that carry the two
+      halves of the predicate separately: the enrichment and the identity
+      of the exporter belong to the **same** flow.
+    quiet: true
+  tags: [netbox]
+
+# The **diagnostic** of a qualification that failed. The query is
+# **separate** from the qualification, and it is **read-only**: it
+# returns the rows that the archive really carries, and it explains the
+# failure to the operator. It is never a criterion of the qualification.
+- name: Read the rows of the flow of the provenance for the diagnosis
+  ansible.builtin.command:
+    cmd: >-
+      docker exec akvorado-clickhouse-1 clickhouse-client --query
+      "SELECT SrcNetName, SrcNetRole, DstNetName, DstNetRole,
+      ExporterAddress, ExporterName, SrcPort, DstPort
+      FROM flows
+      WHERE TimeReceived >= toDateTime('{{ flow_akvorado_netbox_provenance_since }}', 'UTC')
+      AND SrcPort = {{ flow_akvorado_netbox_provenance_source_port }}
+      LIMIT 20"
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  register: flow_akvorado_netbox_provenance_diagnosis
+  tags: [netbox]
+
+- name: Record the diagnosis of the qualification of the provenance
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_provenance_diagnosis_rows: >-
+      {{ flow_akvorado_netbox_provenance_diagnosis.stdout | default('') | trim }}
+  changed_when: false
+  check_mode: false
+  no_log: true
+  tags: [netbox]
+
+- name: Assert that the static configuration of the outlet does not carry the prefix of the provenance
+  ansible.builtin.assert:
+    that:
+      - flow_akvorado_netbox_provenance_prefix
+        not in flow_akvorado_netbox_internal_networks | dict2items
+           | map(attribute='key') | list
+    fail_msg: >-
+      The static configuration of the outlet carries the prefix
+      {{ flow_akvorado_netbox_provenance_prefix }}, which is the prefix of
+      the provenance of the enrichment. The static definition has the
+      precedence over the remote source, and the enrichment would then be
+      indistinguishable from the static declaration.
+    quiet: true
+  tags: [netbox]
+
+- name: Record the qualified provenance
+  ansible.builtin.set_fact:
+    flow_akvorado_netbox_provenance_qualified:
+      prefix: "{{ flow_akvorado_netbox_provenance_prefix }}"
+      address: "{{ flow_akvorado_netbox_provenance_address }}"
+      name: "{{ flow_akvorado_netbox_provenance_name }}"
+      role: "{{ flow_akvorado_netbox_provenance_role }}"
+      since: "{{ flow_akvorado_netbox_provenance_since }}"
+      run_id: "{{ flow_akvorado_netbox_provenance_run_id }}"
+      source_port: "{{ flow_akvorado_netbox_provenance_source_port }}"
+      destination_port: "{{ flow_akvorado_netbox_provenance_destination_port }}"
+      input_interface: "{{ flow_akvorado_netbox_provenance_input_interface }}"
+      output_interface: "{{ flow_akvorado_netbox_provenance_output_interface }}"
+      sampling_rate: "{{ flow_akvorado_netbox_provenance_sampling_rate }}"
+      # The **count** of the rows that carry the **whole** of the
+      # predicate. The count is the evidence of the qualification, and
+      # it is a **number**: the query is a `SELECT count()`.
+      rows: "{{ flow_akvorado_netbox_provenance_rows.stdout | default('') | trim }}"
+      # The **diagnostic** of the qualification. The rows that the
+      # archive really carries are recorded for the operator, and they
+      # are never a criterion.
+      diagnosis: >-
+        {{ flow_akvorado_netbox_provenance_diagnosis_rows | default('') | trim }}
+      # The **phase** of the discriminator. The ports of the flow are
+      # derived from the identifier of the run and from the name of the
+      # phase, and the phase is therefore part of the evidence.
+      phase: provenance
+  check_mode: false
+  tags: [netbox]

@@ -1,0 +1,292 @@
+#!/bin/sh
+# A fake `docker` for the acceptance of the integration of NetBox.
+#
+# The acceptance runs on a control host that has no daemon of Docker,
+# and the real `docker` would fail on every call. The fake answers the
+# calls that the integration of NetBox makes:
+#
+# * `exec akvorado-clickhouse-1 clickhouse-client --query ...` answers
+#   the rows that the qualification observes, and the rows are the ones
+#   that carry the name and the role of the prefix of the provenance;
+#
+# * `exec akvorado-akvorado-inlet-1 akvorado version` answers the
+#   version of the inlet; and
+#
+# * `stop` and `inspect` answer with success.
+#
+# The fake **records** the calls that it received into the file that the
+# environment names, and the acceptance therefore observes the order of
+# the events: the stop of the container of the web interface and the
+# restoration of the stack.
+#
+# The fake never reads the file of the configuration of the outlet, and
+# it therefore never puts the token of the integration into the output of
+# the acceptance.
+set -e
+
+log="${NETBOX_ACCEPTANCE_DOCKER_LOG:-/dev/null}"
+
+record() {
+    if [ -n "$log" ] && [ "$log" != "/dev/null" ]; then
+        printf '%s\n' "$*" >> "$log" 2>/dev/null || true
+    fi
+}
+
+case "$1" in
+    exec)
+        shift
+        container="$1"
+        shift
+        record "exec $container $*"
+        case "$container" in
+            akvorado-clickhouse-1)
+                # The **archive** of the analytics path. The fake of the
+                # archive is a program of its own, and it **evaluates the
+                # predicate** of the query against the rows that it
+                # simulates.
+                #
+                # The qualification of the provenance evaluates its whole
+                # predicate **inside** the query, and a fake that answered
+                # a constant would accept a qualification that a real
+                # archive would refuse. The fake therefore answers the
+                # **count** of the rows that satisfy the predicate.
+                #
+                # The **causal** proof of the continuity is the count of
+                # the rows of the flow of the outage, and the counterexample
+                # of the continuity is the count of **zero** row: the inlet
+                # stopped receiving, and the archive received no row of the
+                # flow of the outage. The qualification therefore has to
+                # refuse the run.
+                #
+                # The **ambient** count is **informational**: it is the
+                # count of the rows that the archive received after the
+                # moment of the outage, and it is never a criterion of the
+                # qualification.
+                #
+                # The **three** queries of the archive are told apart by
+                # the columns that they read:
+                #
+                #   * the **causal** count reads the **endpoints** of the
+                #     flow, `SrcAddr` and `DstAddr`;
+                #
+                #   * the **ambient** count reads **no** column but the
+                #     moment of the reception; and
+                #
+                #   * the **qualification** of the provenance reads the
+                #     **enrichment** and the **identity of the exporter**.
+                case "$*" in
+                    *"system.columns"*)
+                        # The **schema** of the archive. The fake answers
+                        # the names of the columns that the release of the
+                        # analytics path really carries.
+                        archive="${NETBOX_ACCEPTANCE_CLICKHOUSE:-}"
+                        if [ -z "$archive" ]; then
+                            echo "the fake docker received no NETBOX_ACCEPTANCE_CLICKHOUSE" >&2
+                            exit 1
+                        fi
+                        exec "$archive" --query "$*"
+                        ;;
+                    *"SrcAddr"*)
+                        # The **causal** proof of the continuity. The flow
+                        # of the outage arrived, and the archive therefore
+                        # carries **one** row of it.
+                        #
+                        # The **negative control** of the continuity is an
+                        # archive that carries **no** row of the flow of
+                        # the outage, but that carries a **pre-existing**
+                        # row that carries the **same** pair of ports. The
+                        # revision that preceded this one read the **port
+                        # of the source** alone, and the row of the flow of
+                        # the **provenance** satisfied it: the proof of the
+                        # continuity proved nothing.
+                        #
+                        # The archive of the acceptance therefore answers
+                        # the query of the proof with the **real**
+                        # evaluation of the predicate, and the row that
+                        # it carries is the row of the flow of the
+                        # **provenance**: the ports of the two flows are
+                        # **different**, and the row of the provenance
+                        # therefore does **not** satisfy the predicate.
+                        archive="${NETBOX_ACCEPTANCE_CLICKHOUSE:-}"
+                        if [ -z "$archive" ]; then
+                            echo "the fake docker received no NETBOX_ACCEPTANCE_CLICKHOUSE" >&2
+                            exit 1
+                        fi
+                        exec "$archive" --query "$*"
+                        ;;
+                    *"SrcNetName"*)
+                        # The **qualification** of the provenance. The fake
+                        # evaluates the predicate of the query.
+                        archive="${NETBOX_ACCEPTANCE_CLICKHOUSE:-}"
+                        if [ -z "$archive" ]; then
+                            echo "the fake docker received no NETBOX_ACCEPTANCE_CLICKHOUSE" >&2
+                            exit 1
+                        fi
+                        exec "$archive" --query "$*"
+                        ;;
+                    *"TimeReceived"*)
+                        # The **ambient** count. It is informational, and the
+                        # acceptance declares it.
+                        echo "${NETBOX_ACCEPTANCE_OUTAGE_COUNT:-3}"
+                        exit 0
+                        ;;
+                esac
+                archive="${NETBOX_ACCEPTANCE_CLICKHOUSE:-}"
+                if [ -z "$archive" ]; then
+                    echo "the fake docker received no NETBOX_ACCEPTANCE_CLICKHOUSE" >&2
+                    exit 1
+                fi
+                exec "$archive" --query "$*"
+                ;;
+            akvorado-akvorado-inlet-1)
+                echo "akvorado 3.0.0"
+                exit 0
+                ;;
+            *)
+                echo "the fake docker does not know the container $container" >&2
+                exit 1
+                ;;
+        esac
+        ;;
+    stop)
+        shift
+        record "stop $*"
+        # The **partial failure** of the stop. The daemon of Docker can
+        # stop the container and then answer with an error: the command
+        # fails, and the container is nevertheless stopped. The recovery
+        # has to happen in that case, and the acceptance reproduces it.
+        #
+        # The container is therefore marked as stopped **before** the
+        # error, exactly as the daemon of Docker does it.
+        #
+        # The **total failure** of the stop is the other case: the
+        # command answers with an error and the container **keeps
+        # running**. The qualification then never observed an outage of
+        # NetBox, and it must never report the success of one. The
+        # acceptance reproduces it as well.
+        if [ "${NETBOX_ACCEPTANCE_STOP_FAILS_WITHOUT_STOPPING:-}" = "yes" ]; then
+            echo "the daemon of Docker failed and the container kept running" >&2
+            exit 1
+        fi
+        if [ -n "${NETBOX_ACCEPTANCE_STACK_RUNNING:-}" ]; then
+            rm -f "${NETBOX_ACCEPTANCE_STACK_RUNNING}"
+        fi
+        if [ "${NETBOX_ACCEPTANCE_STOP_FAILS:-}" = "yes" ]; then
+            echo "the daemon of Docker failed after it stopped the container" >&2
+            exit 1
+        fi
+        exit 0
+        ;;
+    inspect)
+        shift
+        record "inspect $*"
+        # The **unreadable state**. The daemon of Docker can answer an
+        # inspection with an error: the container is then **unknown**,
+        # and the qualification observed **nothing**.
+        #
+        # An inspection that failed carries an **empty** output, and the
+        # revision that preceded this one compared the state with
+        # `running`: the empty output was different from `running`, and
+        # the assertion **passed**. The qualification therefore certified
+        # an outage of NetBox that it had never observed.
+        #
+        # The qualification now requires the inspection to have
+        # **succeeded** and the state it read to be a **terminal** one,
+        # and the acceptance reproduces the counterexample.
+        if [ "${NETBOX_ACCEPTANCE_INSPECT_UNREADABLE:-}" = "yes" ]; then
+            echo "the daemon of Docker could not read the state of the container" >&2
+            exit 1
+        fi
+        # The **state** of the container of the web interface of NetBox.
+        #
+        # The state is the state of the **container**, and it is not the
+        # state of the stack: the unit of the stack and the unit of the
+        # analytics path are two units, and a restart of the second one
+        # does not bring the container of the first one back. The
+        # marker of the container is therefore its own, and the `stop`
+        # removes it while the restart of the stack of NetBox creates
+        # it again.
+        #
+        # The **moment of the start** of the container of the outlet is
+        # the **boundary** of the log of the outlet, and the qualification
+        # reads it after the restart. The daemon of Docker answers it in
+        # the format **RFC 3339**, and the fake therefore answers the
+        # same format.
+        case "$*" in
+            *StartedAt*)
+                if [ -n "${NETBOX_ACCEPTANCE_OUTLET_STARTED_AT:-}" ]; then
+                    echo "${NETBOX_ACCEPTANCE_OUTLET_STARTED_AT}"
+                else
+                    echo "2026-11-24T09:15:42.123456789Z"
+                fi
+                exit 0
+                ;;
+        esac
+        if [ -f "${NETBOX_ACCEPTANCE_STACK_RUNNING:-/nonexistent}" ]; then
+            echo "running"
+        else
+            echo "exited"
+        fi
+        exit 0
+        ;;
+    restart)
+        shift
+        record "restart $*"
+        # The **restart of the container** of the outlet. The
+        # qualification of the outage isolates the restart to the
+        # container of the outlet, and the acceptance observes that the
+        # rest of the project of the analytics path was never
+        # interrupted.
+        exit 0
+        ;;
+    ps)
+        record "ps $*"
+        echo "akvorado-akvorado-outlet-1 Up 3 minutes"
+        exit 0
+        ;;
+    logs)
+        record "logs $*"
+        # The log of the outlet has to report the failure of the source
+        # of NetBox, and it has to report the name of the source.
+        #
+        # The **bound** of the log is the moment at which the container
+        # started, and the qualification reads that moment from the
+        # daemon of Docker. The daemon of Docker **filters** the log with
+        # that bound, and a message that was written **before** the bound
+        # is therefore not in the answer.
+        #
+        # The **negative control** of the bound is the log that carries
+        # **only** an **earlier** message: the container writes nothing
+        # after it started, and the qualification therefore has to refuse
+        # the run. The counterexample of the previous revision searched
+        # the whole log with the window of thirty minutes, and the
+        # earlier message satisfied it.
+        #
+        # The fake therefore **filters** the messages with the bound that
+        # the qualification really passed, exactly as the daemon of
+        # Docker does: the earlier message is dropped when the bound is
+        # later than the moment of the message.
+        bound=""
+        previous=""
+        while [ "$#" -gt 0 ]; do
+            if [ "$previous" = "--since" ]; then
+                bound="$1"
+                break
+            fi
+            previous="$1"
+            shift
+        done
+        if [ -n "$bound" ] && [ -n "${NETBOX_ACCEPTANCE_LOG_MESSAGE_AT:-}" ]; then
+            # The message was written **before** the bound, and the
+            # daemon of Docker therefore does not answer it.
+            if [ "${NETBOX_ACCEPTANCE_LOG_MESSAGE_AT}" \< "$bound" ]; then
+                exit 0
+            fi
+        fi
+        echo "remotedatasource netbox: unable to fetch data source"
+        exit 0
+        ;;
+esac
+
+record "$*"
+exit 0

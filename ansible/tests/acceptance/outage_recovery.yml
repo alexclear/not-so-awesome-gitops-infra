@@ -1,0 +1,235 @@
+---
+# The acceptance of the recovery of the qualification of an outage.
+#
+# The play runs the **real** playbook of the qualification, and it does
+# so against a **simulated** guest: the daemon of Docker, the unit of
+# the stack of NetBox and the API of NetBox are replaced by the shims of
+# the acceptance.
+#
+# The control that the acceptance exists for is the **order** of the
+# injection and of the recovery. The qualification used to include the
+# role that stops the container of the web interface, and the fact that
+# records the injection was written **after** the inclusion returned. A
+# failure of the role between the stop and the end of the role therefore
+# never reached the fact, the `always` block read an undefined fact, it
+# skipped the recovery, and the qualification left NetBox stopped.
+#
+# The acceptance injects a **failure** between the stop and the
+# observation, and it observes that the web interface of NetBox is
+# restored anyway.
+#
+# The variables of the play are set by the runner that calls it, so that
+# the same play runs against any sandbox directory.
+- name: Acceptance of the recovery of the qualification of an outage
+  hosts: localhost
+  gather_facts: true
+  connection: local
+  vars:
+    # The unit of the stack of NetBox owns the lifecycle of the project.
+    flow_netbox_stack_unit_name: netbox-stack.service
+    # The identity of the qualification is the identifier of the run of
+    # the preflight, and the acceptance supplies one.
+    flow_netbox_preflight_result:
+      run_id: acceptance-run
+      verified: true
+      hostname: "{{ ansible_facts.hostname }}"
+      machine_id: "{{ ansible_facts.machine_id | default('') }}"
+      data_filesystem_uuid: acceptance-uuid
+    flow_netbox_preflight_live_filesystem_uuid: acceptance-uuid
+    # The **discriminator** of the flow of the **provenance**.
+    #
+    # The qualification of the outage compares the discriminator of the
+    # flow of the outage with the discriminator of the flow of the
+    # provenance, and it refuses a run in which the two of them are the
+    # same. The acceptance therefore supplies the discriminator of the
+    # provenance, and it supplies the one that the role **really**
+    # derives: the derivation is specific to the phase, and the
+    # acceptance reproduces it.
+    flow_akvorado_netbox_provenance_source_port: >-
+      {{ ((flow_netbox_preflight_result.run_id ~ ':provenance')
+          | hash('md5') | int(base=16) % 49152) + 1024 }}
+    flow_akvorado_netbox_provenance_destination_port: >-
+      {{ ((flow_netbox_preflight_result.run_id ~ ':provenance')
+          | hash('sha1') | int(base=16) % 49152) + 1024 }}
+    # The **bound of the polling** of the rows. The acceptance runs the
+    # qualification against a simulated guest, and the counterexamples
+    # never produce a row: the bound of the polling is therefore
+    # **short** in the acceptance, and the qualification therefore
+    # refuses the run quickly. The bound of the **deployment** is
+    # declared by the role.
+    flow_akvorado_netbox_provenance_poll_retries: 2
+    flow_akvorado_netbox_provenance_poll_delay: 1
+  tasks:
+    # --- The injection --------------------------------------------------------------
+    #
+    # The injection is a task of its own, at the **top level** of the
+    # play, and the fact that records it is written **immediately** after
+    # the stop. The acceptance copies the real playbook here, and it
+    # proves that the order is the one that the contract demands.
+    - name: Inject the outage of NetBox and observe the pipeline
+      block:
+        # The **armament** of the recovery comes **before** the stop.
+        #
+        # The stop of the container can fail **after** it stopped the
+        # container, and the recovery therefore has to be armed before
+        # the attempt and not after it.
+        - name: Arm the recovery of the web interface of NetBox
+          ansible.builtin.set_fact:
+            flow_akvorado_netbox_outage_armed: true
+          changed_when: false
+          tags: [netbox]
+
+        - name: Stop the web interface of NetBox
+          ansible.builtin.command:
+            cmd: docker stop {{ flow_netbox_stack_container_netbox }}
+          changed_when: true
+          failed_when: false
+          register: flow_akvorado_netbox_outage_stop
+          tags: [netbox]
+
+        # The **state of the container** is read **immediately** after the
+        # stop, and the outage is only an outage when the container
+        # really stopped.
+        - name: Read the state of the container of the web interface after the stop
+          ansible.builtin.command:
+            cmd: docker inspect --format '{{ '{{' }}.State.Status{{ '}}' }}'
+              {{ flow_netbox_stack_container_netbox }}
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          register: flow_akvorado_netbox_state_after_stop
+          tags: [netbox]
+
+        # The fact is written **immediately** after the state was read.
+        - name: Record that the outage of NetBox was injected
+          ansible.builtin.set_fact:
+            flow_akvorado_netbox_outage_injected: true
+            flow_akvorado_netbox_outage_observed: >-
+              {{ (flow_akvorado_netbox_state_after_stop.rc | default(1)) == 0
+                 and (flow_akvorado_netbox_state_after_stop.stdout | default('')
+                      | trim) in ['exited', 'dead'] }}
+          changed_when: false
+          tags: [netbox]
+
+        # The outage is **asserted** before the observation: the
+        # qualification must never report a success for a run in which
+        # NetBox never stopped.
+        #
+        # The assertion is **strict**: the inspection must have succeeded
+        # and the state it read must be a **terminal** one. An inspection
+        # that failed observed nothing, and an observation that observed
+        # nothing certifies nothing.
+        - name: Assert that the web interface of NetBox really stopped
+          ansible.builtin.assert:
+            that:
+              - flow_akvorado_netbox_state_after_stop.rc == 0
+              - flow_akvorado_netbox_state_after_stop.stdout | default('') | trim
+                in ['exited', 'dead']
+            fail_msg: >-
+              The stop of the web interface of NetBox did not establish a
+              completed stop, and the qualification therefore never observed an
+              outage of NetBox. The inspection of the container answered with
+              the status {{ flow_akvorado_netbox_state_after_stop.rc | default('?') }}
+              and reported the state
+              {{ flow_akvorado_netbox_state_after_stop.stdout | default('absent') | trim }}.
+              A qualification of the tolerance of an outage must observe a
+              real outage.
+            quiet: true
+          tags: [netbox]
+
+        # --- The observation of the degradation ---------------------------------------
+        #
+        # The acceptance **fails** here, on purpose: the failure has to
+        # happen between the stop and the end of the observation, and the
+        # recovery has to survive it. The defect of the previous revision
+        # left the web interface of NetBox stopped after exactly this
+        # failure.
+        - name: Fail the observation of the degradation on purpose
+          ansible.builtin.fail:
+            msg: the acceptance interrupts the qualification on purpose
+          when: acceptance_fail_the_observation | default(false) | bool
+
+        - name: Observe the pipeline while NetBox is stopped
+          ansible.builtin.include_role:
+            name: flow_akvorado_netbox
+            tasks_from: outage.yml
+          when: not acceptance_fail_the_observation | default(false) | bool
+      always:
+        # The **state of the container** is read **first**. The recovery is
+        # due when the outage was **armed** and the container is **not
+        # running**: a stop that failed **after** it stopped the container
+        # therefore still restores the web interface of NetBox.
+        - name: Read the state of the container of the web interface before the recovery
+          ansible.builtin.command:
+            cmd: docker inspect --format '{{ '{{' }}.State.Status{{ '}}' }}'
+              {{ flow_netbox_stack_container_netbox }}
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          register: flow_akvorado_netbox_state_before_recovery
+          tags: [netbox]
+
+        # The recovery is due when the outage was **armed** and the
+        # container is **not running**.
+        - name: Restore the web interface of NetBox whatever happened
+          ansible.builtin.systemd:
+            name: "{{ flow_netbox_stack_unit_name }}"
+            state: restarted
+          when: >-
+            flow_akvorado_netbox_outage_armed | default(false) | bool
+            and flow_akvorado_netbox_state_before_recovery.stdout
+              | default('') | trim != 'running'
+          tags: [netbox]
+
+        # The recovery is **observed** and not assumed. The observation
+        # runs **whatever happened**: a container that runs must not skip
+        # the observation of the API and the final assertion.
+        - name: Wait for the web interface of NetBox to answer again
+          ansible.builtin.uri:
+            url: "{{ flow_akvorado_netbox_loopback_url }}/api/ipam/prefixes/?limit=1"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ flow_netbox_security_integration_token }}"
+              Accept: "application/json"
+            status_code: 200
+          register: flow_akvorado_netbox_recovery
+          no_log: true
+          retries: 60
+          delay: 5
+          until: flow_akvorado_netbox_recovery.status | default(0) == 200
+          when: flow_akvorado_netbox_outage_armed | default(false) | bool
+          tags: [netbox]
+
+        # The **state of the container** is read as well: an application that
+        # answers does not prove that the container of the web interface is
+        # the one that the unit of the stack owns.
+        - name: Read the state of the container of the web interface of NetBox
+          ansible.builtin.command:
+            cmd: docker inspect --format '{{ '{{' }}.State.Status{{ '}}' }}'
+              {{ flow_netbox_stack_container_netbox }}
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          register: flow_akvorado_netbox_container_state
+          when: flow_akvorado_netbox_outage_armed | default(false) | bool
+          tags: [netbox]
+
+        # The recovery is a **contract**, and the contract is proved: the web
+        # interface of NetBox answers again and its container runs.
+        - name: Assert that the web interface of NetBox is restored
+          ansible.builtin.assert:
+            that:
+              - flow_akvorado_netbox_recovery.status | default(0) == 200
+              - flow_akvorado_netbox_container_state.stdout | default('') | trim == 'running'
+            fail_msg: >-
+              The outage of NetBox was injected and the recovery did not restore
+              the web interface of NetBox. The API answered
+              {{ flow_akvorado_netbox_recovery.status | default('absent') }} and
+              the container of the web interface is
+              {{ flow_akvorado_netbox_container_state.stdout | default('absent') | trim }}.
+              The qualification of the tolerance of an outage must never leave
+              NetBox stopped.
+            quiet: true
+          no_log: true
+          when: flow_akvorado_netbox_outage_armed | default(false) | bool
+          tags: [netbox]

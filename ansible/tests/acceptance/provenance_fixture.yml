@@ -1,0 +1,73 @@
+---
+# The acceptance of the file of the provenance of the enrichment.
+#
+# The play runs the **real** file `provenance.yml` of the role of the
+# integration, and it does so against a **simulated** guest: the API of
+# NetBox, the listener of the inlet and the archive of ClickHouse are
+# replaced by the shims of the acceptance.
+#
+# The control that the acceptance exists for is the **scope of the path
+# of the datagram**. The file used to declare the path in the `vars` of
+# the task that writes the datagram, and the `vars` of a task have the
+# scope of that task alone: the task that sent the datagram therefore
+# read an undefined path, and the task that removed the file removed
+# nothing. The acceptance observes the **arguments** that the executor
+# really received, and it therefore sees the defect.
+#
+# The variables of the play are set by the runner that calls it, so that
+# the same play runs against any sandbox directory.
+- name: Acceptance of the file of the provenance of the enrichment
+  hosts: localhost
+  gather_facts: true
+  connection: local
+  tasks:
+    # The **preflight** of the current run is required by the file of the
+    # provenance, and the acceptance satisfies it with the facts of the
+    # host that runs it: the gate compares the recorded result with the
+    # facts of the current run, and a result that carries anything else
+    # is refused.
+    #
+    # The identifier of the machine is read with the **same** expression
+    # that the gate uses, so that the two sides of the comparison are
+    # never in disagreement because of the platform of the control host.
+    #
+    # The identifier of the data filesystem is read with the **same**
+    # expression that the gate uses, and the two sides of that
+    # comparison are therefore equal as well. The two facts are written
+    # by **two** tasks: the module evaluates every value of a task
+    # before it writes any of them, and a value that reads the fact of
+    # the same task would therefore be read before the fact exists.
+    - name: Record the identifier of the data filesystem
+      ansible.builtin.set_fact:
+        flow_netbox_preflight_live_filesystem_uuid: acceptance-uuid
+
+    - name: Satisfy the gate of the preflight
+      ansible.builtin.set_fact:
+        flow_netbox_preflight_result:
+          run_id: acceptance-run
+          verified: true
+          hostname: "{{ ansible_facts.hostname }}"
+          machine_id: "{{ ansible_facts.machine_id | default('') }}"
+          data_filesystem_uuid: >-
+            {{ flow_netbox_preflight_live_filesystem_uuid | default('') }}
+
+    # The **bound of the polling** of the rows. The acceptance runs the
+    # qualification against a simulated guest, and the counterexamples
+    # never produce a row: the bound of the polling is therefore
+    # **short** in the acceptance, and the qualification therefore
+    # refuses the run quickly. The bound of the **deployment** is
+    # declared by the role.
+    - name: Shorten the bound of the polling of the rows
+      ansible.builtin.set_fact:
+        flow_akvorado_netbox_provenance_poll_retries: 2
+        flow_akvorado_netbox_provenance_poll_delay: 1
+
+    # The **real** file of the role of the integration. The file is
+    # included with `include_role` and with `tasks_from`, exactly as the
+    # playbook of the qualification includes it: the file uses the
+    # variable `role_path`, and that variable exists only when the file
+    # runs as a task of a role.
+    - name: Run the real file of the provenance
+      ansible.builtin.include_role:
+        name: flow_akvorado_netbox
+        tasks_from: provenance.yml

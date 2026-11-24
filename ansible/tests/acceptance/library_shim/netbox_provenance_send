@@ -1,0 +1,29 @@
+#!/bin/sh
+# The **real** sender of the datagram of the provenance.
+#
+# The acceptance of the file of the provenance runs the **real** file of
+# the role, and the file calls the program that puts the datagram on the
+# wire. The acceptance therefore has to call the **real** program: a
+# fake that only checks the existence of the file would prove the
+# **scope of the path** and nothing else, and it would never prove that
+# the bytes of the datagram really travel to the listener.
+#
+# The shim therefore **delegates** to the program of the deployment. The
+# program is installed on the guest and the acceptance runs on the
+# control host, and the shim therefore finds the program in the
+# repository and it runs it.
+set -e
+
+program="${NETBOX_ACCEPTANCE_PROVENANCE_SEND:-}"
+
+if [ -z "$program" ]; then
+    echo "the shim of the sender received no NETBOX_ACCEPTANCE_PROVENANCE_SEND" >&2
+    exit 1
+fi
+
+if [ ! -x "$program" ]; then
+    echo "the shim of the sender cannot execute $program" >&2
+    exit 1
+fi
+
+exec "$program" "$@"

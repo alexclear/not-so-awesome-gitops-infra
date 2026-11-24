@@ -682,6 +682,75 @@
   no_log: true
   tags: [netbox]
 
+# --- The prefix of the provenance --------------------------------------------------
+#
+# The prefix of the provenance exists **only** in NetBox. The static
+# configuration of the outlet of Akvorado does not carry it, and it is
+# therefore the only object whose name and whose role can only come from
+# the remote source of the networks. The qualification of the integration
+# observes the rows of ClickHouse that carry that name, and it therefore
+# proves that the enrichment really came from NetBox.
+#
+# The prefix is a **documentation** range of the laboratory: it is
+# declared, it is never routed, and it is the evidence of the provenance
+# of the enrichment.
+- name: Create the role of the prefix of the provenance
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/roles/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      name: "{{ flow_netbox_inventory_provenance_role.name }}"
+      slug: "{{ flow_netbox_inventory_provenance_role.slug }}"
+      description: "{{ flow_netbox_inventory_provenance_role.description }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_provenance_role_created
+  when: not (flow_netbox_inventory_provenance_role_present | bool)
+  no_log: true
+  tags: [netbox]
+
+- name: Read the identifier of the role of the prefix of the provenance
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/roles/?slug={{ flow_netbox_inventory_provenance_role.slug }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    status_code: 200  # noqa literal-compare
+  register: flow_netbox_inventory_provenance_role_identifier
+  no_log: true
+  tags: [netbox]
+
+- name: Record the identifier of the role of the prefix of the provenance
+  ansible.builtin.set_fact:
+    flow_netbox_inventory_provenance_role_id: >-
+      {{ flow_netbox_inventory_provenance_role_identifier.json.results
+         | first | default({}) | json_query('id') | default(0) }}
+  no_log: true
+  tags: [netbox]
+
+- name: Create the prefix of the provenance
+  ansible.builtin.uri:
+    url: "{{ flow_netbox_inventory_base_url }}/api/ipam/prefixes/"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ flow_netbox_security_admin_api_token }}"
+      Accept: "application/json"
+    body_format: json
+    body:
+      prefix: "{{ flow_netbox_inventory_provenance_prefix.prefix }}"
+      description: "{{ flow_netbox_inventory_provenance_prefix.description }}"
+      status: "{{ flow_netbox_inventory_provenance_prefix.status }}"
+      role: "{{ flow_netbox_inventory_provenance_role_id }}"
+    status_code: 201  # noqa literal-compare
+  register: flow_netbox_inventory_provenance_prefix_created
+  when: not (flow_netbox_inventory_provenance_prefix_present | bool)
+  no_log: true
+  tags: [netbox]
+
 # --- The management prefix ------------------------------------------------------
 - name: Create the management prefix
   ansible.builtin.uri:

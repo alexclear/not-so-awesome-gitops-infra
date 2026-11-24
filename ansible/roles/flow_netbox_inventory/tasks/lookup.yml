@@ -211,6 +211,18 @@
       {{ flow_netbox_inventory_prefixes_answer.json.results | default([])
          | selectattr('prefix', 'equalto', flow_netbox_inventory_management_prefix.prefix)
          | list | length > 0 }}
+    # The presence of the role and of the prefix of the **provenance**.
+    # The prefix of the provenance exists only in NetBox, and it is the
+    # evidence that the enrichment of the analytics path really came
+    # from the remote source.
+    flow_netbox_inventory_provenance_role_present: >-
+      {{ flow_netbox_inventory_roles_answer.json.results | default([])
+         | selectattr('slug', 'equalto', flow_netbox_inventory_provenance_role.slug)
+         | list | length > 0 }}
+    flow_netbox_inventory_provenance_prefix_present: >-
+      {{ flow_netbox_inventory_prefixes_answer.json.results | default([])
+         | selectattr('prefix', 'equalto', flow_netbox_inventory_provenance_prefix.prefix)
+         | list | length > 0 }}
     flow_netbox_inventory_existing_machines: >-
       {{ flow_netbox_inventory_machines_answer.json.results | default([])
          | map(attribute='name') | list }}

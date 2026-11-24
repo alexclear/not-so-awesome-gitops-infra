@@ -1,0 +1,34 @@
+#!/bin/sh
+# The **real** generator of the datagram of the provenance.
+#
+# The acceptance of the file of the provenance runs the **real** file of
+# the role, and the file calls the program that emits the datagram. The
+# acceptance therefore has to call the **real** program: a fake that
+# writes a marker would prove the **scope of the path** and nothing
+# else, and it would never prove that the bytes that the role puts on
+# the wire are a datagram that a collector can read.
+#
+# The shim therefore **delegates** to the program of the deployment and
+# it adds the one thing that the control host lacks: the program of the
+# deployment is installed on the guest, and the acceptance runs on the
+# control host. The shim therefore finds the program in the repository
+# and it runs it.
+#
+# The path of the program is read from the environment that the runner
+# sets, and the acceptance therefore runs against any sandbox
+# directory.
+set -e
+
+program="${NETBOX_ACCEPTANCE_PROVENANCE_FLOW:-}"
+
+if [ -z "$program" ]; then
+    echo "the shim of the generator received no NETBOX_ACCEPTANCE_PROVENANCE_FLOW" >&2
+    exit 1
+fi
+
+if [ ! -x "$program" ]; then
+    echo "the shim of the generator cannot execute $program" >&2
+    exit 1
+fi
+
+exec "$program" "$@"

@@ -17,7 +17,7 @@ Type=oneshot
 User=root
 Group=root
 WorkingDirectory={{ flow_netbox_backup_data_root }}
-ExecStart={{ flow_netbox_backup_program }} --container {{ flow_netbox_backup_container_postgres }} --staging {{ flow_netbox_backup_staging_directory }} --backup {{ flow_netbox_backup_directory }} --keep {{ flow_netbox_backup_retention_count }} --manifest {{ flow_netbox_backup_manifest }} --secret-reference {{ flow_netbox_backup_secret_reference }}
+ExecStart={{ flow_netbox_backup_program }} --container {{ flow_netbox_backup_container_postgres }} --staging {{ flow_netbox_backup_staging_directory }} --backup {{ flow_netbox_backup_directory }} --keep {{ flow_netbox_backup_retention_count }} --manifest {{ flow_netbox_backup_manifest }} --secret-reference {{ flow_netbox_backup_secret_reference }} --media {{ flow_netbox_backup_media_directory }}
 TimeoutStartSec=1800
 # The backup is a deliberate operation. A failure of the backup is
 # visible in the journal and in the state of the unit.
