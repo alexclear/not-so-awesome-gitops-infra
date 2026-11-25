@@ -5,7 +5,7 @@
 ## only the external commands, the clock, the transport and the host
 ## observations, and it exercises the very same procedures.
 
-import std/[json, os, strutils, options, sequtils, times]
+import std/[json, os, strutils, options, times]
 import ./model
 import ./util
 import ./exec
@@ -95,26 +95,6 @@ proc parseEngineUnitState*(text: string): EngineUnitState =
   of "inactive", "dead": engInactive
   of "failed": engFailed
   else: engUnknown
-
-proc residencyFlag(node: JsonNode, name: string): (bool, bool) =
-  ## The residency of one component, as the engine reports it. The answer
-  ## is a pair: whether the component was reported at all, and whether it
-  ## was reported as resident.
-  if node == nil or node.kind != JObject:
-    return (false, false)
-  if not node.hasKey(name):
-    return (false, false)
-  let child = node[name]
-  if child.kind == JBool:
-    return (true, child.getBool)
-  if child.kind == JObject:
-    if child.hasKey("resident"):
-      let flag = child["resident"]
-      if flag.kind == JBool:
-        return (true, flag.getBool)
-    if child.hasKey("resident_experts") or child.hasKey("mode"):
-      return (true, false)
-  (true, false)
 
 proc residencyOf(node: JsonNode, name: string): (bool, bool) =
   ## The residency of one component inside one container node. The answer

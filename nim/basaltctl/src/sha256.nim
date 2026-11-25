@@ -5,7 +5,7 @@
 ## algorithm, so that the verification needs no third-party dependency and
 ## no external binary on the inference host.
 
-import std/[os, strutils]
+import std/strutils
 
 const
   Sha256K: array[64, uint32] = [

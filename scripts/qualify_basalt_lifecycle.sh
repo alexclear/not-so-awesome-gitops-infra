@@ -35,13 +35,22 @@ if [ "$KERNEL" != "Linux" ]; then
 fi
 
 # --- the build --------------------------------------------------------------
+#
+# The build happens in a **fixed** directory, so that the digest of the
+# executable does not depend on where the sources happened to be unpacked:
+# the qualified artefact is the one of this exact tree, this exact
+# compiler and this exact path.
+BUILD_TREE=/tmp/basaltctl-qualification
+rm -rf "$BUILD_TREE"
+mkdir -p "$BUILD_TREE"
+cp -R "$SOURCE" "$BUILD_TREE/src"
 BUILD_LOG=$RAW/build.log
-if ! sh "$SOURCE/build.sh" >"$BUILD_LOG" 2>&1; then
+if ! sh "$BUILD_TREE/src/build.sh" >"$BUILD_LOG" 2>&1; then
   echo "the build failed; see $BUILD_LOG" >&2
   exit 1
 fi
-COMPILER=$(head -1 "$BUILD_LOG" | sed 's/^build.sh: //')
-EXECUTABLE=$SOURCE/build/basaltctl
+COMPILER=$(grep -m1 "Nim Compiler Version" "$BUILD_LOG" | sed 's/^[0-9]*: //')
+EXECUTABLE=$BUILD_TREE/src/build/basaltctl
 DIGEST=$(sha256sum "$EXECUTABLE" | cut -d' ' -f1)
 ELF=$(file -b "$EXECUTABLE")
 DEPENDENCIES=$(ldd "$EXECUTABLE" | sed 's/^\s*//' | grep -v '^/' | tr '\n' ';' | sed 's/;$//')
@@ -49,7 +58,7 @@ DEPENDENCIES=$(ldd "$EXECUTABLE" | sed 's/^\s*//' | grep -v '^/' | tr '\n' ';' |
 # --- the behavioural fixture ------------------------------------------------
 BEHAVIOUR_LOG=$RAW/behaviour.log
 set +e
-"$SOURCE/build/test_lifecycle" >"$BEHAVIOUR_LOG" 2>&1
+"$BUILD_TREE/src/build/test_lifecycle" >"$BEHAVIOUR_LOG" 2>&1
 BEHAVIOUR_RC=$?
 set -e
 PASSED=$(grep -c "\[OK\]" "$BEHAVIOUR_LOG" || true)

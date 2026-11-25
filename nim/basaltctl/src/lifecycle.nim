@@ -5,7 +5,7 @@
 ## controller share one recovery path, and the reconciliation never resumes
 ## a forward activation.
 
-import std/[json, strutils, os]
+import std/[json, strutils]
 import ./model
 import ./store
 import ./backend

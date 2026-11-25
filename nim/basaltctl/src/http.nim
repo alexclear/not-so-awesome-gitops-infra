@@ -5,8 +5,7 @@
 ## of HTTP/1.1 to make one request, with a deadline and without any
 ## asynchronous framework.
 
-import std/[net, strutils, options]
-import ./util
+import std/[net, strutils]
 
 type
   HttpResponse* = object

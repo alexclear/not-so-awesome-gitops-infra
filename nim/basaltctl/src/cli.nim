@@ -8,8 +8,6 @@ import std/[json, os, strutils]
 import ./model
 import ./backend
 import ./lifecycle
-import ./store
-import ./util
 
 const
   DefaultConfigPath = "/opt/basalt/basaltctl.json"

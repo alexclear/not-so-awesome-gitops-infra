@@ -5,7 +5,7 @@
 ## are substituted: the synthetic host keeps its own exclusive resource
 ## ledger, and every scenario asserts the observable transitions.
 
-import std/[unittest, os, strutils, json, posix, times, sequtils]
+import std/[unittest, os, strutils, posix, sequtils]
 import ../src/model
 import ../src/lifecycle
 import ../src/store

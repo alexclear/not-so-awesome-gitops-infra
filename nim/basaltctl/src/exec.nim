@@ -4,7 +4,7 @@
 ## program is given an explicit argument vector, and the execution is
 ## bounded by a deadline and by a capture limit.
 
-import std/[os, posix, strutils]
+import std/posix
 import ./util
 
 const

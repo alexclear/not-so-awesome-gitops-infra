@@ -6,7 +6,7 @@
 ## synchronised with its directory, and it survives the death of the
 ## process that wrote it.
 
-import std/[json, os, posix, strutils]
+import std/[json, os, posix]
 import ./model
 import ./util
 

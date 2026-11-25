@@ -4,7 +4,7 @@
 ## between a known absence and an unknown state is part of the type, not a
 ## convention: an unknown state never authorises a mutation.
 
-import std/[json, strutils, options, sequtils]
+import std/[json, strutils]
 import ./util
 
 type
