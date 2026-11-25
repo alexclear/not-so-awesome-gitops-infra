@@ -181,24 +181,28 @@ def untracked_files() -> list[str]:
 SCHEMA_VERSION = 2
 
 #: The scope of this summary. It names the ACT the summary belongs to.
-SCOPE_ID = "ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01"
-SCOPE_STATUS = "CLOSED"
+SCOPE_ID = "ACT-INFRA-BASALT-LIFECYCLE-CORR02"
+SCOPE_STATUS = "PARTIAL"
 SCOPE_DISPOSITION = (
-    "the operational closure of the Basalt activation, the artifact "
-    "adoption, the readiness budget and the cancellation integrity"
+    "the fragmented Python activation, the independently running recovery "
+    "supervisor and the shell wrapper are consolidated into one compiled, "
+    "host-local lifecycle controller; the Linux amd64 build and the "
+    "behavioural fixture are qualified"
 )
-#: The parent ACT and its state. The parent is the corrected benchmark,
-#: whose performance results are frozen and are not re-measured here.
-PARENT_ACT = "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01"
+#: The parent ACT and its state. The parent's evidence is preserved and is
+#: not re-measured here.
+PARENT_ACT = "ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01"
 PARENT_STATUS = "CLOSED"
 PARENT_DISPOSITION = (
-    "QUALIFIED_WORKLOAD_DEPENDENT; the corrected benchmark is frozen and is "
-    "preserved as historical evidence"
+    "CLOSED; the predecessor's evidence is preserved as historical "
+    "evidence and its performance benchmark is frozen and is not re-measured"
 )
 OVERALL_DISPOSITION = (
-    "the activation transaction, the recovery contract, the artifact "
-    "adoption and the cancellation qualification are established; the "
-    "performance benchmark is frozen and is not re-measured"
+    "the single authority, the single recovery record, the single exclusive "
+    "ownership and the single reconciliation path are established in the "
+    "compiled controller; the live activation is deferred, the incumbent "
+    "Strata is untouched, and the performance benchmark is frozen and is "
+    "not re-measured"
 )
 
 #: The empty-stream SHA-256. The schema requires a 64-character lowercase

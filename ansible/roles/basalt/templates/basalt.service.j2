@@ -3,6 +3,12 @@ Description=Basalt inference engine ({{ basalt_model_alias }})
 Documentation=https://github.com/jesdga95/basalt
 After=network-online.target nvidia-persistenced.service
 Wants=network-online.target
+# The engine's unit does **not** restart itself. A restart would resume a
+# forward activation that nobody witnessed, and the incumbent would still
+# be down. The failure of the unit is a reconciliation instead: the
+# service manager starts `basalt-reconcile`, and the controller restores
+# the incumbent through the authoritative recovery path.
+OnFailure={{ basalt_reconcile_unit_name }}.service
 
 [Service]
 Type=simple
@@ -24,7 +30,9 @@ Environment=BASALT_ENGINE_READY_S={{ basalt_engine_ready_s }}
 # address-space limit is imposed.
 LimitMEMLOCK=infinity
 ExecStart={{ basalt_release_dir }}/bin/basalt serve --config {{ basalt_config_file }} --api-key-file {{ basalt_api_key_file }}
-Restart=on-failure
+# The engine's unit never restarts itself: the failure of the engine is
+# reconciled, and the reconciliation restores the incumbent.
+Restart=no
 RestartSec=20
 TimeoutStartSec=3600
 TimeoutStopSec=120

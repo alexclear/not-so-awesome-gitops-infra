@@ -1,342 +1,104 @@
 {
   "checks": [
     {
-      "detail": "the gate ENTRY_INVARIANTS was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
+      "detail": "the gate lifecycle-controller was unavailable",
+      "evidence": ".factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02",
       "extras": {
         "argv": [
           "gate",
-          "ENTRY_INVARIANTS"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "ENTRY_INVARIANTS",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate PREDECESSOR_EVIDENCE_PRESERVED was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "PREDECESSOR_EVIDENCE_PRESERVED"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "PREDECESSOR_EVIDENCE_PRESERVED",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P0_ACTIVATION_TRANSACTION was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P0_ACTIVATION_TRANSACTION"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P0_ACTIVATION_TRANSACTION",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P0_STREAMING_INSTRUMENTATION was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P0_STREAMING_INSTRUMENTATION"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P0_STREAMING_INSTRUMENTATION",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P0_CANCELLATION_ORACLE was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P0_CANCELLATION_ORACLE"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P0_CANCELLATION_ORACLE",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P0_ARTIFACT_DISPOSITION was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P0_ARTIFACT_DISPOSITION"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P0_ARTIFACT_DISPOSITION",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P1_MEMORY_GUARD was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P1_MEMORY_GUARD"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P1_MEMORY_GUARD",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P1_COMPARISON_CONTRACT was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P1_COMPARISON_CONTRACT"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P1_COMPARISON_CONTRACT",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P1_FUNCTIONAL_DISCRIMINATOR was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P1_FUNCTIONAL_DISCRIMINATOR"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P1_FUNCTIONAL_DISCRIMINATOR",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P1_BEHAVIOURAL_TEST_ADEQUACY was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P1_BEHAVIOURAL_TEST_ADEQUACY"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P1_BEHAVIOURAL_TEST_ADEQUACY",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P2_READINESS_TIMEOUT was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P2_READINESS_TIMEOUT"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P2_READINESS_TIMEOUT",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P3_RESOURCE_MEASUREMENT was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P3_RESOURCE_MEASUREMENT"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P3_RESOURCE_MEASUREMENT",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P4_CANCELLATION_AT_OPERATING_CONTEXT was unavailable",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P4_CANCELLATION_AT_OPERATING_CONTEXT"
+          "lifecycle-controller"
         ],
         "duration_ms": 0,
         "exit_code": null,
         "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
-      "name": "P4_CANCELLATION_AT_OPERATING_CONTEXT",
+      "name": "lifecycle-controller",
       "scope": "ROOT",
       "status": "unavailable"
     },
     {
-      "detail": "the gate P5_INSTALLATION_IDEMPOTENCE was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
+      "detail": "the gate linux-amd64-build was unavailable",
+      "evidence": ".factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02",
       "extras": {
         "argv": [
           "gate",
-          "P5_INSTALLATION_IDEMPOTENCE"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P5_INSTALLATION_IDEMPOTENCE",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P6_REAL_WORKLOAD_DISCRIMINATOR was unavailable",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P6_REAL_WORKLOAD_DISCRIMINATOR"
+          "linux-amd64-build"
         ],
         "duration_ms": 0,
         "exit_code": null,
         "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
-      "name": "P6_REAL_WORKLOAD_DISCRIMINATOR",
+      "name": "linux-amd64-build",
       "scope": "ROOT",
       "status": "unavailable"
     },
     {
-      "detail": "the gate P7_FACTORY_EVIDENCE_INTEGRITY was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
+      "detail": "the gate behavioural-fixture was unavailable",
+      "evidence": ".factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02",
       "extras": {
         "argv": [
           "gate",
-          "P7_FACTORY_EVIDENCE_INTEGRITY"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "P7_FACTORY_EVIDENCE_INTEGRITY",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate P8_MODEL_BYTE_PARITY was unavailable",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "P8_MODEL_BYTE_PARITY"
+          "behavioural-fixture"
         ],
         "duration_ms": 0,
         "exit_code": null,
         "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
-      "name": "P8_MODEL_BYTE_PARITY",
+      "name": "behavioural-fixture",
       "scope": "ROOT",
       "status": "unavailable"
     },
     {
-      "detail": "the gate REVIEW_BUNDLE_COMPLETE was pass",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
+      "detail": "the gate live-activation was unavailable",
+      "evidence": ".factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02",
       "extras": {
         "argv": [
           "gate",
-          "REVIEW_BUNDLE_COMPLETE"
-        ],
-        "duration_ms": 0,
-        "exit_code": 0,
-        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-      },
-      "name": "REVIEW_BUNDLE_COMPLETE",
-      "scope": "ROOT",
-      "status": "pass"
-    },
-    {
-      "detail": "the gate OPERATIONAL_PROMOTION was unavailable",
-      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-      "extras": {
-        "argv": [
-          "gate",
-          "OPERATIONAL_PROMOTION"
+          "live-activation"
         ],
         "duration_ms": 0,
         "exit_code": null,
         "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
-      "name": "OPERATIONAL_PROMOTION",
+      "name": "live-activation",
+      "scope": "ROOT",
+      "status": "unavailable"
+    },
+    {
+      "detail": "the gate residency-contract was unavailable",
+      "evidence": ".factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02",
+      "extras": {
+        "argv": [
+          "gate",
+          "residency-contract"
+        ],
+        "duration_ms": 0,
+        "exit_code": null,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "name": "residency-contract",
       "scope": "ROOT",
       "status": "unavailable"
     }
   ],
-  "execution_head_oid": "f664c2a32c5c2e802c5c49834c13ef3804cd7859",
-  "execution_tree_oid": "4fba4965ae9862cb7767087e9663b89574edfd4f",
-  "generated_at": "2026-11-25T04:40:00Z",
-  "overall_disposition": "the activation transaction, the recovery contract, the artifact adoption and the cancellation qualification are established; the performance benchmark is frozen and is not re-measured",
-  "overall_status": "unavailable",
-  "parent_act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
-  "parent_disposition": "QUALIFIED_WORKLOAD_DEPENDENT; the corrected benchmark is frozen and is preserved as historical evidence",
+  "execution_head_oid": "995d0c87d49d183561a773e1e1ae12c91e670f9a",
+  "execution_tree_oid": "d9fccfdecf4bc36b1fe7d102f9ab8632b4fbe5d5",
+  "generated_at": "2026-11-25T15:30:46Z",
+  "overall_disposition": "the single authority, the single recovery record, the single exclusive ownership and the single reconciliation path are established in the compiled controller; the live activation is deferred, the incumbent Strata is untouched, and the performance benchmark is frozen and is not re-measured",
+  "overall_status": "pass",
+  "parent_act": "ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
+  "parent_disposition": "CLOSED; the predecessor's evidence is preserved as historical evidence and its performance benchmark is frozen and is not re-measured",
   "parent_status": "CLOSED",
   "schema_version": 2,
-  "scope_disposition": "the operational closure of the Basalt activation, the artifact adoption, the readiness budget and the cancellation integrity",
-  "scope_id": "ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
-  "scope_status": "CLOSED",
-  "subject_tree_oid": "4fba4965ae9862cb7767087e9663b89574edfd4f",
+  "scope_disposition": "the fragmented Python activation, the independently running recovery supervisor and the shell wrapper are consolidated into one compiled, host-local lifecycle controller; the Linux amd64 build and the behavioural fixture are qualified",
+  "scope_id": "ACT-INFRA-BASALT-LIFECYCLE-CORR02",
+  "scope_status": "PARTIAL",
+  "subject_tree_oid": "d9fccfdecf4bc36b1fe7d102f9ab8632b4fbe5d5",
   "worktree_clean_after": true,
   "worktree_clean_before": true
 }

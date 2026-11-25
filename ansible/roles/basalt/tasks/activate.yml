@@ -11,12 +11,12 @@
 # rollback. The direct start is also what raced the incumbent's
 # restoration.
 #
-# The activation is therefore **one** mechanism: the host-local
-# transaction of `basalt_transaction.py`, whose steps are the ones the ACT
-# enumerates. This file does what only Ansible can do — it installs the two
-# units and the transaction's own programs, it validates the budgets
-# *before* anything is started, and it runs the transaction. It never
-# starts the engine itself, and it never stops the incumbent itself.
+# The activation is therefore **one** mechanism: the compiled lifecycle
+# controller, `basaltctl`, whose procedures are the ones the ACT
+# enumerates. This file does what only Ansible can do -- it installs the
+# units, it validates the budgets *before* anything is started, and it
+# invokes the controller. It never starts the engine itself, it never
+# stops the incumbent itself, and it holds no lifecycle decision.
 
 - name: Require an explicit activation
   ansible.builtin.assert:
@@ -66,8 +66,8 @@
 # only when the engine was already running and already holding the GPU.
 #
 # The engine's own readiness budget is the engine's; the service manager's
-# start deadline is the service manager's; the transaction's own restore
-# budget is the transaction's. All three are finite, positive and bounded,
+# start deadline is the service manager's; the controller's own restore
+# budget is the controller's. All three are finite, positive and bounded,
 # and the ordering between them is checked here, before the start.
 - name: Validate the activation budgets
   ansible.builtin.assert:
@@ -77,6 +77,8 @@
       - (basalt_start_timeout | int) > (basalt_engine_ready_s | int)
       - (basalt_start_timeout | int) < 86400
       - (basalt_start_delay | int) > 0
+      - (basalt_stop_timeout | int) > 0
+      - (basalt_max_restore_attempts | int) > 0
     fail_msg: >-
       the activation's budgets are not usable: the engine's readiness
       budget is {{ basalt_engine_ready_s }} s, the external wait is
@@ -119,26 +121,14 @@
   notify: Reload systemd
   tags: [basalt, basalt_activate]
 
-- name: Install the Basalt recovery supervisor unit
+- name: Install the reconciliation unit of the lifecycle
   ansible.builtin.template:
-    src: basalt_recovery.service.j2
-    dest: "/etc/systemd/system/{{ basalt_recovery_unit_name }}.service"
+    src: basalt_reconcile.service.j2
+    dest: "/etc/systemd/system/{{ basalt_reconcile_unit_name }}.service"
     owner: root
     group: root
     mode: "0644"
   notify: Reload systemd
-  tags: [basalt, basalt_activate]
-
-- name: Install the activation transaction and its recovery supervisor
-  ansible.builtin.copy:
-    src: "{{ item }}"
-    dest: "{{ basalt_install_root }}/{{ item }}"
-    owner: "{{ basalt_user }}"
-    group: "{{ basalt_group }}"
-    mode: "0755"
-  loop:
-    - basalt_transaction.py
-    - basalt_recovery.py
   tags: [basalt, basalt_activate]
 
 - name: Do not enable the Basalt service at boot
@@ -148,173 +138,136 @@
     state: stopped
   tags: [basalt, basalt_activate]
 
-- name: Do not enable the recovery supervisor at boot
+- name: Do not enable the reconciliation unit at boot
   ansible.builtin.systemd_service:
-    name: "{{ basalt_recovery_unit_name }}"
+    name: "{{ basalt_reconcile_unit_name }}"
     enabled: "no"
     state: stopped
   tags: [basalt, basalt_activate]
 
-# --- the transaction -------------------------------------------------------
+# --- the controller ---------------------------------------------------------
 #
-# The transaction is the single activation authority. It is run with
-# ``systemd-run`` so that the *whole* transaction — not only the engine —
-# is supervised by the host's service manager: a transaction that dies
-# leaves its journal, and the recovery supervisor that the transaction
-# armed restores the incumbent.
-#
-# The API key is read **on the host**. The predecessor read it with a
-# controller-local ``lookup('file', ...)``, which fails when the controller
-# is not the host and which puts the key on the controller.
-- name: Run the Basalt activation transaction
-  ansible.builtin.command:
-    argv:
-      - "{{ basalt_strata_control_python }}"
-      - "{{ basalt_install_root }}/basalt_transaction.py"
-      - "--state-dir"
-      - "{{ basalt_state_dir }}"
-      - "--profile"
-      - "{{ basalt_strata_profile }}"
-      - "--control"
-      - "{{ basalt_strata_control }}"
-      - "--python"
-      - "{{ basalt_strata_control_python }}"
-      - "--unit"
-      - "{{ basalt_service_name }}"
-      - "--recovery-unit"
-      - "{{ basalt_recovery_unit_name }}"
-      - "--release-dir"
-      - "{{ basalt_release_dir }}"
-      - "--base-url"
-      - "http://{{ basalt_bind_host }}:{{ basalt_port }}"
-      - "--key-file"
-      - "{{ basalt_api_key_file }}"
-      - "--model"
-      - "{{ basalt_model_alias }}"
-      - "--expected-context"
-      - "{{ basalt_max_context }}"
-      - "--stop-timeout"
-      - "{{ basalt_stop_timeout }}"
-      - "--restore-timeout"
-      - "{{ basalt_start_timeout }}"
-  register: basalt_transaction
-  changed_when: true
-  failed_when: basalt_transaction.rc != 0
+# The controller is the **single** authority of the activation, of the
+# restoration and of the reconciliation. The API key is read **on the
+# host**, by the host's own program.
+- name: Require the compiled lifecycle controller
+  ansible.builtin.stat:
+    path: "{{ basaltctl_binary }}"
+  register: basaltctl_binary_stat
   tags: [basalt, basalt_activate]
 
-- name: Report the activation transaction
+- name: Refuse to activate without the lifecycle controller
+  ansible.builtin.assert:
+    that:
+      - basaltctl_binary_stat.stat.exists
+      - basaltctl_binary_stat.stat.executable | default(false)
+    fail_msg: >-
+      the lifecycle controller {{ basaltctl_binary }} is not installed; run
+      the installation playbook first
+    success_msg: "the lifecycle controller is installed"
+  tags: [basalt, basalt_activate]
+
+- name: Render the configuration of the lifecycle controller
+  ansible.builtin.template:
+    src: basaltctl.json.j2
+    dest: "{{ basaltctl_config_file }}"
+    owner: "{{ basalt_user }}"
+    group: "{{ basalt_group }}"
+    mode: "0644"
+  tags: [basalt, basalt_activate]
+
+- name: Validate the configuration and the installed artifact
+  ansible.builtin.command:
+    argv:
+      - "{{ basaltctl_binary }}"
+      - "validate"
+      - "--config"
+      - "{{ basaltctl_config_file }}"
+  register: basaltctl_validate
+  changed_when: false
+  failed_when: basaltctl_validate.rc != 0
+  tags: [basalt, basalt_activate]
+
+- name: Report the validation
   ansible.builtin.debug:
-    msg: "{{ basalt_transaction.stdout_lines | default([]) }}"
+    msg: "{{ basaltctl_validate.stdout_lines | default([]) }}"
+  tags: [basalt, basalt_activate]
+
+# --- the activation ---------------------------------------------------------
+#
+# The controller performs the whole activation: it validates the recovery
+# contract, it persists the contract and the operation identity, it
+# stops the incumbent, it establishes the release of the processes and of
+# the GPU allocations, it starts the engine under its own unit, it
+# establishes the readiness and it commits. A failure of any of these
+# steps ends in the bounded restoration of the incumbent.
+- name: Run the activation of the Basalt engine
+  ansible.builtin.command:
+    argv:
+      - "{{ basaltctl_binary }}"
+      - "activate"
+      - "--config"
+      - "{{ basaltctl_config_file }}"
+  register: basaltctl_activate
+  changed_when: true
+  failed_when: basaltctl_activate.rc != 0
+  tags: [basalt, basalt_activate]
+
+- name: Report the activation
+  ansible.builtin.debug:
+    msg: "{{ basaltctl_activate.stdout_lines | default([]) }}"
   tags: [basalt, basalt_activate]
 
 # --- the postconditions ----------------------------------------------------
 #
-# The transaction verified these itself, before it committed. They are
+# The controller verified these itself, before it committed. They are
 # re-checked here from the outside, so that the evidence is not the
-# transaction's own account of itself.
-- name: Read the state of the activation transaction
+# controller's own account of itself.
+- name: Read the state of the lifecycle
   ansible.builtin.command:
     argv:
-      - "{{ basalt_strata_control_python }}"
-      - "{{ basalt_install_root }}/basalt_transaction.py"
-      - "--state-dir"
-      - "{{ basalt_state_dir }}"
-      - "--profile"
-      - "{{ basalt_strata_profile }}"
-      - "--control"
-      - "{{ basalt_strata_control }}"
-      - "--python"
-      - "{{ basalt_strata_control_python }}"
-      - "--unit"
-      - "{{ basalt_service_name }}"
-      - "--recovery-unit"
-      - "{{ basalt_recovery_unit_name }}"
-      - "--release-dir"
-      - "{{ basalt_release_dir }}"
-      - "--base-url"
-      - "http://{{ basalt_bind_host }}:{{ basalt_port }}"
-      - "--key-file"
-      - "{{ basalt_api_key_file }}"
-      - "--model"
-      - "{{ basalt_model_alias }}"
-      - "--status"
-  register: basalt_transaction_state
+      - "{{ basaltctl_binary }}"
+      - "status"
+      - "--config"
+      - "{{ basaltctl_config_file }}"
+  register: basaltctl_status
   changed_when: false
   failed_when: false
   tags: [basalt, basalt_activate]
 
-- name: Require the activation transaction to have committed
+- name: Require the activation to have committed
   ansible.builtin.assert:
     that:
-      - "'\"state\": \"COMMITTED\"' in basalt_transaction_state.stdout"
+      - basaltctl_status.rc == 0
+      - (basaltctl_status.stdout | from_json).recovery.phase == "COMMITTED"
     fail_msg: >-
-      the activation transaction did not commit; the host is not in the
-      activated state and the incumbent's state must be established before
-      anything else is attempted
-    success_msg: "the activation transaction committed"
+      the activation did not commit; the host is not in the activated state
+      and the incumbent's state must be established before anything else is
+      attempted
+    success_msg: "the activation committed"
   tags: [basalt, basalt_activate]
 
-- name: Count the running Basalt engine processes of this unit
-  ansible.builtin.shell:
-    cmd: >-
-      systemctl show {{ basalt_service_name }} -p ControlGroup --value |
-      xargs -I{} sh -c 'test -f /sys/fs/cgroup{}/cgroup.procs &&
-      wc -l < /sys/fs/cgroup{}/cgroup.procs || echo 0'
-  register: basalt_engine_count
-  changed_when: false
-  failed_when: false
-  tags: [basalt, basalt_activate]
-
-- name: Refuse to leave an orphan engine behind
+- name: Require exactly one Basalt engine process
   ansible.builtin.assert:
     that:
-      - (basalt_engine_count.stdout | trim | int) == 1
+      - (basaltctl_status.stdout | from_json).engine.processes.known
+      - (basaltctl_status.stdout | from_json).engine.processes.pids | length == 1
     fail_msg: >-
-      {{ basalt_engine_count.stdout | trim }} Basalt engine processes are
-      running under the unit; the activation must leave exactly one, so that
-      no overlapping engine allocations share the GPU
+      the activation must leave exactly one engine process under its unit,
+      so that no orphan engine and no overlapping engine allocation share
+      the GPU
     success_msg: "exactly one Basalt engine is running under its unit"
   tags: [basalt, basalt_activate]
 
-# --- the engine's own identity ----------------------------------------------
-#
-# The predecessor *printed* the engine's status. Printing is not an
-# assertion: the activation asserted nothing about the model it had just
-# started. The model and the context are asserted here.
-#
-# The API key is read **on the host**, by the host's own program. The
-# predecessor read it with a controller-local ``lookup('file', ...)``,
-# which fails when the controller is not the host and which puts the key
-# on the controller.
-- name: Read the identity of the running Basalt service
-  ansible.builtin.command:
-    argv:
-      - "{{ basalt_strata_control_python }}"
-      - "-c"
-      - |
-        import json, urllib.request
-        base = "http://{{ basalt_bind_host }}:{{ basalt_port }}"
-        key = open("{{ basalt_api_key_file }}").read().strip()
-        request = urllib.request.Request(base + "/v1/status",
-                                         headers={"Authorization": "Bearer " + key})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            print(json.dumps({"status": response.status,
-                              "body": json.loads(response.read().decode())}))
-  register: basalt_status
-  changed_when: false
-  failed_when: false
-  tags: [basalt, basalt_activate]
-
-- name: Require the engine to serve the expected model and context
+- name: Require the incumbent to be released
   ansible.builtin.assert:
     that:
-      - basalt_status.rc == 0
-      - (basalt_status.stdout | from_json).status == 200
-      - ((basalt_status.stdout | from_json).body.model | default('')) == basalt_model_alias
-      - (((basalt_status.stdout | from_json).body.max_context | default(0)) | int) == (basalt_max_context | int)
+      - (basaltctl_status.stdout | from_json).incumbent.state == "stopped"
+      - (basaltctl_status.stdout | from_json).incumbent.processes.pids | length == 0
+      - (basaltctl_status.stdout | from_json).gpu.known
+      - (basaltctl_status.stdout | from_json).gpu.allocations | length == 0
     fail_msg: >-
-      the running engine does not serve the expected model and context; the
-      expected model is {{ basalt_model_alias }} at {{ basalt_max_context }}
-      and the engine answered {{ basalt_status.stdout | default('nothing') }}
-    success_msg: "the running engine serves the expected model and context"
+      the incumbent is not released; the engine must never share the card
+      with another engine
+    success_msg: "the incumbent's processes and GPU allocations are released"
   tags: [basalt, basalt_activate]

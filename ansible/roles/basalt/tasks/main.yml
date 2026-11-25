@@ -122,9 +122,59 @@
     - memguard.py
     - pack_identity.py
     - basalt_ready_patch.py
-    - basalt_transaction.py
-    - basalt_recovery.py
   tags: [basalt, basalt_install, basalt_model]
+
+# --- the lifecycle controller ------------------------------------------------
+#
+# The controller is **distributed**, not built here: the inference host
+# never carries a compiler. The role copies the executable that the
+# qualified build produced and it renders the controller's configuration.
+- name: Create the directory of the lifecycle controller
+  ansible.builtin.file:
+    path: "{{ basalt_install_root }}/bin"
+    state: directory
+    owner: "{{ basalt_user }}"
+    group: "{{ basalt_group }}"
+    mode: "0755"
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+- name: Require the compiled lifecycle controller
+  ansible.builtin.stat:
+    path: "{{ basaltctl_binary_source }}"
+  delegate_to: localhost
+  become: false
+  register: basaltctl_source_stat
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+- name: Refuse to install the lifecycle without its executable
+  ansible.builtin.assert:
+    that:
+      - basaltctl_source_stat.stat.exists
+      - basaltctl_source_stat.stat.executable | default(false)
+    fail_msg: >-
+      the compiled lifecycle controller {{ basaltctl_binary_source }} is not
+      available on the controller; build it with nim/basaltctl/build.sh and
+      distribute it, because the inference host must not carry a compiler
+    success_msg: "the compiled lifecycle controller is available"
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+- name: Install the compiled lifecycle controller
+  ansible.builtin.copy:
+    src: "{{ basaltctl_binary_source }}"
+    dest: "{{ basaltctl_binary }}"
+    owner: "{{ basalt_user }}"
+    group: "{{ basalt_group }}"
+    mode: "0755"
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+- name: Render the configuration of the lifecycle controller
+  ansible.builtin.template:
+    src: basaltctl.json.j2
+    dest: "{{ basaltctl_config_file }}"
+    owner: "{{ basalt_user }}"
+    group: "{{ basalt_group }}"
+    mode: "0644"
+  tags: [basalt, basalt_install, basalt_lifecycle]
 
 - name: Verify that the memory guard is installed and executable
   ansible.builtin.stat:

@@ -203,7 +203,7 @@ class TestTheServiceUnit(unittest.TestCase):
                   "r", encoding="utf-8") as handle:
             tasks = handle.read()
         validation = tasks.index("Validate the activation budgets")
-        start = tasks.index("Run the Basalt activation transaction")
+        start = tasks.index("Run the activation of the Basalt engine")
         self.assertLess(validation, start)
 
 

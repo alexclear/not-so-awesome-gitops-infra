@@ -197,27 +197,52 @@ basalt_start_delay: 5
 basalt_strata_key_file: "/root/act/keys/strata.key"
 basalt_strata_profile: "launch-iq3_s-128k"
 
-# --- the activation transaction (ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01) ---
+# --- the lifecycle controller (ACT-INFRA-BASALT-LIFECYCLE-CORR02) ----------
 #
-# The activation has exactly **one** authority: the host-local transaction
-# of `basalt_transaction.py`. The predecessor had two — the wrapper's
-# detached watchdog and the Ansible task file's direct systemd start —
-# and they raced each other and the incumbent's restoration.
+# The activation has exactly **one** authority, and it is a compiled,
+# host-local program: `basaltctl`. The Python transaction, the Python
+# recovery supervisor and the shell wrapper are gone.
 #
-# The recovery supervisor is a systemd unit, not a detached shell. It is
-# the single rollback owner: the controller asks it to restore the
-# incumbent and never restores the incumbent itself.
+# Ansible does four things and nothing else: it distributes the compiled
+# executable, it renders the controller's configuration, it installs the
+# systemd units and it invokes the controller. There is no lifecycle
+# decision in this file and in the templates.
+#
+# The executable is **not** built on the inference host: it is built by
+# `nim/basaltctl/build.sh` and it is copied here.
 basalt_state_dir: "{{ basalt_install_root }}/state"
-basalt_recovery_unit_name: "basalt-recovery"
+basaltctl_binary: "{{ basalt_install_root }}/bin/basaltctl"
+basaltctl_binary_source: "{{ playbook_dir }}/../../nim/basaltctl/build/basaltctl"
+basaltctl_config_file: "{{ basalt_install_root }}/basaltctl.json"
+# The digest of the distributed executable. It is empty when the
+# executable is not pinned, and the controller does not check it then.
+basaltctl_binary_sha256: ""
+# The unit that reconciles an interrupted operation. The service manager
+# starts it when the engine's unit fails; it restores the incumbent and
+# it never resumes a forward activation.
+basalt_reconcile_unit_name: "basalt-reconcile"
+# The number of attempts of one restoration. The attempts are bounded, and
+# an unresolved obligation forbids the next activation.
+basalt_max_restore_attempts: 3
+# The budget of one external command, in seconds.
+basalt_command_timeout: 120
+# The budget of one request to the engine's own surface, in milliseconds.
+basalt_http_timeout_ms: 30000
+# The digest of the installed model pack, as the controller must see it.
+# The controller halts when the installed pack does not match it.
+basaltctl_expected_pack_sha256: >-
+  {{ basalt_model_pack_sha256 | default(basalt_model_pack_adopted_sha256, true) }}
+# The command line that finds the incumbent's own processes.
+basalt_incumbent_process_match: "strata --serve"
 
-# The incumbent's control program. The transaction uses it for the
+# The incumbent's control program. The controller uses it for the
 # incumbent's status, stop and start, and it is the *validated recovery
 # contract* of the incumbent.
 basalt_strata_control: "/root/.local/share/strata/components/control/0.1.61/strata.py"
 basalt_strata_control_python: "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12"
 
 # The bounded wait for the incumbent's release of its processes and GPU
-# allocations, in seconds. It is bounded: the transaction refuses to
+# allocations, in seconds. It is bounded: the controller refuses to
 # proceed while the incumbent still holds the GPU, and it never waits
 # forever.
 basalt_stop_timeout: 120

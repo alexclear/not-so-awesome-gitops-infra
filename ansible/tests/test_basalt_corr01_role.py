@@ -230,40 +230,49 @@ class TestReadinessPatch(unittest.TestCase):
         self.assertIn("orphan", tasks.lower())
 
 
-class TestRecoveryWrapper(unittest.TestCase):
+class TestLifecycleController(unittest.TestCase):
     """The activation has exactly one authority.
 
-    The predecessor had two — the wrapper's detached watchdog and the
-    Ansible task file's direct systemd start — and they raced each other
-    and the incumbent's restoration. The wrapper is now a front end of
-    the host-local transaction, and the competing watchdog is gone.
+    The predecessor had two authorities in Python and one in a shell
+    wrapper: the transaction, the recovery supervisor and the wrapper.
+    They raced each other and the incumbent's restoration. The authority
+    is now a single compiled program, and the unsafe paths are gone.
     """
 
-    def test_the_wrapper_delegates_to_the_transaction(self):
-        text = read("roles", "basalt", "files", "activate_basalt.sh")
-        self.assertIn("basalt_transaction.py", text)
+    def test_the_shell_wrapper_is_gone(self):
+        """A second front end is a second authority."""
+        self.assertFalse(os.path.exists(
+            os.path.join(ROOT, "roles", "basalt", "files", "activate_basalt.sh")))
+
+    def test_the_python_transaction_is_gone(self):
+        """There is no Python lifecycle authority any more."""
+        self.assertFalse(os.path.exists(
+            os.path.join(ROOT, "roles", "basalt", "files", "basalt_transaction.py")))
+
+    def test_the_python_recovery_supervisor_is_gone(self):
+        """The independently running supervisor is gone."""
+        self.assertFalse(os.path.exists(
+            os.path.join(ROOT, "roles", "basalt", "files", "basalt_recovery.py")))
 
     def test_the_competing_detached_watchdog_is_gone(self):
         """Two recovery owners race; there is now only one."""
         self.assertFalse(os.path.exists(
             os.path.join(ROOT, "roles", "basalt", "files", "basalt_watchdog.sh")))
 
-    def test_the_wrapper_never_stops_the_incumbent_itself(self):
-        text = read("roles", "basalt", "files", "activate_basalt.sh")
-        self.assertNotIn("runtime stop", text)
-
-    def test_the_recovery_supervisor_is_a_systemd_unit(self):
+    def test_the_reconciliation_is_a_systemd_unit(self):
         """A detached shell is a process the service manager does not know."""
-        unit = read("roles", "basalt", "templates", "basalt_recovery.service.j2")
-        self.assertIn("basalt_recovery.py", unit)
+        unit = read("roles", "basalt", "templates", "basalt_reconcile.service.j2")
+        self.assertIn("basaltctl", unit)
+        self.assertIn("reconcile", unit)
         self.assertIn("[Service]", unit)
         self.assertNotIn("setsid", unit)
 
     def test_the_activation_task_file_does_not_start_the_service_directly(self):
-        """The production path goes through the transaction."""
+        """The production path goes through the controller."""
         tasks = read("roles", "basalt", "tasks", "activate.yml")
-        self.assertIn("basalt_transaction.py", tasks)
+        self.assertIn("basaltctl", tasks)
         self.assertNotIn("state: started", tasks)
+        self.assertNotIn("basalt_transaction.py", tasks)
 
 
 if __name__ == "__main__":

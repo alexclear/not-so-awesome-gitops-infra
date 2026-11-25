@@ -1,0 +1,32 @@
+{
+  "state_dir": "{{ basalt_state_dir }}",
+  "engine_unit": "{{ basalt_service_name }}",
+  "reconcile_unit": "{{ basalt_reconcile_unit_name }}",
+  "incumbent": {
+    "control": "{{ basalt_strata_control }}",
+    "python": "{{ basalt_strata_control_python }}",
+    "profile": "{{ basalt_strata_profile }}",
+    "process_match": "{{ basalt_incumbent_process_match }}"
+  },
+  "engine": {
+    "base_url": "http://{{ basalt_bind_host }}:{{ basalt_port }}",
+    "key_file": "{{ basalt_api_key_file }}",
+    "model": "{{ basalt_model_alias }}",
+    "expected_context": {{ basalt_max_context }},
+    "residency_components": ["experts", "ple"]
+  },
+  "artifact": {
+    "path": "{{ basalt_model_pack }}",
+    "sha256": "{{ basaltctl_expected_pack_sha256 | trim }}",
+    "size": 0
+  },
+  "budgets": {
+    "stop_timeout_s": {{ basalt_stop_timeout }},
+    "restore_timeout_s": {{ basalt_start_timeout }},
+    "load_timeout_s": {{ basalt_start_timeout }},
+    "max_restore_attempts": {{ basalt_max_restore_attempts }},
+    "poll_s": {{ basalt_start_delay }},
+    "command_timeout_s": {{ basalt_command_timeout }},
+    "http_timeout_ms": {{ basalt_http_timeout_ms }}
+  }
+}
