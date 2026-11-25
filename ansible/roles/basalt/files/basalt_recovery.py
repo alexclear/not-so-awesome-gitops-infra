@@ -163,8 +163,14 @@ class Supervisor:
         while self.monotonic() < deadline:
             attempt += 1
             try:
+                # The control program caps **its own** wait at 1 800 s
+                # and returns when it expires; the subprocess is given
+                # a little longer than that, so that the cap is the
+                # control program's and not the guard's. Killing the
+                # control program at the cap would abandon a load that
+                # is still making progress.
                 self.run_contract(contract["start"],
-                                  timeout=min(1800, self.restore_timeout_s))
+                                  timeout=min(1800, self.restore_timeout_s) + 120)
             except Exception as exc:  # noqa: BLE001
                 print("the restore attempt %d failed: %s" % (attempt, exc),
                       file=sys.stderr)

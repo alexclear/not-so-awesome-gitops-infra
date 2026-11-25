@@ -106,10 +106,18 @@ EXIT_INCUMBENT_UNKNOWN = 4
 EXIT_READINESS_FAILED = 5
 EXIT_ROLLBACK_FAILED = 6
 
-#: The locked memory a resident engine must report, in bytes. The
-#: RAM-resident mode of the n-gram table locks the table in; a process
-#: that does not hold it reports only its ordinary mappings.
-RESIDENCY_THRESHOLD_BYTES = 1 << 30
+#: The **resident set** a resident engine must report, in bytes. The
+#: engine places a 38.0 GiB model and a 26.8 GiB n-gram table in its
+#: address space in the RAM-resident mode, so a resident engine's tree
+#: is tens of gigabytes. The threshold is a quarter of the model's own
+#: size: it is comfortably below the resident figure and comfortably
+#: above a process that has loaded nothing.
+RESIDENCY_RSS_THRESHOLD_BYTES = 10 << 30
+
+#: The **locked** memory a resident engine must report, in bytes, where
+#: the host reports it at all. The n-gram table's own row in the
+#: engine's log says it is "locked into RAM".
+RESIDENCY_LOCKED_THRESHOLD_BYTES = 1 << 30
 
 
 class TransactionError(RuntimeError):
@@ -721,15 +729,30 @@ class SystemdEngineAdapter(Adapter):
         """The engine's residency, established from the **host**.
 
         The engine's HTTP surface does not report whether its expert
-        pages are resident. The host does: the process's own
-        ``VmLck`` (locked memory) is the size of its page-locked
-        mappings, and the RAM-resident mode of the n-gram table locks
-        the table in. A process that holds the table in RAM therefore
-        reports a locked set far larger than the ordinary mappings.
+        pages are resident. The host does, in two independent ways:
+
+        * the **resident set** of the unit's whole process tree — the
+          model is 38.0 GiB and the table 26.8 GiB, and the RAM-resident
+          mode places them in the process's address space;
+        * the **locked** memory, when the engine locks its mappings —
+          the n-gram table's own row in the engine's log says it is
+          "locked into RAM".
+
+        The resident set is the primary signal, because the engine's
+        ``ple-io: ram`` mode places the model in the process's memory
+        and does not necessarily lock it; the locked memory is the
+        corroborating signal where the host reports it.
+
+        The measurement covers **the whole unit's process tree**, and
+        not only the unit's main process: the engine's ``serve`` child
+        holds the model and the table, while the server process is the
+        unit's main process.
         """
         pids = self.engine_tree_pids()
         report = {"locked_bytes": 0, "rss_bytes": 0, "pids": pids,
-                  "resident": False, "threshold_bytes": RESIDENCY_THRESHOLD_BYTES}
+                  "resident": False,
+                  "rss_threshold_bytes": RESIDENCY_RSS_THRESHOLD_BYTES,
+                  "locked_threshold_bytes": RESIDENCY_LOCKED_THRESHOLD_BYTES}
         for pid in pids:
             try:
                 with open("/proc/%d/status" % pid, "r", encoding="utf-8") as handle:
@@ -740,7 +763,9 @@ class SystemdEngineAdapter(Adapter):
                             report["rss_bytes"] += int(line.split()[1]) * 1024
             except OSError:
                 continue
-        report["resident"] = report["locked_bytes"] >= RESIDENCY_THRESHOLD_BYTES
+        report["resident"] = (
+            report["rss_bytes"] >= RESIDENCY_RSS_THRESHOLD_BYTES
+            or report["locked_bytes"] >= RESIDENCY_LOCKED_THRESHOLD_BYTES)
         return report
 
     def engine_tree_pids(self) -> list:

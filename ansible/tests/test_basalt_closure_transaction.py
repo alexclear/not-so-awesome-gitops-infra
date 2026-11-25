@@ -416,7 +416,9 @@ class TestFailureInjection(unittest.TestCase):
         adapter = SyntheticAdapter(identity={"model": "qwen3.8-flash-next-iq3_s",
                                               "max_context": 131072, "resident": False,
                                               "loaded": True},
-                                    residency={"locked_bytes": 1024, "resident": False})
+                                    residency={"locked_bytes": 1024,
+                                               "rss_bytes": 4096,
+                                               "resident": False})
         code, transaction = self.run_transaction(adapter)
         self.assertEqual(code, tx.EXIT_READINESS_FAILED)
         self.assertIn(tx.ROLLED_BACK, self.states(transaction))

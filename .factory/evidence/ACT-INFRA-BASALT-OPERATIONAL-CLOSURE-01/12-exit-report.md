@@ -141,7 +141,36 @@ the model pack         87643882440 bytes    (unchanged)
 | the terminal receipts | the canonical Leamas tree carries **no** receipt subsystem; the predecessor's terminal results are classified `NOT_ESTABLISHED` rather than asserted |
 | the real-workload discriminator | **not executed**: no frozen sanitised ClineMM trajectory is available |
 
-## 7. The recommendation
+## 7. What the live cycle cost, and what it found
+
+The live cycle was the most expensive part of this ACT, and it was the
+part that earned its keep. **Seven** defects were found on the live
+host that the synthetic fixtures had not found, and **four** of them
+were exactly the failures this ACT forbids:
+
+| # | The defect | The consequence it had |
+|---|---|---|
+| 1 | the combined adapter's inherited stub shadowed the real implementation | the arming failed with an empty error and the incumbent was never touched |
+| 2 | the rollback request replaced the recovery contract | the host was left with **neither** engine running |
+| 3 | the supervisor's contract lookup was called but never defined | the supervisor died as soon as it read the request |
+| 4 | the supervisor's restore was bounded below the host's real restoration | the host was left with neither engine running, **twice** |
+| 5 | the supervisor treated the engine's absence as a failure | it restored the incumbent before the engine had ever started |
+| 6 | the residency was measured over the unit's main process only | the transaction refused an engine that was in fact resident |
+| 7 | the strict readiness patch found the permissive one already in place and did nothing | the engine kept its 900-second budget and reported a false readiness failure |
+
+Every one of them is now repaired, covered by a behavioural test, and
+recorded in `01-defect-reproduction.md` §8 and
+`02-activation-transaction.md` §5–6.
+
+The **root cause** of the engine's repeated failures was defect 7: the
+host carried the predecessor's *permissive* readiness patch, so the
+engine's budget stayed at 900 s whatever the unit's environment said,
+and a start that takes about 2 000 s on this storage could never
+succeed. The strict patch now replaces the permissive one, and the
+effective budget, measured by importing the patched module, is
+**3600.0**.
+
+## 8. The recommendation
 
 The operational lifecycle is **trustworthy**: the activation is one
 transaction, the recovery is armed before the incumbent is touched, the
