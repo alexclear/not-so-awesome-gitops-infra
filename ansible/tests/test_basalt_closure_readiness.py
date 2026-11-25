@@ -130,6 +130,46 @@ class TestThePatchedSource(unittest.TestCase):
         exec(compile(patched, "process.py", "exec"), namespace)
         self.assertEqual(namespace["ENGINE_READY_S"], 900.0)
 
+    def test_the_permissive_predecessor_patch_is_replaced(self):
+        """The defect the live host found.
+
+        The predecessor's patch mentions ``BASALT_ENGINE_READY_S``, so
+        a patch that only checked for the name would find the host
+        already patched, do nothing, and report that it was patched --
+        while the host kept the permissive behaviour.
+        """
+        permissive = (
+            "import os\n\n"
+            "def _engine_ready_s() -> float:\n"
+            "    raw = os.environ.get(\"BASALT_ENGINE_READY_S\", \"900.0\")\n"
+            "    try:\n"
+            "        budget = float(raw)\n"
+            "    except (TypeError, ValueError):\n"
+            "        return 900.0\n"
+            "    return budget if budget > 0 else 900.0\n\n"
+            "ENGINE_READY_S = _engine_ready_s()\n"
+        )
+        self.assertFalse(patch.already_patched(permissive))
+        repaired = patch.patch_text(permissive)
+        self.assertTrue(patch.already_patched(repaired))
+        self.assertIn("raise ValueError", repaired)
+        self.assertNotIn("except (TypeError, ValueError)", repaired)
+
+    def test_the_repair_of_the_permissive_patch_is_idempotent(self):
+        permissive = (
+            "import os\n\n"
+            "def _engine_ready_s() -> float:\n"
+            "    raw = os.environ.get(\"BASALT_ENGINE_READY_S\", \"900.0\")\n"
+            "    try:\n"
+            "        budget = float(raw)\n"
+            "    except (TypeError, ValueError):\n"
+            "        return 900.0\n"
+            "    return budget if budget > 0 else 900.0\n\n"
+            "ENGINE_READY_S = _engine_ready_s()\n"
+        )
+        repaired = patch.patch_text(permissive)
+        self.assertEqual(patch.patch_text(repaired), repaired)
+
     def test_the_patch_refuses_a_source_it_does_not_understand(self):
         with self.assertRaises(SystemExit):
             patch.patch_text("import os\n\nSOMETHING_ELSE = 1\n")

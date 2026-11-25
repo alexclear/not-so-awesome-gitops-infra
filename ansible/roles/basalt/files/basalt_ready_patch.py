@@ -66,6 +66,11 @@ OLD_PATTERN = re.compile(
     re.M,
 )
 
+#: The upstream constant inside the predecessor's permissive patch.
+PERMISSIVE_UPSTREAM = re.compile(
+    r"os\.environ\.get\(\s*\"BASALT_ENGINE_READY_S\"\s*,\s*\"(?P<value>[0-9.]+)\"\s*\)",
+)
+
 #: The approved operational range of the readiness budget, in seconds.
 #: The lower bound keeps a budget that is too short to be useful out; the
 #: upper bound keeps the budget finite, which is the whole point.
@@ -163,14 +168,61 @@ NEW_BLOCK = '''{indent}# The engine's startup readiness budget. Upstream hard-co
 {indent}ENGINE_READY_S = _engine_ready_s()'''
 
 
+#: The **permissive** predecessor's patch: the environment variable is
+#: read and every unusable value falls back to upstream's default.
+#:
+#: A host that carries it must be able to receive the strict patch, or
+#: the strict patch would find ``BASALT_ENGINE_READY_S`` already in the
+#: source and do nothing -- and the host would keep the permissive
+#: behaviour while the report claimed that it was patched.
+PERMISSIVE_BLOCK = re.compile(
+    r"^(?P<indent>\s*)def _engine_ready_s\(\) -> float:\n"
+    r"(?P<body>(?:.*\n)*?)"
+    r"^(?P=indent)ENGINE_READY_S = _engine_ready_s\(\)\s*$",
+    re.M,
+)
+
+
 def already_patched(text: str) -> bool:
-    return "BASALT_ENGINE_READY_S" in text
+    """True when the source carries the **strict** patch.
+
+    The predecessor's permissive patch also mentions
+    ``BASALT_ENGINE_READY_S``, so the mere presence of the name is not
+    enough: the strict patch is recognised by its own **shape** — it
+    raises on an unusable value, and the permissive one falls back.
+    """
+    if "BASALT_ENGINE_READY_S" not in text:
+        return False
+    permissive = PERMISSIVE_BLOCK.search(text)
+    if not permissive:
+        return True
+    # The permissive block is the one that *falls back*. The strict
+    # block raises, so the presence of a raise inside it is what
+    # distinguishes it.
+    return "raise ValueError" in permissive.group("body")
 
 
 def patch_text(text: str) -> str:
-    """Apply the patch to the source text. Idempotent."""
+    """Apply the strict patch to the source text. Idempotent.
+
+    The predecessor's permissive patch is **replaced**, not merely
+    detected: a host that carries it must be able to receive the strict
+    one, or the strict patch would find the name already present and do
+    nothing while the report claimed that it was patched.
+    """
     if already_patched(text):
         return text
+    permissive = PERMISSIVE_BLOCK.search(text)
+    if permissive:
+        indent = permissive.group("indent")
+        value = "900.0"
+        upstream = PERMISSIVE_UPSTREAM.search(permissive.group("body"))
+        if upstream:
+            value = upstream.group("value")
+        block = NEW_BLOCK.format(indent=indent, value=value,
+                                 min=repr(MIN_READY_S), max=repr(MAX_READY_S))
+        return (text[: permissive.start()] + block
+                + text[permissive.end():])
     match = OLD_PATTERN.search(text)
     if not match:
         raise SystemExit("the pinned source does not contain the expected ENGINE_READY_S")
