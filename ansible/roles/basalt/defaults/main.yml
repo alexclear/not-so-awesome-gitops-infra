@@ -117,3 +117,50 @@ basalt_model_pack_sha256: ""
 # rename, so an interrupted conversion cannot leave a usable model.
 basalt_conversion_timeout: 21600
 basalt_verify_pack: true
+
+# --- the corrective ACT (ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01) ----
+#
+# The predecessor's role rebuilt the pack whenever the recorded digest was
+# empty. On a host with a slow disk, an 81.6 GiB rebuild is not an
+# acceptable default consequence of re-running Ansible, and the host is
+# already known to suffer OOM failures. The role now:
+#
+#   1. adopts an existing pack that verifies, instead of rebuilding it;
+#   2. never rebuilds on a *missing* digest alone — a missing expected
+#      digest does not authorize overwriting a valid installed artifact;
+#   3. runs the heavyweight verification inside the memory guard and only
+#      in an exclusive maintenance phase.
+#
+# The expected digest of the installed pack. When it is empty the role
+# *verifies* the installed pack against its source and records the digest,
+# and it does not rebuild it.
+basalt_model_pack_sha256_required: false
+
+# The memory guard's budget for a heavyweight inspection, in MiB, and the
+# headroom the host must have before the inspection may start.
+basalt_inspect_budget_mib: 2048
+basalt_inspect_headroom_mib: 4096
+# The headroom the host must have before a **reconversion** may start. A
+# reconversion is the heaviest operation there is.
+basalt_convert_headroom_mib: 8192
+
+# The engine's startup readiness budget, in seconds. Upstream v0.5.7
+# hard-codes 900. The role applies a pinned source patch that makes the
+# budget configurable, and the unit passes the value through the
+# environment. The value is a *readiness* budget, not a start deadline:
+# the two are kept separate so that an internal readiness failure is not
+# disguised by a longer external timeout.
+basalt_engine_ready_s: 900
+
+# The activation's own external wait, in seconds, and the delay between
+# its probes. The external wait is deliberately **longer** than the
+# engine's readiness budget, so that the engine's own failure is reported
+# as the engine's failure rather than as an Ansible timeout.
+basalt_start_timeout: 1200
+basalt_start_delay: 5
+
+# The paths of the incumbent's API key and of the host's saved profile.
+# The role never writes them; it only reads them to fingerprint the
+# incumbent's effective configuration.
+basalt_strata_key_file: "/root/act/keys/strata.key"
+basalt_strata_profile: "launch-iq3_s-128k"

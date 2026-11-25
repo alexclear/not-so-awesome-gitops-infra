@@ -13,6 +13,12 @@ Environment=PATH={{ basalt_release_dir }}/.venv/bin:/usr/local/cuda/bin:/usr/loc
 Environment=LD_LIBRARY_PATH=/usr/local/cuda/lib64
 Environment=PYTHONUNBUFFERED=1
 Environment=HOME=/root
+# The engine's **own** startup readiness budget. Upstream v0.5.7 hard-codes
+# 900 s; the pinned source patch makes it configurable. This is the
+# engine's readiness budget, not the supervisor's start deadline: the two
+# are kept apart so that an internal readiness failure is reported as the
+# engine's own failure and is not disguised by a longer external timeout.
+Environment=BASALT_ENGINE_READY_S={{ basalt_engine_ready_s }}
 # The engine maps large model and CUDA allocations. LimitMEMLOCK is
 # retained so that the page-locked expert buffers can be pinned; no
 # address-space limit is imposed.

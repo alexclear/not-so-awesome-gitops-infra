@@ -1,0 +1,176 @@
+---
+# The explicit activation of the Basalt service.
+#
+# This file is included only by the `basalt_activate` playbook, and it is
+# never included by the installation. It is the only place where the
+# service is started.
+#
+# The service is a systemd unit with `WantedBy=multi-user.target`, **not**
+# `RequiredBy`: the unit is started on demand, and the host's boot does
+# not start it. `basalt_autostart` decides whether the unit is enabled
+# at boot at all, and it defaults to false.
+
+- name: Require an explicit activation
+  ansible.builtin.assert:
+    that:
+      - basalt_activate | bool
+    fail_msg: >-
+      the activation task file may only be reached through the
+      basalt_activate playbook
+    success_msg: "the activation is explicit"
+  tags: [basalt, basalt_activate]
+
+- name: Require the model pack
+  ansible.builtin.stat:
+    path: "{{ basalt_model_pack }}"
+  register: basalt_activate_pack
+  tags: [basalt, basalt_activate]
+
+- name: Require the model pack to be present
+  ansible.builtin.assert:
+    that:
+      - basalt_activate_pack.stat.exists
+    fail_msg: >-
+      the Basalt model pack {{ basalt_model_pack }} is not installed; run the
+      installation playbook first
+    success_msg: "the model pack is present"
+  tags: [basalt, basalt_activate]
+
+- name: Require the API key file
+  ansible.builtin.stat:
+    path: "{{ basalt_api_key_file }}"
+  register: basalt_activate_key
+  tags: [basalt, basalt_activate]
+
+- name: Require the API key file to be present
+  ansible.builtin.assert:
+    that:
+      - basalt_activate_key.stat.exists
+    fail_msg: >-
+      the Basalt API key file {{ basalt_api_key_file }} is not present
+    success_msg: "the API key file is present"
+  tags: [basalt, basalt_activate]
+
+# --- the port ---------------------------------------------------------------
+#
+# The service must not take a port that something else already holds.
+# The check is made before the start, not after it.
+- name: Check whether the Basalt port is free
+  ansible.builtin.shell:
+    cmd: "ss -lntH 'sport = :{{ basalt_port }}' || true"
+  register: basalt_port_listeners
+  changed_when: false
+  tags: [basalt, basalt_activate]
+
+- name: Refuse to start on an occupied port
+  ansible.builtin.assert:
+    that:
+      - basalt_port_listeners.stdout | trim | length == 0
+    fail_msg: >-
+      the port {{ basalt_port }} is already in use; another service holds it
+    success_msg: "the port is free"
+  tags: [basalt, basalt_activate]
+
+# --- the unit ----------------------------------------------------------------
+- name: Install the Basalt systemd unit
+  ansible.builtin.template:
+    src: basalt.service.j2
+    dest: "/etc/systemd/system/{{ basalt_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: [basalt, basalt_activate]
+
+- name: Do not enable the Basalt service at boot
+  ansible.builtin.systemd_service:
+    name: "{{ basalt_service_name }}"
+    enabled: "{{ 'yes' if (basalt_autostart | bool) else 'no' }}"
+    state: stopped
+  tags: [basalt, basalt_activate]
+
+# --- the start ---------------------------------------------------------------
+#
+# The unit's `ExecStart` runs the engine in the foreground under systemd's
+# own supervision, which gives the bounded stop that the activation needs.
+- name: Start the Basalt service
+  ansible.builtin.systemd_service:
+    name: "{{ basalt_service_name }}"
+    state: started
+    enabled: "{{ 'yes' if (basalt_autostart | bool) else 'no' }}"
+  register: basalt_start
+  tags: [basalt, basalt_activate]
+
+- name: Read the engine's own readiness state
+  ansible.builtin.command:
+    cmd: "journalctl -u {{ basalt_service_name }} --no-pager -n 200"
+  register: basalt_engine_log
+  changed_when: false
+  failed_when: false
+  tags: [basalt, basalt_activate]
+
+# The readiness budget is the *engine's* own, and it is bounded. The
+# external wait below is deliberately longer than it, so that the engine's
+# own refusal to become ready is reported as the engine's failure rather
+# than as an Ansible timeout. The two are not the same thing: increasing
+# only the external timeout would disguise an internal readiness failure.
+- name: Bound the engine's own startup readiness
+  ansible.builtin.assert:
+    that:
+      - (basalt_start_timeout | int) > (basalt_engine_ready_s | int)
+    fail_msg: >-
+      the activation's external wait ({{ basalt_start_timeout }} s) must be
+      longer than the engine's own readiness budget
+      ({{ basalt_engine_ready_s }} s), so that the engine's own failure is
+      reported as the engine's failure
+    success_msg: "the external wait is longer than the engine's readiness budget"
+  tags: [basalt, basalt_activate]
+
+- name: Wait for the Basalt service to answer
+  ansible.builtin.uri:
+    url: "http://{{ basalt_bind_host }}:{{ basalt_port }}/v1/models"
+    status_code: [200, 401, 403]
+    timeout: 10
+  register: basalt_probe
+  retries: "{{ ((basalt_start_timeout | int) // (basalt_start_delay | int)) | int }}"
+  delay: "{{ basalt_start_delay }}"
+  until: basalt_probe is not failed
+  tags: [basalt, basalt_activate]
+
+# No orphan engine processes: the activation must leave exactly one engine
+# behind, and it must be the engine of *this* service.
+- name: Count the running Basalt engine processes
+  ansible.builtin.shell:
+    cmd: "pgrep -fc '{{ basalt_release_dir }}/bin/basalt serve' || true"
+  register: basalt_engine_count
+  changed_when: false
+  tags: [basalt, basalt_activate]
+
+- name: Refuse to leave an orphan engine behind
+  ansible.builtin.assert:
+    that:
+      - (basalt_engine_count.stdout | trim | int) == 1
+    fail_msg: >-
+      {{ basalt_engine_count.stdout | trim }} Basalt engine processes are
+      running; the activation must leave exactly one, so that no overlapping
+      engine allocations share the GPU
+    success_msg: "exactly one Basalt engine is running"
+  tags: [basalt, basalt_activate]
+
+- name: Read the identity of the running Basalt service
+  ansible.builtin.uri:
+    url: "http://{{ basalt_bind_host }}:{{ basalt_port }}/v1/status"
+    headers:
+      Authorization: "Bearer {{ lookup('file', basalt_api_key_file) | trim }}"
+    return_content: true
+    timeout: 15
+  register: basalt_status
+  retries: 30
+  delay: 10
+  until: basalt_status is not failed
+  tags: [basalt, basalt_activate]
+
+- name: Report the identity of the running Basalt service
+  ansible.builtin.debug:
+    msg: "{{ basalt_status.json | default({}) }}"
+  tags: [basalt, basalt_activate]

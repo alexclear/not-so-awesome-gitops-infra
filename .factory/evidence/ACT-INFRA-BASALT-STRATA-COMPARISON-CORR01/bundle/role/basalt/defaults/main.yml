@@ -1,0 +1,166 @@
+---
+# The Basalt inference engine, pinned to one upstream release.
+#
+# The role owns exactly six things, and nothing else:
+#
+#   1. the acquisition of the pinned upstream release archive,
+#   2. the installation of that archive and of its isolated Python
+#      environment,
+#   3. the preparation of the native `.basalt` model pack from a pinned
+#      source GGUF,
+#   4. the generation of the engine's configuration file,
+#   5. a dedicated, non-autostarting launch mechanism, and
+#   6. the health verification of that launch.
+#
+# It does **not** stop, restart or otherwise touch any other inference
+# engine. Activation is a separate, explicitly selected playbook, and the
+# installation playbook never starts the service.
+
+# --- the pinned release -----------------------------------------------------
+#
+# The tag and its commit. The commit is the authoritative anchor: a moved
+# tag cannot change the bytes that are fetched, because the archive's
+# digest is checked against `basalt_release_sha256` below.
+basalt_version: "v0.5.7"
+basalt_commit: "400b411c58031d064812ea21a259b2381acdaa3e"
+# The upstream release asset and its digest, as the GitHub API publishes
+# them. The digest is the pin that matters: the asset is verified before
+# it is unpacked.
+basalt_release_asset: "basalt-v0.5.7-linux-x64.tar.gz"
+basalt_release_url: >-
+  https://github.com/jesdga95/basalt/releases/download/{{ basalt_version }}/{{ basalt_release_asset }}
+basalt_release_sha256: "a390c775c41d54454ca21c1e547855bf6c251732533ca387e8b890e538090525"
+# The source tree of the same tag. It carries the converter and the
+# tools, and it is fetched by tag, never from a moving branch.
+basalt_source_url: >-
+  https://github.com/jesdga95/basalt/archive/refs/tags/{{ basalt_version }}.tar.gz
+
+# --- the installation layout ------------------------------------------------
+basalt_install_root: "/opt/basalt"
+basalt_release_dir: "{{ basalt_install_root }}/{{ basalt_version }}-linux-x64"
+basalt_source_dir: "{{ basalt_install_root }}/src/{{ basalt_version }}"
+basalt_models_dir: "{{ basalt_install_root }}/models"
+basalt_keys_dir: "{{ basalt_install_root }}/keys"
+basalt_logs_dir: "{{ basalt_install_root }}/logs"
+basalt_staging_dir: "{{ basalt_install_root }}/.staging"
+basalt_config_file: "{{ basalt_install_root }}/basalt_config.json"
+basalt_api_key_file: "{{ basalt_keys_dir }}/basalt.key"
+
+# --- the engine's configuration ----------------------------------------------
+#
+# These are the engine's own settings, not the host's. The host's
+# hardware facts are read from the host by the role's own checks; nothing
+# about this host is written here.
+basalt_model_alias: "qwen3.8-flash-next-iq3_s"
+basalt_max_context: 131072
+basalt_kv: "int8"
+basalt_resident_experts: true
+basalt_mmap_experts: false
+basalt_expert_cache: "auto"
+basalt_ram_reserve_mib: 8192
+basalt_prefill: "auto"
+basalt_spec: 8
+basalt_parallel: 1
+basalt_gpu: "0"
+basalt_gpu_mode: ""            # empty: one card, and v0.5.7 refuses a mode with one card
+basalt_port: 18081
+basalt_bind_host: "127.0.0.1"
+basalt_vram_reserve_mib: 700
+
+# The n-gram table's residency.
+#
+# Basalt's default is `direct`: 4 KiB reads of the 26.8 GiB table, and the
+# table stays out of the engine's memory. On a host whose storage cannot
+# serve those reads, that is a hundredfold slowdown against a RAM-resident
+# table, and it is exactly the disk-backed inference this repository's
+# inference hosts must not depend on.
+#
+# `ram` maps the whole table and locks it in RAM at start. It is the mode
+# the incumbent Strata runs (`--ple-io ram`), so `ram` is the mode that
+# makes the two engines comparable.
+basalt_ple_io: "ram"
+
+# The optional lossy flags are named here so that their absence is a
+# decision and not an oversight. Upstream marks all three as changing the
+# output; the role refuses to write them unless the operator sets them
+# explicitly.
+basalt_relaxed_drafting: false
+basalt_route_tail_skip: false
+basalt_route_prior: false
+
+# The service is **not** started by the installation and is **not**
+# started at boot. Activation is explicit.
+basalt_autostart: false
+basalt_service_name: "basalt"
+basalt_user: "root"
+basalt_group: "root"
+
+# --- the model ---------------------------------------------------------------
+#
+# The source is a pinned GGUF on disk. The role converts it; it never
+# downloads a model, and it never deletes the source.
+basalt_source_gguf: ""
+basalt_source_gguf_extra: []
+basalt_mmproj_gguf: ""
+basalt_mtp_source_dir: ""
+basalt_draft_vocab_file: ""
+basalt_model_pack_name: "Qwen3.8-FN-IQ3_S.basalt"
+basalt_model_pack: "{{ basalt_models_dir }}/{{ basalt_model_pack_name }}"
+# The digest of the source GGUF. The role refuses to convert a source
+# whose digest it cannot confirm, so a moved source cannot silently
+# change the weights.
+basalt_source_gguf_sha256: ""
+# The digest of the finished pack, once it is known. The role records it
+# and refuses to rebuild a pack that already matches.
+basalt_model_pack_sha256: ""
+# The conversion writes to a `.partial` file and promotes it with a
+# rename, so an interrupted conversion cannot leave a usable model.
+basalt_conversion_timeout: 21600
+basalt_verify_pack: true
+
+# --- the corrective ACT (ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01) ----
+#
+# The predecessor's role rebuilt the pack whenever the recorded digest was
+# empty. On a host with a slow disk, an 81.6 GiB rebuild is not an
+# acceptable default consequence of re-running Ansible, and the host is
+# already known to suffer OOM failures. The role now:
+#
+#   1. adopts an existing pack that verifies, instead of rebuilding it;
+#   2. never rebuilds on a *missing* digest alone — a missing expected
+#      digest does not authorize overwriting a valid installed artifact;
+#   3. runs the heavyweight verification inside the memory guard and only
+#      in an exclusive maintenance phase.
+#
+# The expected digest of the installed pack. When it is empty the role
+# *verifies* the installed pack against its source and records the digest,
+# and it does not rebuild it.
+basalt_model_pack_sha256_required: false
+
+# The memory guard's budget for a heavyweight inspection, in MiB, and the
+# headroom the host must have before the inspection may start.
+basalt_inspect_budget_mib: 2048
+basalt_inspect_headroom_mib: 4096
+# The headroom the host must have before a **reconversion** may start. A
+# reconversion is the heaviest operation there is.
+basalt_convert_headroom_mib: 8192
+
+# The engine's startup readiness budget, in seconds. Upstream v0.5.7
+# hard-codes 900. The role applies a pinned source patch that makes the
+# budget configurable, and the unit passes the value through the
+# environment. The value is a *readiness* budget, not a start deadline:
+# the two are kept separate so that an internal readiness failure is not
+# disguised by a longer external timeout.
+basalt_engine_ready_s: 900
+
+# The activation's own external wait, in seconds, and the delay between
+# its probes. The external wait is deliberately **longer** than the
+# engine's readiness budget, so that the engine's own failure is reported
+# as the engine's failure rather than as an Ansible timeout.
+basalt_start_timeout: 1200
+basalt_start_delay: 5
+
+# The paths of the incumbent's API key and of the host's saved profile.
+# The role never writes them; it only reads them to fingerprint the
+# incumbent's effective configuration.
+basalt_strata_key_file: "/root/act/keys/strata.key"
+basalt_strata_profile: "launch-iq3_s-128k"

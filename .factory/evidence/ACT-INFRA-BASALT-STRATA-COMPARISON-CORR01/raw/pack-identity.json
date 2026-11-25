@@ -1,0 +1,33 @@
+{
+ "drafter": {
+  "kind": "drafter_pack",
+  "path": "/root/Strata-data/dflash2/qwen3.8-flash-next-dflash2.q4_0-selq4.pack",
+  "sha256": "4a42b98220ea7880664002c8edda1563aecbae754b762a2e2f31b2b91ee93ecd",
+  "size_bytes": 339694592
+ },
+ "notes": "The target model's identity and the drafter's identity are separate records. A drafter that matches the target model does not make the target model identical to anything else, and a drafter that does not match it does not make the target model suspect.",
+ "source_shards": [
+  {
+   "kind": "source_gguf",
+   "path": "/root/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
+   "sha256": "4c1eb2ceb4915e1192f4f386021897bde56a97f40a0bb78bb86465e0f7d2aca3",
+   "size_bytes": 54817524224,
+   "tensor_metadata": {
+    "metadata_keys": 67,
+    "tensor_count": null
+   }
+  },
+  {
+   "kind": "source_gguf",
+   "path": "/root/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+   "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+   "size_bytes": 28800138432
+  }
+ ],
+ "target_model": {
+  "kind": "native_pack",
+  "path": "/opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt",
+  "sha256": "c06315f6fb4ebc1c9fa577e5227743df244558ed023a9fc6c741bd06e68f00b0",
+  "size_bytes": 87643882440
+ }
+}

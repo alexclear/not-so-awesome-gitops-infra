@@ -101,15 +101,60 @@
   register: basalt_start
   tags: [basalt, basalt_activate]
 
+- name: Read the engine's own readiness state
+  ansible.builtin.command:
+    cmd: "journalctl -u {{ basalt_service_name }} --no-pager -n 200"
+  register: basalt_engine_log
+  changed_when: false
+  failed_when: false
+  tags: [basalt, basalt_activate]
+
+# The readiness budget is the *engine's* own, and it is bounded. The
+# external wait below is deliberately longer than it, so that the engine's
+# own refusal to become ready is reported as the engine's failure rather
+# than as an Ansible timeout. The two are not the same thing: increasing
+# only the external timeout would disguise an internal readiness failure.
+- name: Bound the engine's own startup readiness
+  ansible.builtin.assert:
+    that:
+      - (basalt_start_timeout | int) > (basalt_engine_ready_s | int)
+    fail_msg: >-
+      the activation's external wait ({{ basalt_start_timeout }} s) must be
+      longer than the engine's own readiness budget
+      ({{ basalt_engine_ready_s }} s), so that the engine's own failure is
+      reported as the engine's failure
+    success_msg: "the external wait is longer than the engine's readiness budget"
+  tags: [basalt, basalt_activate]
+
 - name: Wait for the Basalt service to answer
   ansible.builtin.uri:
     url: "http://{{ basalt_bind_host }}:{{ basalt_port }}/v1/models"
     status_code: [200, 401, 403]
     timeout: 10
   register: basalt_probe
-  retries: "{{ basalt_start_retries | default(60) }}"
-  delay: "{{ basalt_start_delay | default(10) }}"
+  retries: "{{ ((basalt_start_timeout | int) // (basalt_start_delay | int)) | int }}"
+  delay: "{{ basalt_start_delay }}"
   until: basalt_probe is not failed
+  tags: [basalt, basalt_activate]
+
+# No orphan engine processes: the activation must leave exactly one engine
+# behind, and it must be the engine of *this* service.
+- name: Count the running Basalt engine processes
+  ansible.builtin.shell:
+    cmd: "pgrep -fc '{{ basalt_release_dir }}/bin/basalt serve' || true"
+  register: basalt_engine_count
+  changed_when: false
+  tags: [basalt, basalt_activate]
+
+- name: Refuse to leave an orphan engine behind
+  ansible.builtin.assert:
+    that:
+      - (basalt_engine_count.stdout | trim | int) == 1
+    fail_msg: >-
+      {{ basalt_engine_count.stdout | trim }} Basalt engine processes are
+      running; the activation must leave exactly one, so that no overlapping
+      engine allocations share the GPU
+    success_msg: "exactly one Basalt engine is running"
   tags: [basalt, basalt_activate]
 
 - name: Read the identity of the running Basalt service

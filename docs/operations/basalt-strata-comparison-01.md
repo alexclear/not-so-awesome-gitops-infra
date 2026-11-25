@@ -1,5 +1,27 @@
 # ACT-INFRA-BASALT-STRATA-COMPARISON-01 — Basalt against the incumbent Strata
 
+> ## ⚠️ This document's verdict is SUSPENDED
+>
+> The verdict `QUALIFIED_BASALT_PREFERRED` recorded below was reached on
+> measurements that a later independent review showed to be **contaminated**.
+> The benchmark's request marker was *appended* to the user message instead
+> of *prepended*, so every repetition of a "cold" cell shared almost the
+> whole prompt and the engines served most of it from their prefix caches.
+> At 128 K, the predecessor's raw counters show **108 380 of 130 061
+> prompt tokens served from cache** — 83.3 % — and only 21 681 tokens
+> actually processed.
+>
+> The document below is therefore preserved as a **historical experimental
+> observation**, with its limitations stated. Its numbers were not
+> corrected in place; they were left as they were recorded.
+>
+> The corrected results are in
+> [`docs/operations/basalt-strata-comparison-corr01.md`](basalt-strata-comparison-corr01.md),
+> and the corrected verdict is **`QUALIFIED_WORKLOAD_DEPENDENT`**.
+>
+> The corrected evidence is under
+> `.factory/evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01/`.
+
 This document records the installation of the **Basalt** inference engine on the
 unmanaged inference host `192.168.50.111` (`asus-x99-deluxe-ii`, one NVIDIA GeForce
 RTX 5060 Ti 16 GB, sm_120, 94.25 GiB of RAM and **no swap**), the comparison of it

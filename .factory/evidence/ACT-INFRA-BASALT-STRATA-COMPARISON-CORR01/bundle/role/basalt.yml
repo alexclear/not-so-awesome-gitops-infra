@@ -1,0 +1,22 @@
+---
+# The installation of the Basalt inference engine.
+#
+# The play targets the dedicated `basalt_hosts` group only. No other group
+# in the inventory names these hosts, and no other playbook targets the
+# group, so this play cannot reach an unrelated host.
+#
+# The play **installs** and it does **not start** the service. The
+# activation is a separate playbook, `basalt_activate.yml`, and it is the
+# only place where the service is started. Nothing here stops or touches
+# another inference engine: the incumbent on the target host keeps
+# running until an operator stops it deliberately.
+- name: Install the Basalt inference engine
+  hosts: basalt_hosts
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    basalt_activate: false
+  roles:
+    - role: basalt

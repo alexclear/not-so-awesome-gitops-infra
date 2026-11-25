@@ -1,0 +1,125 @@
+{
+ "api_key_fingerprint": "sha256:42840b2bf2db8343",
+ "base_url": "http://127.0.0.1:8080",
+ "gate": {
+  "failures": [
+   "PP512: repetition 0 failed (http_error: http_error)",
+   "PP512: the cold-prefix contract was not met (the repetitions share 534 tokens of a 512 token prompt; the limit is 74)"
+  ],
+  "passed": false
+ },
+ "generated_at": "2026-11-25T00:14:57Z",
+ "label": "negative-auth",
+ "model": "qwen3.8-flash-next-iq3_s",
+ "results": [
+  {
+   "case": "PP512",
+   "category": "performance",
+   "cold_validation": {
+    "accepted": false,
+    "case": "PP512",
+    "checks": {
+     "common_prefix": {
+      "limit_fraction": 0.02,
+      "limit_tokens": 74.24,
+      "measured": 534,
+      "verdict": "fail"
+     },
+     "engine_cache_counter": {
+      "cached_share_max": null,
+      "counter_known": true,
+      "repairs": [],
+      "verdict": "pass"
+     },
+     "engine_prefill_n": {
+      "measured": null,
+      "verdict": "not_measured"
+     }
+    },
+    "reasons": [
+     "the repetitions share 534 tokens of a 512 token prompt; the limit is 74"
+    ]
+   },
+   "common_prefix_tokens_max": 534,
+   "mode": "COLD_PREFILL",
+   "prompt_rendered_tokens": 512,
+   "runs": [
+    {
+     "cache_counter_known": false,
+     "cached_tokens": null,
+     "case": "PP512",
+     "category": "performance",
+     "chunks": 0,
+     "completion_tokens": null,
+     "content": "",
+     "content_chars": 0,
+     "e2e_decode_tps": null,
+     "e2e_s": 0.032512,
+     "engine_cache_n": null,
+     "engine_decode_ms": null,
+     "engine_decode_n": null,
+     "engine_decode_tps": null,
+     "engine_decode_tps_recomputed": null,
+     "engine_draft_accepted": null,
+     "engine_draft_n": null,
+     "engine_prefill_ms": null,
+     "engine_prefill_n": null,
+     "engine_prefill_tps": null,
+     "engine_prefill_tps_recomputed": null,
+     "engine_timings": null,
+     "engine_timings_raw": null,
+     "error": "{\"error\": {\"type\": \"authentication_error\", \"message\": \"missing or wrong API key\"}}",
+     "finish_reason": null,
+     "frozen_prompt_sha256": "dc093a6fc90ff6d8db3cd41d1bfa958668cda88a3c4ed71ede731973ab4577e7",
+     "http_status": 401,
+     "incomplete_tool_calls": null,
+     "marker": "PP512-r-0-20261124",
+     "max_tokens": 256,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens": null,
+     "output_budget_exhausted": false,
+     "prompt_rendered_tokens": 512,
+     "prompt_target_tokens": 512,
+     "prompt_tokens": null,
+     "reasoning": "",
+     "repetition": 0,
+     "request_bytes": 4060,
+     "request_sha256": "70383ddff179b02657de7811fdd0725cde4b36f4a75fb467facb07bb2e9da10d",
+     "status": "http_error",
+     "terminal_state": "http_error",
+     "tool_calls": null,
+     "total_tokens": null,
+     "ttft_s": null,
+     "ttft_visible_s": null,
+     "usage": null,
+     "wall_started": 1795565697.611
+    }
+   ],
+   "summary": {
+    "cached_tokens_median": null,
+    "completion_tokens_median": null,
+    "e2e_s_max": null,
+    "e2e_s_median": null,
+    "e2e_s_min": null,
+    "engine_decode_tps_median": null,
+    "engine_draft_accepted_median": null,
+    "engine_draft_n_median": null,
+    "engine_prefill_tps_median": null,
+    "failed": 1,
+    "newly_processed_tokens_median": null,
+    "ok": 0,
+    "prompt_tokens_median": null,
+    "repetitions": 1,
+    "ttft_s_max": null,
+    "ttft_s_median": null,
+    "ttft_s_min": null,
+    "ttft_visible_s_max": null,
+    "ttft_visible_s_median": null,
+    "ttft_visible_s_min": null
+   },
+   "warmups": []
+  }
+ ],
+ "suite_sha256": "5449af4792c8a08d3cac53cf8a5476001ca0260e1d92fe4579fd5c38b31af67c",
+ "suite_version": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01/harness-v2"
+}

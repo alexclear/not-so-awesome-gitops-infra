@@ -211,8 +211,25 @@ class TestIdempotence(unittest.TestCase):
         self.tasks = read("roles", "basalt", "tasks", "main.yml")
 
     def test_the_model_pack_is_skipped_when_it_is_current(self):
-        self.assertIn("basalt_model_pack_is_current", self.tasks)
-        self.assertIn("when: not (basalt_model_pack_is_current | bool)", self.tasks)
+        """The pack is adopted, not rebuilt, when it is already correct.
+
+        The corrective ACT replaced the predecessor's
+        ``basalt_model_pack_is_current`` fact with an explicit
+        *disposition*: ``adopt``, ``adopt_unverified``, ``rebuild`` or
+        ``build``. A missing expected digest must not authorise a rebuild.
+        """
+        self.assertIn("basalt_model_pack_disposition", self.tasks)
+        self.assertIn("when: basalt_model_pack_disposition in ['build', 'rebuild']",
+                      self.tasks)
+
+    def test_a_missing_expected_digest_does_not_authorise_a_rebuild(self):
+        """The disposition must distinguish 'absent' from 'unpinned'."""
+        self.assertIn("adopt_unverified", self.tasks)
+        self.assertIn("'adopt_unverified' if", self.tasks)
+
+    def test_an_existing_pack_is_adopted_without_a_reconversion(self):
+        self.assertIn("Adopt the installed Basalt model pack without rebuilding it",
+                      self.tasks)
 
     def test_the_release_archive_is_not_downloaded_twice(self):
         self.assertIn(

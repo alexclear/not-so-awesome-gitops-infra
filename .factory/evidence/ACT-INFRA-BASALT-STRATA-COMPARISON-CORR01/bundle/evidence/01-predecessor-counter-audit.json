@@ -1,0 +1,1832 @@
+{
+ "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
+ "cells": {
+  "CODE": {
+   "cold_prefill_valid": true,
+   "contamination": false,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "declared cold and measurably cold",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 54,
+     "prompt_tokens": 54,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 76,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.631205
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 76,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.565372
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 76,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.56597
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 54,
+     "prompt_tokens": 54,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.687999
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.64143
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.618099
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 54,
+     "prompt_tokens": 54,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.70991
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.629738
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 54,
+       "newly_processed_tokens": 54,
+       "prompt_tokens": 54,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.627405
+      }
+     ]
+    }
+   }
+  },
+  "JSON": {
+   "cold_prefill_valid": true,
+   "contamination": false,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "declared cold and measurably cold",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 77,
+     "prompt_tokens": 77,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.886406
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.90029
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.818364
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 77,
+     "prompt_tokens": 77,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.85663
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.861292
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.857948
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 77,
+     "prompt_tokens": 77,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.855321
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.82217
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 25,
+       "engine_prefill_n": 77,
+       "newly_processed_tokens": 77,
+       "prompt_tokens": 77,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.868511
+      }
+     ]
+    }
+   }
+  },
+  "PP127K": {
+   "cold_prefill_valid": false,
+   "contamination": true,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "DECLARED cold but measurably warm: relabelled as an incremental-prefill observation; the cold-prefill claim is withdrawn",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.787323,
+     "cached_tokens": 102400,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.787323,
+     "min_cached_share": 0.787323,
+     "newly_processed_tokens": 27661,
+     "prompt_tokens": 130061,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.787323,
+       "cached_tokens": 102400,
+       "completion_tokens": 21,
+       "engine_prefill_n": 27661,
+       "newly_processed_tokens": 27661,
+       "prompt_tokens": 130061,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 14.434778
+      },
+      {
+       "cached_share": 0.787323,
+       "cached_tokens": 102400,
+       "completion_tokens": 19,
+       "engine_prefill_n": 27661,
+       "newly_processed_tokens": 27661,
+       "prompt_tokens": 130061,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 14.430666
+      },
+      {
+       "cached_share": 0.787323,
+       "cached_tokens": 102400,
+       "completion_tokens": 21,
+       "engine_prefill_n": 27661,
+       "newly_processed_tokens": 27661,
+       "prompt_tokens": 130061,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 14.432378
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.833301,
+     "cached_tokens": 108380,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.833301,
+     "min_cached_share": 0.833301,
+     "newly_processed_tokens": 21681,
+     "prompt_tokens": 130061,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.833301,
+       "cached_tokens": 108380,
+       "completion_tokens": 19,
+       "engine_prefill_n": 21681,
+       "newly_processed_tokens": 21681,
+       "prompt_tokens": 130061,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 14.226762
+      },
+      {
+       "cached_share": 0.833301,
+       "cached_tokens": 108380,
+       "completion_tokens": 17,
+       "engine_prefill_n": 21681,
+       "newly_processed_tokens": 21681,
+       "prompt_tokens": 130061,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 14.28211
+      },
+      {
+       "cached_share": 0.833301,
+       "cached_tokens": 108380,
+       "completion_tokens": 19,
+       "engine_prefill_n": 21681,
+       "newly_processed_tokens": 21681,
+       "prompt_tokens": 130061,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 14.543511
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.833301,
+     "cached_tokens": 108380,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.833301,
+     "min_cached_share": 0.833301,
+     "newly_processed_tokens": 21681,
+     "prompt_tokens": 130061,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.833301,
+       "cached_tokens": 108380,
+       "completion_tokens": 21,
+       "engine_prefill_n": 21681,
+       "newly_processed_tokens": 21681,
+       "prompt_tokens": 130061,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 14.255256
+      },
+      {
+       "cached_share": 0.833301,
+       "cached_tokens": 108380,
+       "completion_tokens": 21,
+       "engine_prefill_n": 21681,
+       "newly_processed_tokens": 21681,
+       "prompt_tokens": 130061,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 14.276344
+      },
+      {
+       "cached_share": 0.833301,
+       "cached_tokens": 108380,
+       "completion_tokens": 17,
+       "engine_prefill_n": 21681,
+       "newly_processed_tokens": 21681,
+       "prompt_tokens": 130061,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 14.552279
+      }
+     ]
+    }
+   }
+  },
+  "PP16K": {
+   "cold_prefill_valid": true,
+   "contamination": false,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "declared cold and measurably cold",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 16396,
+     "prompt_tokens": 16396,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 7.826257
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 7.819128
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 7.812285
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 16396,
+     "prompt_tokens": 16396,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 8.852511
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 8.83711
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 8.857648
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 16396,
+     "prompt_tokens": 16396,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 8.864192
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 8.848999
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 16396,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 8.846907
+      }
+     ]
+    }
+   }
+  },
+  "PP32K": {
+   "cold_prefill_valid": false,
+   "contamination": true,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "DECLARED cold but measurably warm: relabelled as an incremental-prefill observation; the cold-prefill claim is withdrawn",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.499817,
+     "cached_tokens": 16384,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.499817,
+     "min_cached_share": 0.499817,
+     "newly_processed_tokens": 16396,
+     "prompt_tokens": 32780,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.499817,
+       "cached_tokens": 16384,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 32780,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 7.940954
+      },
+      {
+       "cached_share": 0.499817,
+       "cached_tokens": 16384,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 32780,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 7.944004
+      },
+      {
+       "cached_share": 0.499817,
+       "cached_tokens": 16384,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16396,
+       "newly_processed_tokens": 16396,
+       "prompt_tokens": 32780,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 7.93991
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.499908,
+     "cached_tokens": 16387,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.499908,
+     "min_cached_share": 0.499908,
+     "newly_processed_tokens": 16393,
+     "prompt_tokens": 32780,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.499908,
+       "cached_tokens": 16387,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16393,
+       "newly_processed_tokens": 16393,
+       "prompt_tokens": 32780,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 10.283104
+      },
+      {
+       "cached_share": 0.499908,
+       "cached_tokens": 16387,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16393,
+       "newly_processed_tokens": 16393,
+       "prompt_tokens": 32780,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 10.236091
+      },
+      {
+       "cached_share": 0.499908,
+       "cached_tokens": 16387,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16393,
+       "newly_processed_tokens": 16393,
+       "prompt_tokens": 32780,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 10.222016
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.499908,
+     "cached_tokens": 16387,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.499908,
+     "min_cached_share": 0.499908,
+     "newly_processed_tokens": 16393,
+     "prompt_tokens": 32780,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.499908,
+       "cached_tokens": 16387,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16393,
+       "newly_processed_tokens": 16393,
+       "prompt_tokens": 32780,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 10.287576
+      },
+      {
+       "cached_share": 0.499908,
+       "cached_tokens": 16387,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16393,
+       "newly_processed_tokens": 16393,
+       "prompt_tokens": 32780,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 10.232819
+      },
+      {
+       "cached_share": 0.499908,
+       "cached_tokens": 16387,
+       "completion_tokens": 19,
+       "engine_prefill_n": 16393,
+       "newly_processed_tokens": 16393,
+       "prompt_tokens": 32780,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 10.191692
+      }
+     ]
+    }
+   }
+  },
+  "PP4K": {
+   "cold_prefill_valid": true,
+   "contamination": false,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "declared cold and measurably cold",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 4107,
+     "prompt_tokens": 4107,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 2.559171
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 2.550228
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 2.600949
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 4107,
+     "prompt_tokens": 4107,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 7.119255
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 7.118694
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 7.122234
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 4107,
+     "prompt_tokens": 4107,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 7.152194
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 7.120902
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 21,
+       "engine_prefill_n": 4107,
+       "newly_processed_tokens": 4107,
+       "prompt_tokens": 4107,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 7.093915
+      }
+     ]
+    }
+   }
+  },
+  "PP512": {
+   "cold_prefill_valid": true,
+   "contamination": false,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "declared cold and measurably cold",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 524,
+     "prompt_tokens": 524,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 1.136033
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 1.112112
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 1.108015
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 524,
+     "prompt_tokens": 524,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 1.330643
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 1.355516
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 1.423609
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 524,
+     "prompt_tokens": 524,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 1.428453
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 1.42461
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 19,
+       "engine_prefill_n": 524,
+       "newly_processed_tokens": 524,
+       "prompt_tokens": 524,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 1.428659
+      }
+     ]
+    }
+   }
+  },
+  "PP64K": {
+   "cold_prefill_valid": false,
+   "contamination": true,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "DECLARED cold but measurably warm: relabelled as an incremental-prefill observation; the cold-prefill claim is withdrawn",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.628791,
+     "cached_tokens": 41216,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.628791,
+     "min_cached_share": 0.628791,
+     "newly_processed_tokens": 24332,
+     "prompt_tokens": 65548,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.628791,
+       "cached_tokens": 41216,
+       "completion_tokens": 21,
+       "engine_prefill_n": 24332,
+       "newly_processed_tokens": 24332,
+       "prompt_tokens": 65548,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 11.640261
+      },
+      {
+       "cached_share": 0.628791,
+       "cached_tokens": 41216,
+       "completion_tokens": 21,
+       "engine_prefill_n": 24332,
+       "newly_processed_tokens": 24332,
+       "prompt_tokens": 65548,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 11.640696
+      },
+      {
+       "cached_share": 0.628791,
+       "cached_tokens": 41216,
+       "completion_tokens": 19,
+       "engine_prefill_n": 24332,
+       "newly_processed_tokens": 24332,
+       "prompt_tokens": 65548,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 11.647277
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.666595,
+     "cached_tokens": 43694,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.666595,
+     "min_cached_share": 0.666595,
+     "newly_processed_tokens": 21854,
+     "prompt_tokens": 65548,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.666595,
+       "cached_tokens": 43694,
+       "completion_tokens": 21,
+       "engine_prefill_n": 21854,
+       "newly_processed_tokens": 21854,
+       "prompt_tokens": 65548,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 13.114944
+      },
+      {
+       "cached_share": 0.666595,
+       "cached_tokens": 43694,
+       "completion_tokens": 21,
+       "engine_prefill_n": 21854,
+       "newly_processed_tokens": 21854,
+       "prompt_tokens": 65548,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 13.139961
+      },
+      {
+       "cached_share": 0.666595,
+       "cached_tokens": 43694,
+       "completion_tokens": 19,
+       "engine_prefill_n": 21854,
+       "newly_processed_tokens": 21854,
+       "prompt_tokens": 65548,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 13.160519
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.666595,
+     "cached_tokens": 43694,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.666595,
+     "min_cached_share": 0.666595,
+     "newly_processed_tokens": 21854,
+     "prompt_tokens": 65548,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.666595,
+       "cached_tokens": 43694,
+       "completion_tokens": 21,
+       "engine_prefill_n": 21854,
+       "newly_processed_tokens": 21854,
+       "prompt_tokens": 65548,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 13.114333
+      },
+      {
+       "cached_share": 0.666595,
+       "cached_tokens": 43694,
+       "completion_tokens": 21,
+       "engine_prefill_n": 21854,
+       "newly_processed_tokens": 21854,
+       "prompt_tokens": 65548,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 13.142534
+      },
+      {
+       "cached_share": 0.666595,
+       "cached_tokens": 43694,
+       "completion_tokens": 21,
+       "engine_prefill_n": 21854,
+       "newly_processed_tokens": 21854,
+       "prompt_tokens": 65548,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 13.172063
+      }
+     ]
+    }
+   }
+  },
+  "PP96K": {
+   "cold_prefill_valid": false,
+   "contamination": true,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "DECLARED cold but measurably warm: relabelled as an incremental-prefill observation; the cold-prefill claim is withdrawn",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.72387,
+     "cached_tokens": 71168,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.72387,
+     "min_cached_share": 0.72387,
+     "newly_processed_tokens": 27148,
+     "prompt_tokens": 98316,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.72387,
+       "cached_tokens": 71168,
+       "completion_tokens": 21,
+       "engine_prefill_n": 27148,
+       "newly_processed_tokens": 27148,
+       "prompt_tokens": 98316,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 13.482412
+      },
+      {
+       "cached_share": 0.72387,
+       "cached_tokens": 71168,
+       "completion_tokens": 21,
+       "engine_prefill_n": 27148,
+       "newly_processed_tokens": 27148,
+       "prompt_tokens": 98316,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 13.483902
+      },
+      {
+       "cached_share": 0.72387,
+       "cached_tokens": 71168,
+       "completion_tokens": 21,
+       "engine_prefill_n": 27148,
+       "newly_processed_tokens": 27148,
+       "prompt_tokens": 98316,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 13.477467
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.799951,
+     "cached_tokens": 78648,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.799951,
+     "min_cached_share": 0.799951,
+     "newly_processed_tokens": 19668,
+     "prompt_tokens": 98316,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.799951,
+       "cached_tokens": 78648,
+       "completion_tokens": 21,
+       "engine_prefill_n": 19668,
+       "newly_processed_tokens": 19668,
+       "prompt_tokens": 98316,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 12.895931
+      },
+      {
+       "cached_share": 0.799951,
+       "cached_tokens": 78648,
+       "completion_tokens": 21,
+       "engine_prefill_n": 19668,
+       "newly_processed_tokens": 19668,
+       "prompt_tokens": 98316,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 12.892779
+      },
+      {
+       "cached_share": 0.799951,
+       "cached_tokens": 78648,
+       "completion_tokens": 19,
+       "engine_prefill_n": 19668,
+       "newly_processed_tokens": 19668,
+       "prompt_tokens": 98316,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 12.958731
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.799951,
+     "cached_tokens": 78648,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.799951,
+     "min_cached_share": 0.799951,
+     "newly_processed_tokens": 19668,
+     "prompt_tokens": 98316,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.799951,
+       "cached_tokens": 78648,
+       "completion_tokens": 21,
+       "engine_prefill_n": 19668,
+       "newly_processed_tokens": 19668,
+       "prompt_tokens": 98316,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 12.897258
+      },
+      {
+       "cached_share": 0.799951,
+       "cached_tokens": 78648,
+       "completion_tokens": 21,
+       "engine_prefill_n": 19668,
+       "newly_processed_tokens": 19668,
+       "prompt_tokens": 98316,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 12.890759
+      },
+      {
+       "cached_share": 0.799951,
+       "cached_tokens": 78648,
+       "completion_tokens": 21,
+       "engine_prefill_n": 19668,
+       "newly_processed_tokens": 19668,
+       "prompt_tokens": 98316,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 12.956121
+      }
+     ]
+    }
+   }
+  },
+  "PREFIX_REUSE": {
+   "cold_prefill_valid": null,
+   "contamination": false,
+   "declared_mode": "prefix_reuse_by_design",
+   "disposition": "an intentional prefix-reuse measurement; it is valid as a reuse measurement and is not a cold prefill",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.999573,
+     "cached_tokens": 16377,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.999573,
+     "min_cached_share": 0.999573,
+     "newly_processed_tokens": 7,
+     "prompt_tokens": 16384,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 21,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.067741
+      },
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 21,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.074198
+      },
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 21,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.056137
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.999573,
+     "cached_tokens": 16377,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.999573,
+     "min_cached_share": 0.999573,
+     "newly_processed_tokens": 7,
+     "prompt_tokens": 16384,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 19,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.103419
+      },
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 19,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.09771
+      },
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 19,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.095639
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.999573,
+     "cached_tokens": 16377,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.999573,
+     "min_cached_share": 0.999573,
+     "newly_processed_tokens": 7,
+     "prompt_tokens": 16384,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 19,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.099824
+      },
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 19,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.098551
+      },
+      {
+       "cached_share": 0.999573,
+       "cached_tokens": 16377,
+       "completion_tokens": 19,
+       "engine_prefill_n": 7,
+       "newly_processed_tokens": 7,
+       "prompt_tokens": 16384,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.089624
+      }
+     ]
+    }
+   }
+  },
+  "PROSE": {
+   "cold_prefill_valid": true,
+   "contamination": false,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "declared cold and measurably cold",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 49,
+     "prompt_tokens": 49,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 67,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.509479
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 57,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.497573
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 67,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.469356
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 49,
+     "prompt_tokens": 49,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 59,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.582777
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 61,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.57798
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 65,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.555031
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 49,
+     "prompt_tokens": 49,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": 0.577569
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 63,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": 0.571936
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 64,
+       "engine_prefill_n": 49,
+       "newly_processed_tokens": 49,
+       "prompt_tokens": 49,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 0.52667
+      }
+     ]
+    }
+   }
+  },
+  "TOOLCALL": {
+   "cold_prefill_valid": true,
+   "contamination": false,
+   "declared_mode": "cold_prefix_by_design",
+   "disposition": "declared cold and measurably cold",
+   "per_engine": {
+    "BASALT_B": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 360,
+     "prompt_tokens": 360,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": null
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": null
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": null
+      }
+     ]
+    },
+    "STRATA_A": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 360,
+     "prompt_tokens": 360,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": null
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": null
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": null
+      }
+     ]
+    },
+    "STRATA_A_PRIME": {
+     "cached_share": 0.0,
+     "cached_tokens": 0,
+     "cached_tokens_identical_across_reps": true,
+     "max_cached_share": 0.0,
+     "min_cached_share": 0.0,
+     "newly_processed_tokens": 360,
+     "prompt_tokens": 360,
+     "repetitions": 3,
+     "reps": [
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 0,
+       "status": "ok",
+       "ttft_s": null
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 28,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 1,
+       "status": "ok",
+       "ttft_s": null
+      },
+      {
+       "cached_share": 0.0,
+       "cached_tokens": 0,
+       "completion_tokens": 41,
+       "engine_prefill_n": 360,
+       "newly_processed_tokens": 360,
+       "prompt_tokens": 360,
+       "repetition": 2,
+       "status": "ok",
+       "ttft_s": 1.962813
+      }
+     ]
+    }
+   }
+  }
+ },
+ "deliverable": "01-predecessor-counter-audit",
+ "predecessor_evidence": ".evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-01",
+ "predecessor_suite_declared_modes": {
+  "declared_cold": [
+   "CODE",
+   "JSON",
+   "PP127K",
+   "PP16K",
+   "PP32K",
+   "PP4K",
+   "PP512",
+   "PP64K",
+   "PP96K",
+   "PROSE",
+   "TOOLCALL"
+  ],
+  "declared_reuse": [
+   "PREFIX_REUSE"
+  ],
+  "note": "The predecessor's suite declared cold_prefix per case. A case with cold_prefix=false was an intentional prefix-reuse case and is not a contamination: the contamination is in the cases that were DECLARED cold and were not."
+ },
+ "review_claim_reconciliation": {
+  "PP127K": {
+   "artifact_actual": {
+    "cached_tokens": 108380,
+    "newly_processed_tokens": 21681,
+    "prompt_tokens": 130061
+   },
+   "confirmed": true,
+   "review_claimed": {
+    "cached_tokens": 108380,
+    "newly_processed_tokens": 21681,
+    "prompt_tokens": 130061
+   }
+  },
+  "PP32K": {
+   "artifact_actual": {
+    "cached_tokens": 16387,
+    "newly_processed_tokens": 16393,
+    "prompt_tokens": 32780
+   },
+   "confirmed": true,
+   "review_claimed": {
+    "cached_tokens": 16387,
+    "newly_processed_tokens": 16393,
+    "prompt_tokens": 32780
+   }
+  },
+  "PP64K": {
+   "artifact_actual": {
+    "cached_tokens": 43694,
+    "newly_processed_tokens": 21854,
+    "prompt_tokens": 65548
+   },
+   "confirmed": true,
+   "review_claimed": {
+    "cached_tokens": 43694,
+    "newly_processed_tokens": 21854,
+    "prompt_tokens": 65548
+   }
+  },
+  "PP96K": {
+   "artifact_actual": {
+    "cached_tokens": 78648,
+    "newly_processed_tokens": 19668,
+    "prompt_tokens": 98316
+   },
+   "confirmed": true,
+   "review_claimed": {
+    "cached_tokens": 78648,
+    "newly_processed_tokens": 19668,
+    "prompt_tokens": 98316
+   }
+  }
+ },
+ "sources": {
+  "BASALT_B": {
+   "path": ".evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-01/11-basalt-benchmark/basalt-benchmark.json",
+   "sha256": "703a8c3f855fca8e76bacf690cdd4b223f36d65008ca4861e2aa6cec0a1367e7"
+  },
+  "STRATA_A": {
+   "path": ".evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-01/05-strata-baseline/strata-baseline.json",
+   "sha256": "fbf87ad8f46a2f77e81acc234fa3e84171b3e5e10bcbc26b2a0c8d9f27fa8472"
+  },
+  "STRATA_A_PRIME": {
+   "path": ".evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-01/05-strata-baseline/strata-restored.json",
+   "sha256": "dc8d1641c57bff6d0ae99050faac2d1e274c80aeebb271b0fdad9acaf0e9c6ea"
+  }
+ },
+ "verdicts": {
+  "cells_by_design_reuse": [
+   "PREFIX_REUSE"
+  ],
+  "cells_contaminated": [
+   "PP127K",
+   "PP32K",
+   "PP64K",
+   "PP96K"
+  ],
+  "cells_valid_cold": [
+   "CODE",
+   "JSON",
+   "PP16K",
+   "PP4K",
+   "PP512",
+   "PROSE",
+   "TOOLCALL"
+  ],
+  "corrective_disposition": "The cold-prefix cells from 32 K upwards are not cold prefill measurements: they are incremental-prefill measurements. They are relabelled, not deleted. The predecessor's 36/36 successes therefore do not establish a cold prefill from 32 K to 128 K on either engine.",
+  "predecessor_verdict": "QUALIFIED_BASALT_PREFERRED"
+ }
+}

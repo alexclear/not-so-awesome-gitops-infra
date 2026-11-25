@@ -1,105 +1,95 @@
 {
-  "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-01",
+  "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
   "authoritative_for_digest": true,
-  "base": "d18f497c5d62dc15b2e241f1897b2599b237aeec",
+  "base": "22b09716abcb75ccf3f8dfd75085b2316ddb22c0",
   "changed_files": [
-    ".gitignore",
-    "ansible/inventory/homelab.ini",
-    "ansible/playbooks/basalt.yml",
-    "ansible/playbooks/basalt_activate.yml",
+    ".factory/evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
     "ansible/roles/basalt/defaults/main.yml",
-    "ansible/roles/basalt/files/agentic.py",
-    "ansible/roles/basalt/files/build_pack.sh",
-    "ansible/roles/basalt/files/collect.py",
+    "ansible/roles/basalt/files/activate_basalt.sh",
+    "ansible/roles/basalt/files/basalt_ready_patch.py",
+    "ansible/roles/basalt/files/basalt_watchdog.sh",
+    "ansible/roles/basalt/files/cancel_probe.py",
+    "ansible/roles/basalt/files/compare.py",
     "ansible/roles/basalt/files/harness.py",
     "ansible/roles/basalt/files/make_suite.py",
-    "ansible/roles/basalt/files/verify_pack.sh",
-    "ansible/roles/basalt/handlers/main.yml",
-    "ansible/roles/basalt/meta/main.yml",
+    "ansible/roles/basalt/files/memguard.py",
+    "ansible/roles/basalt/files/pack_identity.py",
+    "ansible/roles/basalt/files/promptlib.py",
+    "ansible/roles/basalt/files/verify_pack_full.sh",
     "ansible/roles/basalt/tasks/activate.yml",
     "ansible/roles/basalt/tasks/main.yml",
     "ansible/roles/basalt/templates/basalt.service.j2",
-    "ansible/roles/basalt/templates/basalt_config.json.j2",
+    "ansible/tests/test_basalt_corr01_role.py",
+    "ansible/tests/test_basalt_harness_corr01.py",
     "ansible/tests/test_basalt_role.py",
     "docs/operations/basalt-strata-comparison-01.md"
   ],
+  "evidence_root": ".factory/evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
+  "exit_verdict": "QUALIFIED_WORKLOAD_DEPENDENT",
   "gates": [
     {
-      "name": "PLATFORM_COMPATIBILITY",
+      "name": "ENTRY_INVARIANTS",
       "status": "PASS"
     },
     {
-      "name": "INCUMBENT_RECOVERY",
+      "name": "PREDECESSOR_EVIDENCE_PRESERVED",
       "status": "PASS"
     },
     {
-      "name": "BASELINE_ESTABLISHED",
+      "name": "P0_DEFECT_REPRODUCED_AND_DETECTED",
       "status": "PASS"
     },
     {
-      "name": "VERSION_PINNED",
+      "name": "P1_HARNESS_FAIL_CLOSED",
       "status": "PASS"
     },
     {
-      "name": "MODEL_PROVENANCE",
+      "name": "P2_COLD_PREFIX_CONTRACT",
       "status": "PASS"
     },
     {
-      "name": "CONTEXT_131072_QUALIFIED",
+      "name": "P3_MEMORY_SAFETY",
       "status": "PASS"
     },
     {
-      "name": "RAM_RESIDENCY_PROVEN",
+      "name": "P4_ARTIFACT_ADOPTION",
       "status": "PASS"
     },
     {
-      "name": "BENCHMARK_MATRIX_COMPLETE",
+      "name": "P4_MODEL_BYTE_PARITY",
+      "status": "NOT_ESTABLISHED"
+    },
+    {
+      "name": "P5_STARTUP_AND_RECOVERY",
       "status": "PASS"
     },
     {
-      "name": "AGENTIC_CORRECTNESS",
+      "name": "P6_CORRECTED_BENCHMARK",
       "status": "PASS"
     },
     {
-      "name": "A_B_A_CONTROL",
+      "name": "P7_CACHE_CORRECTNESS",
+      "status": "PASS_NO_REPRODUCTION"
+    },
+    {
+      "name": "P8_TELEMETRY_AND_RESTORATION",
       "status": "PASS"
     },
     {
-      "name": "STRATA_RESTORED",
+      "name": "P9_CORRECTED_REPORT",
       "status": "PASS"
     },
     {
-      "name": "PROVISIONING_VERIFIED",
+      "name": "REVIEW_BUNDLE_COMPLETE",
       "status": "PASS"
     },
     {
-      "name": "EVIDENCE_CHECKSUMS",
-      "status": "PASS"
-    },
-    {
-      "name": "NO_SECRET_EXPOSURE",
-      "status": "PASS"
-    },
-    {
-      "name": "LINT_PRODUCTION_PROFILE",
-      "status": "PASS"
-    },
-    {
-      "name": "UNIT_TESTS",
-      "status": "PASS"
-    },
-    {
-      "name": "BASELINE_FAILURES_UNCHANGED",
-      "status": "PASS"
+      "name": "OPERATIONAL_PROMOTION",
+      "status": "BLOCKED"
     }
   ],
-  "generated_at": "2026-11-24T21:50:16Z",
-  "head": "d18f497c5d62dc15b2e241f1897b2599b237aeec",
-  "index": "df9759ecc7fc249788304094918c9c350afe4d33",
-  "overall_status": "available",
-  "repository": "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra",
-  "source_status": "present",
-  "state_binding": "BOUND",
-  "untracked_files": [],
-  "whitespace_errors": []
+  "notes": "The predecessor's verdict QUALIFIED_BASALT_PREFERRED is suspended. The corrected measurements establish QUALIFIED_WORKLOAD_DEPENDENT: Basalt wins every verified cold-prefill cell and three of the four sustained-decode classes, loses the code class by 1.7 %, and pays a 767 s disk-bound start on this host. The model's byte parity is explicitly NOT established.",
+  "predecessor_verdict": "QUALIFIED_BASALT_PREFERRED",
+  "predecessor_verdict_state": "suspended",
+  "schema_version": "1.0"
 }

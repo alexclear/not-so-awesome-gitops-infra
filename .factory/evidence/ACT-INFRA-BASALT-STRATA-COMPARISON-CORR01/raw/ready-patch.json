@@ -1,0 +1,7 @@
+{
+ "applied": true,
+ "has_os_import": true,
+ "patched": true,
+ "path": "/opt/basalt/basalt-v0.5.7-linux-x64/serve/engine/process.py",
+ "upstream_constant": null
+}
