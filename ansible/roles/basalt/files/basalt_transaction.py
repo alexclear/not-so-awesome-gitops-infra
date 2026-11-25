@@ -75,6 +75,7 @@ import errno
 import fcntl
 import json
 import os
+import subprocess
 import time
 import uuid
 
@@ -726,7 +727,7 @@ class SystemdEngineAdapter(Adapter):
         the table in. A process that holds the table in RAM therefore
         reports a locked set far larger than the ordinary mappings.
         """
-        pids = self.engine_pids()
+        pids = self.engine_tree_pids()
         report = {"locked_bytes": 0, "rss_bytes": 0, "pids": pids,
                   "resident": False, "threshold_bytes": RESIDENCY_THRESHOLD_BYTES}
         for pid in pids:
@@ -741,6 +742,34 @@ class SystemdEngineAdapter(Adapter):
                 continue
         report["resident"] = report["locked_bytes"] >= RESIDENCY_THRESHOLD_BYTES
         return report
+
+    def engine_tree_pids(self) -> list:
+        """The unit's main process **and** its descendants.
+
+        The unit's main process is the server; the engine's ``serve``
+        child is its descendant, and the child is the process that holds
+        the model and the table. Measuring only the main process would
+        report the server's own mappings and would find no residency.
+        """
+        pids = list(self.engine_pids())
+        frontier = list(pids)
+        while frontier:
+            current = frontier.pop()
+            try:
+                out = subprocess.run(["pgrep", "-P", str(current)],
+                                     capture_output=True, text=True, timeout=30)
+            except Exception:  # noqa: BLE001
+                continue
+            for line in (out.stdout or "").split():
+                try:
+                    child = int(line)
+                except ValueError:
+                    continue
+                if child not in pids:
+                    pids.append(child)
+                    frontier.append(child)
+        return sorted(pids)
+
 
     def authenticated_inference(self) -> dict:
         """One authenticated inference.

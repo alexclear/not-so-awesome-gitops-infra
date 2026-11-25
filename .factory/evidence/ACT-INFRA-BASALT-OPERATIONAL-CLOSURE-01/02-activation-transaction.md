@@ -137,7 +137,36 @@ Both are covered by the nine behavioural tests of
 atomicity of the armed record, the wait for the contract, the two
 fallbacks, the idempotent restore, the restore's bound and the disarm.
 
-## 6. The live cycle's complete observations
+## 6. The residency check, and the sixth defect the live cycle found
+
+The residency is established from the **host**, because the engine's
+HTTP surface does not report it: the n-gram table is *locked into RAM*,
+and the host's own `VmLck` says how much of the process's memory is
+page-locked.
+
+The incumbent's own figures, measured on the host:
+
+```
+pid 1936159   VmLck: 28125136 kB   (26.8 GiB)   VmRSS: 79434740 kB
+```
+
+26.8 GiB locked — exactly the n-gram table. The measurement is
+therefore a **real** signal, and a process that does not hold the table
+in RAM reports a locked set far smaller.
+
+The **sixth defect** the live cycle found: the measurement was taken
+over the unit's **main process** only. The unit's main process is the
+*server*; the engine's `serve` **child** is the process that holds the
+model and the table. Measuring the main process therefore reported the
+server's own mappings and found no residency at all — and the
+transaction refused an engine that was, in fact, resident.
+
+The repair: the measurement covers the unit's **whole process tree**,
+the main process and its descendants. The test is
+`test_a_non_resident_engine_rolls_back`, and the residency's own
+threshold is a constant of the module.
+
+## 7. The live cycle's complete observations
 
 The live cycle exercised **both** directions on the live host:
 
