@@ -119,6 +119,7 @@ class TestTheRestore(SupervisorCase):
         self.assertEqual([c for c in calls if "start" in c], [])
 
     def test_the_restore_uses_the_contract(self):
+        """The restore runs the contract's own start command."""
         calls = []
 
         def runner(argv, **kwargs):
@@ -130,8 +131,34 @@ class TestTheRestore(SupervisorCase):
             return Proc()
 
         self.supervisor.runner = runner
+        # the bound is short: the restore is **retried**, and the test
+        # only cares about the command it ran.
+        self.supervisor.restore_timeout_s = 1
         self.supervisor.restore(CONTRACT)
         self.assertIn(CONTRACT["start"], calls)
+
+    def test_the_restore_is_retried_within_its_bound(self):
+        """The control program caps its own wait below the restoration.
+
+        The restore must therefore be retried, and the retry is what
+        makes the restoration reliable on a host whose restoration is
+        slower than the cap.
+        """
+        attempts = []
+
+        def runner(argv, **kwargs):
+            attempts.append(argv)
+            class Proc:
+                returncode = 0
+                stdout = "launch-iq3_s-128k: stopped"
+                stderr = ""
+            return Proc()
+
+        self.supervisor.runner = runner
+        self.supervisor.restore_timeout_s = 1
+        self.supervisor.restore(CONTRACT)
+        self.assertGreater(len(attempts), 1,
+                           "the restore was attempted only once")
 
 
 class TestTheWatch(SupervisorCase):
@@ -175,6 +202,7 @@ class TestTheWatch(SupervisorCase):
             return 0
 
         self.supervisor.restore = spy
+        self.supervisor.restore_timeout_s = 2
 
         def start_the_engine():
             time.sleep(0.2)
@@ -218,6 +246,7 @@ class TestTheWatch(SupervisorCase):
         restored = []
         self.supervisor.restore = lambda contract: restored.append(contract) or 0
         self.supervisor.wait_for_restore = lambda contract: True
+        self.supervisor.restore_timeout_s = 2
         import threading
 
         def stop_the_engine():
