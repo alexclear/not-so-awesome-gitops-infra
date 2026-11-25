@@ -437,7 +437,7 @@ class Transaction:
             residency = self.adapters.engine_residency()
             identity["residency"] = residency
             identity["resident"] = bool(residency.get("resident"))
-        deadline = self.monotonic() + float(self.params.get("load_timeout_s", 1800))
+        deadline = self.monotonic() + float(self.params.get("load_timeout_s", 4200))
         while (self.monotonic() < deadline
                and identity.get("loaded") is not True
                and self.adapters.engine_identity().get("loaded") is not True):

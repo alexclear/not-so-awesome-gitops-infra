@@ -170,13 +170,25 @@ basalt_convert_headroom_mib: 8192
 # environment. The value is a *readiness* budget, not a start deadline:
 # the two are kept separate so that an internal readiness failure is not
 # disguised by a longer external timeout.
-basalt_engine_ready_s: 900
+# The **measured** value on this host is 3600. The start is disk-bound:
+# the 26.8 GiB n-gram table is placed in about 374 s at 69-80 MB/s and
+# the 51.3 GiB of the model weights follow at 60-170 MB/s, so the whole
+# load takes about 2 000 s. Upstream's 900 s is therefore **shorter than
+# the host's real start**, and the engine reports "did not report READY
+# within 900 s" and exits -- a slow-but-successful start that is
+# indistinguishable from a hung one. That is precisely the defect the
+# readiness patch exists to repair, and the budget must be set from
+# the measurement and not from upstream's default.
+basalt_engine_ready_s: 3600
 
 # The activation's own external wait, in seconds, and the delay between
 # its probes. The external wait is deliberately **longer** than the
 # engine's readiness budget, so that the engine's own failure is reported
 # as the engine's failure rather than as an Ansible timeout.
-basalt_start_timeout: 1200
+# With the engine's budget at 3600 s the external wait is 4200 s: the
+# engine's own failure must be reported as the engine's failure, and
+# the activation's own budget must not expire first.
+basalt_start_timeout: 4200
 basalt_start_delay: 5
 
 # The paths of the incumbent's API key and of the host's saved profile.

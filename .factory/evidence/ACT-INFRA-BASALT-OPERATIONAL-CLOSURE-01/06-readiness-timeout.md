@@ -90,7 +90,39 @@ The predecessor validated the budget **after** the service had already
 been started — and therefore already holding the GPU. The assertion is
 now the **first** thing the activation does.
 
-## 5. The qualification
+## 5. The measurement, and the budget it forces
+
+The live cycle established that upstream's 900-second budget is
+**shorter than this host's real start**:
+
+```
+[server] loading the n-gram table into system ram   26.8 GiB   374.1 s
+[server] loading model weights                        51.3 GiB   ~1 600 s
+[server] error: the engine did not report READY within 900 s
+```
+
+The engine's own log reports the failure as its own, and the engine
+exits. This is exactly the defect the readiness patch exists to repair:
+*a slow-but-successful start that is indistinguishable from a hung
+one*. The patch made the budget configurable; the budget now has to be
+set from the **measurement** and not from upstream's default.
+
+| The budget | Before | After |
+|---|---:|---:|
+| `basalt_engine_ready_s` — the engine's own readiness budget | 900 | **3600** |
+| `basalt_start_timeout` — the activation's external wait | 1200 | **4200** |
+| the transaction's model-load budget | 1800 | **4200** |
+
+The ordering is preserved and is still asserted **before** anything is
+started: the external wait is longer than the engine's own budget, so
+the engine's failure is reported as the engine's failure and the
+activation's own budget does not expire first.
+
+The measurement is recorded in the role's defaults, next to the value,
+with the reasoning — so that the next operator reads the *reason* and
+not only the number.
+
+## 6. The qualification
 
 The 20 tests in `ansible/tests/test_basalt_closure_readiness.py` are
 behavioural: they execute the **actual** resolver and the **actual**

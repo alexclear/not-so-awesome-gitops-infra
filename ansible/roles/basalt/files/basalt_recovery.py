@@ -64,6 +64,31 @@ class Supervisor:
 
     # --- the contract ------------------------------------------------------
 
+    def read_armed(self) -> dict:
+        """The supervisor's own armed record, with the contract it holds."""
+        try:
+            with open(self.armed_path, "r", encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def contract_of(self, request: dict) -> dict:
+        """The contract, from the request or, failing that, from the
+        supervisor's own armed record.
+
+        The request file carries the contract in **every** phase: the
+        arming writes it, and the rollback request writes it again
+        together with the reason. A rollback request that replaced the
+        contract would leave the supervisor with a reason and no way to
+        restore the incumbent.
+        """
+        contract = request.get("contract") or {}
+        if contract.get("start"):
+            return contract
+        armed = self.read_armed()
+        return armed.get("contract") or {}
+
+
     def read_request(self) -> dict:
         """The transaction's request: the contract and the arming time."""
         try:
