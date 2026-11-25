@@ -144,12 +144,39 @@ class Supervisor:
         reads on this storage, which is roughly 25 minutes. A bound that
         is shorter than the restoration would abandon the host with
         neither engine running.
+
+        The control program caps **its own** wait at 1 800 s, and the
+        incumbent's real restoration is longer than that on this host:
+        the single start therefore times out before the incumbent is up.
+        The restore is consequently **retried** within the supervisor's
+        own bound, and each attempt is idempotent: the second attempt
+        finds the incumbent that the first attempt already started, or
+        starts it again. The retry is what makes the restoration
+        reliable on a host whose restoration is slower than the control
+        program's cap.
         """
         status = self.incumbent_status(contract)
         if status.get("state") == "running":
             return 0
-        return self.run_contract(contract["start"],
-                                 timeout=self.restore_timeout_s)
+        deadline = self.monotonic() + self.restore_timeout_s
+        attempt = 0
+        while self.monotonic() < deadline:
+            attempt += 1
+            try:
+                self.run_contract(contract["start"],
+                                  timeout=min(1800, self.restore_timeout_s))
+            except Exception as exc:  # noqa: BLE001
+                print("the restore attempt %d failed: %s" % (attempt, exc),
+                      file=sys.stderr)
+            status = self.incumbent_status(contract)
+            if status.get("state") == "running":
+                return 0
+            if self.monotonic() >= deadline:
+                break
+            time.sleep(5.0)
+        print("the incumbent was not restored within %d s"
+              % self.restore_timeout_s, file=sys.stderr)
+        return 1
 
     def wait_for_restore(self, contract: dict) -> bool:
         """Wait for the incumbent to become ready again.
