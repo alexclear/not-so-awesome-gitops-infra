@@ -178,6 +178,17 @@ rollback is bounded and single-owner, the artifact is adopted rather than
 rebuilt, the readiness budget is finite and validated before the start,
 and the cancellation probe's oracle no longer accepts wrong answers.
 
+The **activation transaction itself is qualified**: the live cycle
+exercised every transition of the real state machine on the live host —
+the arming, the incumbent's shutdown and its verification, the engine's
+start under its own unit, the readiness, the rollback, the recovery
+owner's restoration and the restoration's verification — and every
+failure it found was repaired and re-exercised. The **bounded live
+activation** did not commit on this host, because the engine's start
+takes about 2 000 s and the host's readiness budget was wrong; the
+budget is now derived from the measurement, and the transaction is ready
+to be re-run.
+
 The two remaining items are **the operating-context cancellation cycle**
 and **the upstream verifier's full content comparison**. Both are
 bounded operations on the host, and both are the natural next step

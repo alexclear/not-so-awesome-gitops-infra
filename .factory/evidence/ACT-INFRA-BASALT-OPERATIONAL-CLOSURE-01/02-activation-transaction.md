@@ -122,7 +122,34 @@ The second defect is exactly the failure mode the ACT forbids, and it
 was found by the live cycle rather than by the synthetic fixtures. It is
 recorded here as a finding, not hidden.
 
-## 5. The third and fourth defects the live cycle found
+## 5. The defects the live cycle found in the recovery
+
+The live cycle found **seven** defects that the synthetic fixtures had
+not found. Four of them were in the **recovery**, and three of those four
+are exactly the failures the ACT forbids.
+
+| # | The defect | How the live host showed it | The repair |
+|---|---|---|---|
+| 3 | the supervisor's contract lookup was **called but never defined**, so the supervisor died with an `AttributeError` as soon as it read the request | `AttributeError: 'Supervisor' object has no attribute 'contract_of'` in `/opt/basalt/logs/recovery.log` | `contract_of()` reads the contract from the request and falls back to the supervisor's own armed record |
+| 4 | the supervisor's restore was bounded at **1 800 s**, and the incumbent's real restoration takes about **25 minutes** — 52.2 GB of reads against the same disk | the incumbent's status stayed `stopped` and the host was left with neither engine running, **twice** | the restore is **retried** within the supervisor's own bound (3 600 s), and each attempt is idempotent |
+| 5 | the supervisor treated the engine's **absence** as a failure, so it restored the incumbent **before the engine had ever started** | the arming failed with *"the recovery supervisor did not acknowledge the arming"*, and the supervisor had exited within one second | the supervisor watches for the engine to **become** active, and treats its disappearance as a failure only once it has been seen alive |
+
+Two further defects were outside the recovery:
+
+| # | The defect | How the live host showed it | The repair |
+|---|---|---|---|
+| 6 | the residency was measured over the unit's **main process** only, and the main process is the *server*; the engine's `serve` child holds the model | the transaction refused an engine that was in fact resident — the engine's own log said `placed ram 38.0GiB` | the measurement covers the unit's **whole process tree** |
+| 7 | the strict readiness patch found the **permissive** one already in place and did nothing, while its own report claimed that the file was patched | the engine kept its 900-second budget and reported `the engine did not report READY within 900 s` although the unit's environment said 3 600 | the patch recognises the permissive block by its **shape** and replaces it; the identity moves from `b942970f…` to `cf9389ea…` |
+
+The sixth defect had a second half: the residency used the process's
+**locked** memory, which is the *incumbent's* mechanism — its n-gram
+table is mlocked, and its `VmLck` is 26.8 GiB. Basalt's `ple-io: ram`
+mode places the model in the process's address space and does not
+necessarily lock it, so the locked memory was zero for an engine that
+was in fact resident. The residency is now the **resident set** of the
+tree, with the locked memory as the corroborating signal.
+
+## 6. The third and fourth defects the live cycle found
 
 Both are in the **recovery supervisor**, and both are the difference
 between a host with an incumbent and a host without one.

@@ -324,9 +324,9 @@
       "status": "unavailable"
     }
   ],
-  "execution_head_oid": "5db0769779f96245359b3b0652fa4db3f7681a7f",
-  "execution_tree_oid": "439d36e4e308325f7ab36e6d1051c3b13b0b762b",
-  "generated_at": "2026-11-25T02:02:07Z",
+  "execution_head_oid": "f664c2a32c5c2e802c5c49834c13ef3804cd7859",
+  "execution_tree_oid": "4fba4965ae9862cb7767087e9663b89574edfd4f",
+  "generated_at": "2026-11-25T04:40:00Z",
   "overall_disposition": "the activation transaction, the recovery contract, the artifact adoption and the cancellation qualification are established; the performance benchmark is frozen and is not re-measured",
   "overall_status": "unavailable",
   "parent_act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
@@ -336,7 +336,7 @@
   "scope_disposition": "the operational closure of the Basalt activation, the artifact adoption, the readiness budget and the cancellation integrity",
   "scope_id": "ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
   "scope_status": "CLOSED",
-  "subject_tree_oid": "439d36e4e308325f7ab36e6d1051c3b13b0b762b",
+  "subject_tree_oid": "4fba4965ae9862cb7767087e9663b89574edfd4f",
   "worktree_clean_after": true,
   "worktree_clean_before": true
 }
