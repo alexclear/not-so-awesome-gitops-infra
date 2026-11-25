@@ -1,0 +1,3 @@
+build.sh: /tmp/basaltctl-qualification/src/build/basaltctl
+Nim Compiler Version 2.2.4 [Linux: amd64]
+abba2d9e465907fe6bb8ec5429faf9babf80f39e132f9b58dfbfe7864461085e  /tmp/basaltctl-qualification/src/build/basaltctl

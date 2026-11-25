@@ -1,0 +1,48 @@
+{
+  "act": "ACT-INFRA-BASALT-LIFECYCLE-CORR02",
+  "subject": {
+    "commit": "bbfa50a",
+    "tree": "c09945e2fa8eaf838861eb07a0829d48d418b6c6"
+  },
+  "build": {
+    "compiler": "Nim Compiler Version 2.2.4 [Linux: amd64]",
+    "command": "nim/basaltctl/build.sh",
+    "options": "--os:linux --cpu:amd64 --mm:orc --panics:on --stackTrace:on --lineTrace:on -d:release",
+    "target": "linux/amd64",
+    "executable_sha256": "abba2d9e465907fe6bb8ec5429faf9babf80f39e132f9b58dfbfe7864461085e",
+    "elf": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=2007469263c6e0f7460e54b7aa017fb0f0e1ae85, for GNU/Linux 3.2.0, not stripped",
+    "dynamic_dependencies": "linux-vdso.so.1 (0x00007f93a7910000);libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f93a7600000)",
+    "behavioural_test": {
+      "exit_code": 0,
+      "passed": 12,
+      "failed": 0
+    }
+  },
+  "invariants": {
+    "I1": {"disposition": "ESTABLISHED", "witness": "nim/basaltctl/src/lifecycle.nim releaseConfirmed; the fixture asserts that the engine is released before the incumbent is started"},
+    "I2": {"disposition": "ESTABLISHED", "witness": "nim/basaltctl/src/store.nim writeFileDurable; the fixture asserts that the record exists when the incumbent is stopped"},
+    "I3": {"disposition": "ESTABLISHED", "witness": "ansible/roles/basalt/templates/basalt_reconcile.service.j2; the fixture reconciles an interrupted operation and never starts the engine"},
+    "I4": {"disposition": "ESTABLISHED", "witness": "the fixture asserts that a failed restoration keeps the contract and the identity and that the next activation is refused"},
+    "I5": {"disposition": "ESTABLISHED", "witness": "nim/basaltctl/src/backend.nim parseIncumbentState and parseGpuLedger; the fixture asserts that 'not ready' is unknown and that a failed discovery is not an empty ledger"},
+    "I6": {"disposition": "ESTABLISHED", "witness": "nim/basaltctl/src/lifecycle.nim awaitReadiness; the aggregate resident set is not used anywhere"},
+    "I7": {"disposition": "ESTABLISHED", "witness": "nim/basaltctl/src/backend.nim artifactState; the fixture asserts that a mismatched pack halts the activation"},
+    "I8": {"disposition": "ESTABLISHED", "witness": "ansible/roles/basalt/tasks/activate.yml; the wiring test asserts that the role holds no Python lifecycle authority"}
+  },
+  "scenarios": {
+    "successful asynchronous activation": "PASS",
+    "interruption after the incumbent shutdown": "PASS",
+    "interruption during the loading of the engine": "PASS",
+    "recovery while the engine is active": "PASS",
+    "engine termination or GPU-discovery failure": "PASS",
+    "failed restoration followed by another activation": "PASS",
+    "concurrent production entry-point invocation": "PASS",
+    "invalid incumbent status": "PASS",
+    "existing artifact mismatch": "PASS"
+  },
+  "failed_checks": [],
+  "scope": {
+    "compliant": true,
+    "notes": "no engine was installed, activated or restarted; no model was downloaded, hashed, converted or rebuilt; no benchmark was rerun; the predecessor's evidence is preserved"
+  },
+  "verdict": "PARTIAL_SOURCE_QUALIFICATION"
+}

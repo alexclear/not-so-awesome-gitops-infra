@@ -1,0 +1,14 @@
+
+[Suite] the lifecycle of the Basalt engine
+  [OK] the incumbent's vocabulary is matched exactly
+  [OK] a failed GPU discovery is not an empty ledger
+  [OK] a successful asynchronous activation commits the operation
+  [OK] an interruption after the incumbent's shutdown is reconciled
+  [OK] an interruption during the loading of the engine restores the incumbent
+  [OK] a recovery while the engine is active releases the engine first
+  [OK] a failed GPU discovery keeps the restoration unresolved
+  [OK] an unresolved restoration forbids the next activation
+  [OK] a concurrent entry point is refused
+  [OK] an invalid incumbent status authorises nothing
+  [OK] a mismatched model pack halts the activation
+  [OK] the validation reports the problems of the configuration

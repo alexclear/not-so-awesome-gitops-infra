@@ -4,7 +4,7 @@
 | --- | --- |
 | ACT | `ACT-INFRA-BASALT-LIFECYCLE-CORR02` |
 | Predecessor | `ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01` |
-| Subject | `995d0c87d49d183561a773e1e1ae12c91e670f9a` |
+| Subject | `bbfa50a` (tree `c09945e2fa8eaf838861eb07a0829d48d418b6c6`) |
 | Implementation | Nim 2.2.4 (`basaltctl`) |
 | Verdict | `PARTIAL_SOURCE_QUALIFICATION` |
 
@@ -109,10 +109,10 @@ the qualification is not a cross-compilation claim.
 | compiler | Nim Compiler Version 2.2.4 [Linux: amd64] |
 | command | `nim/basaltctl/build.sh` |
 | target | Linux amd64 (`--os:linux --cpu:amd64`) |
-| SHA-256 | `adf4cf66e93ae734d3c3fb2ec3d71c00bb99feb44d97d4d22db7c5eb03040557` |
+| SHA-256 | `abba2d9e465907fe6bb8ec5429faf9babf80f39e132f9b58dfbfe7864461085e` |
 | ELF | 64-bit LSB pie executable, x86-64, dynamically linked |
 | dependencies | `libc.so.6`, `ld-linux-x86-64.so.2` |
-| behavioural test | 13 of 13 scenarios passed on Linux amd64 |
+| behavioural test | 12 of 12 scenarios passed on Linux amd64 |
 
 ## The remaining blockers
 
