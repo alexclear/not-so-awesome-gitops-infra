@@ -88,7 +88,39 @@ version:
   `const`, `enum` and `pattern` rules otherwise;
 * a summary that the canonical decoder would reject is **never written**.
 
-The canonical decoder's verdict, after the repair:
+### The second defect: the normalization stage
+
+The first repair made the document **decode**, and the canonical
+decoder then rejected it at the **normalization** stage with twenty
+diagnostics:
+
+```
+failure_stage=normalize
+diagnostics_total=20
+  - code=GS_UNAVAILABLE_EXIT_CODE_MISMATCH path=/checks/0/extras/exit_code
+  ... (one per check)
+  - code=GS_OVERALL_STATUS_MISMATCH path=/overall_status
+```
+
+The canonical vocabulary of the exit code is strict:
+
+| The check's status | The exit code it must carry |
+|---|---|
+| `pass` | **0** |
+| `fail` | **non-zero** |
+| `skip` | **null** |
+| `unavailable` | **null** |
+
+An `unavailable` check that carries a non-null exit code is
+`GS_UNAVAILABLE_EXIT_CODE_MISMATCH`, and an overall `pass` over a
+summary that carries an `unavailable` check is
+`GS_OVERALL_STATUS_MISMATCH`.
+
+The repair: the exit code follows the check's status, and the overall
+status follows the checks. A summary that carries an `unavailable`
+check reports an overall `unavailable`.
+
+### The canonical decoder's verdict, after both repairs
 
 ```
 source_status=present
@@ -96,10 +128,11 @@ source_validity=VALID
 schema_version=2
 gate_scope_id=ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01
 gate_parent_act=ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01
-overall_status=pass
+diagnostics_total=0
 ```
 
-`GS_INVALID_VERSION_TYPE` is **repaired**, not classified.
+`GS_INVALID_VERSION_TYPE` is **repaired**, not classified. The summary
+is now bound to a tree, and the digest reads it.
 
 ## 2. The cold-cache verification predicate
 

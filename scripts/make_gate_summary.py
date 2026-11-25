@@ -257,6 +257,9 @@ def build(gates: list[dict]) -> dict:
     for gate in gates:
         status = gate["status"]
         if status not in ("pass", "fail", "skip", "unavailable"):
+            # A status outside the canonical vocabulary is an
+            # ``unavailable`` check, and the check's exit code follows
+            # that status.
             status = "unavailable"
         if status == "fail":
             failed += 1
@@ -268,7 +271,15 @@ def build(gates: list[dict]) -> dict:
             exit_code=0 if status == "pass" else 1,
             duration_ms=int(gate.get("duration_ms") or 0),
         ))
-    overall_status = "pass" if failed == 0 else "fail"
+    # The overall status must agree with the checks: a summary that
+    # carries an ``unavailable`` check cannot report an overall ``pass``.
+    unavailable = any(gate["status"] == "unavailable" for gate in gates)
+    if failed:
+        overall_status = "fail"
+    elif unavailable:
+        overall_status = "unavailable"
+    else:
+        overall_status = "pass"
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -292,7 +303,21 @@ def build(gates: list[dict]) -> dict:
 def check_entry(name: str, status: str, detail: str, evidence: str,
                 argv: list | None = None, exit_code: int | None = 0,
                 duration_ms: int = 0) -> dict:
-    """One gate-summary check entry, in the canonical v2 wire form."""
+    """One gate-summary check entry, in the canonical v2 wire form.
+
+    The exit code follows the canonical vocabulary: a ``pass`` carries
+    the exit code **0**, a ``fail`` carries a **non-zero** code, a
+    ``skip`` carries a **null** code, and an ``unavailable`` carries a
+    **null** code. The canonical decoder rejects an ``unavailable``
+    check that carries a non-null exit code with
+    ``GS_UNAVAILABLE_EXIT_CODE_MISMATCH``.
+    """
+    if status in ("skip", "unavailable"):
+        exit_code = None
+    elif status == "pass":
+        exit_code = 0
+    elif exit_code is None:
+        exit_code = 1
     return {
         "name": name,
         "scope": "ROOT",
