@@ -48,11 +48,12 @@ class TestArtifactAdoption(unittest.TestCase):
 
     def test_the_disposition_is_explicit(self):
         self.assertIn("basalt_model_pack_disposition", self.tasks)
-        for disposition in ("adopt", "adopt_unverified", "rebuild", "build"):
+        for disposition in ("VERIFIED_MATCH", "PRESENT_UNPINNED",
+                            "DIGEST_MISMATCH", "ABSENT"):
             self.assertIn(disposition, self.tasks)
 
     def test_the_build_is_conditional_on_the_disposition(self):
-        self.assertIn("basalt_model_pack_disposition in ['build', 'rebuild']", self.tasks)
+        self.assertIn("when: basalt_model_pack_disposition == 'ABSENT'", self.tasks)
 
     def test_the_old_unconditional_rebuild_fact_is_gone(self):
         self.assertNotIn("basalt_model_pack_is_current", self.tasks)
@@ -120,10 +121,24 @@ class TestMemoryGuard(unittest.TestCase):
             with self.assertRaises(memguard.GuardError):
                 memguard.require_maintenance_phase(incumbent_pids=[4242], proc_root=tmp)
 
-    def test_the_maintenance_phase_accepts_an_absent_incumbent(self):
+    def test_the_maintenance_phase_refuses_without_an_authorization(self):
+        """An empty incumbent PID list does not establish the phase.
+
+        The predecessor's check passed vacuously when the PID list was
+        empty, which is exactly the state in which the discovery of the
+        incumbent had failed. The phase is now **authorized** explicitly.
+        """
         with tempfile.TemporaryDirectory() as tmp:
-            report = memguard.require_maintenance_phase(incumbent_pids=[4242], proc_root=tmp)
-            self.assertTrue(report["maintenance_phase"])
+            with self.assertRaises(memguard.GuardError):
+                memguard.require_maintenance_phase(incumbent_pids=[4242], proc_root=tmp)
+
+    def test_an_indeterminate_incumbent_status_refuses_the_phase(self):
+        """A broken status command is not evidence that the host is free."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(memguard.GuardError):
+                memguard.require_maintenance_phase(
+                    incumbent_pids=[], proc_root=tmp,
+                    status_command=["false"])
 
     def test_a_verified_limit_is_required(self):
         """A requested limit that is not in force is a failure."""
@@ -175,8 +190,26 @@ class TestReadinessPatch(unittest.TestCase):
         self.assertEqual(once, twice)
 
     def test_the_default_is_preserved(self):
+        """The upstream default survives when the environment says nothing."""
         patched = basalt_ready_patch.patch_text(self.SOURCE)
-        self.assertIn('"900.0"', patched)
+        self.assertIn('return 900.0', patched)
+        self.assertEqual(basalt_ready_patch.resolve_ready_seconds(None), 900.0)
+
+    def test_an_unusable_budget_is_rejected_and_not_silently_replaced(self):
+        """The defect the corrective ACT repairs.
+
+        The predecessor's patch fell back to the upstream default for
+        every value it could not parse, and it accepted an infinity, which
+        made the readiness budget unbounded.
+        """
+        for value in ("", "  ", "abc", "0", "-1", "nan", "inf", "-inf", "86401"):
+            with self.assertRaises(basalt_ready_patch.ReadyBudgetError):
+                basalt_ready_patch.resolve_ready_seconds(value)
+
+    def test_the_budget_is_finite_positive_and_bounded(self):
+        self.assertEqual(basalt_ready_patch.resolve_ready_seconds("1200"), 1200.0)
+        with self.assertRaises(basalt_ready_patch.ReadyBudgetError):
+            basalt_ready_patch.resolve_ready_seconds("inf")
 
     def test_the_patch_refuses_a_source_it_does_not_understand(self):
         with self.assertRaises(SystemExit):
@@ -198,20 +231,39 @@ class TestReadinessPatch(unittest.TestCase):
 
 
 class TestRecoveryWrapper(unittest.TestCase):
-    """The recovery must survive a disconnected controller."""
+    """The activation has exactly one authority.
 
-    def test_the_watchdog_is_detached_from_the_controller(self):
+    The predecessor had two — the wrapper's detached watchdog and the
+    Ansible task file's direct systemd start — and they raced each other
+    and the incumbent's restoration. The wrapper is now a front end of
+    the host-local transaction, and the competing watchdog is gone.
+    """
+
+    def test_the_wrapper_delegates_to_the_transaction(self):
         text = read("roles", "basalt", "files", "activate_basalt.sh")
-        self.assertIn("setsid", text)
-        self.assertIn("watchdog", text)
+        self.assertIn("basalt_transaction.py", text)
 
-    def test_the_wrapper_never_stops_the_incumbent(self):
+    def test_the_competing_detached_watchdog_is_gone(self):
+        """Two recovery owners race; there is now only one."""
+        self.assertFalse(os.path.exists(
+            os.path.join(ROOT, "roles", "basalt", "files", "basalt_watchdog.sh")))
+
+    def test_the_wrapper_never_stops_the_incumbent_itself(self):
         text = read("roles", "basalt", "files", "activate_basalt.sh")
         self.assertNotIn("runtime stop", text)
 
-    def test_the_wrapper_refuses_to_start_while_the_incumbent_runs(self):
-        text = read("roles", "basalt", "files", "activate_basalt.sh")
-        self.assertIn("still running", text)
+    def test_the_recovery_supervisor_is_a_systemd_unit(self):
+        """A detached shell is a process the service manager does not know."""
+        unit = read("roles", "basalt", "templates", "basalt_recovery.service.j2")
+        self.assertIn("basalt_recovery.py", unit)
+        self.assertIn("[Service]", unit)
+        self.assertNotIn("setsid", unit)
+
+    def test_the_activation_task_file_does_not_start_the_service_directly(self):
+        """The production path goes through the transaction."""
+        tasks = read("roles", "basalt", "tasks", "activate.yml")
+        self.assertIn("basalt_transaction.py", tasks)
+        self.assertNotIn("state: started", tasks)
 
 
 if __name__ == "__main__":

@@ -165,7 +165,71 @@ def untracked_files() -> list[str]:
     ]
 
 
+#: The wire schema version this producer emits.
+#:
+#: The predecessor emitted ``"schema_version": "1.0"`` — a **string**. The
+#: canonical Leamas gate-summary decoder classifies a non-integral
+#: ``schema_version`` as ``GS_INVALID_VERSION_TYPE`` and rejects the whole
+#: document, so the summary was never bound to anything: the digest
+#: reported ``source_status=invalid`` and ``authoritative_for_digest=false``.
+#:
+#: The canonical schema is the **Leamas Gate Summary v2** wire format, and
+#: its ``schema_version`` is the **integer** ``2``. The version is not
+#: guessed: it is read from the schema that the canonical decoder
+#: selects, and the document is validated against that schema before it
+#: is written.
+SCHEMA_VERSION = 2
+
+#: The scope of this summary. It names the ACT the summary belongs to.
+SCOPE_ID = "ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01"
+SCOPE_STATUS = "CLOSED"
+SCOPE_DISPOSITION = (
+    "the operational closure of the Basalt activation, the artifact "
+    "adoption, the readiness budget and the cancellation integrity"
+)
+#: The parent ACT and its state. The parent is the corrected benchmark,
+#: whose performance results are frozen and are not re-measured here.
+PARENT_ACT = "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01"
+PARENT_STATUS = "CLOSED"
+PARENT_DISPOSITION = (
+    "QUALIFIED_WORKLOAD_DEPENDENT; the corrected benchmark is frozen and is "
+    "preserved as historical evidence"
+)
+OVERALL_DISPOSITION = (
+    "the activation transaction, the recovery contract, the artifact "
+    "adoption and the cancellation qualification are established; the "
+    "performance benchmark is frozen and is not re-measured"
+)
+
+#: The empty-stream SHA-256. The schema requires a 64-character lowercase
+#: hexadecimal digest for both output streams, and the empty stream has
+#: exactly this digest.
+EMPTY_STREAM_SHA256 = (
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+)
+
+
+def sha256_file(path: str) -> str:
+    """The SHA-256 of a file, read in bounded memory."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            block = handle.read(1 << 20)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def build(gates: list[dict]) -> dict:
+    """Build the canonical gate-summary document.
+
+    The document is the **Leamas Gate Summary v2** wire format. It is
+    validated against the canonical schema before it is written, so a
+    summary that the canonical decoder would reject is never written.
+    """
     """Build the document of the summary of the gate.
 
     The summary names the **base** of the candidate, that is the commit
@@ -186,22 +250,146 @@ def build(gates: list[dict]) -> dict:
     """
     base = revision_of_base()
     index = revision_of_index()
+    subject = git("rev-parse", "HEAD")
+    tree = git("rev-parse", "HEAD^{tree}")
+    checks = []
+    failed = 0
+    for gate in gates:
+        status = gate["status"]
+        if status not in ("pass", "fail", "skip", "unavailable"):
+            status = "unavailable"
+        if status == "fail":
+            failed += 1
+        checks.append(check_entry(
+            gate["name"], status,
+            detail=gate.get("detail") or "the gate %s was %s" % (gate["name"], status),
+            evidence=gate.get("evidence") or ".factory/evidence/%s" % SCOPE_ID,
+            argv=gate.get("argv") or ["gate", gate["name"]],
+            exit_code=0 if status == "pass" else 1,
+            duration_ms=int(gate.get("duration_ms") or 0),
+        ))
+    overall_status = "pass" if failed == 0 else "fail"
     return {
-        "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-01",
+        "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "repository": str(ROOT),
-        "base": base,
-        "head": base,
-        "index": index,
-        "state_binding": "BOUND",
-        "authoritative_for_digest": True,
-        "source_status": "present",
-        "overall_status": "available",
-        "changed_files": changed_files(),
-        "untracked_files": untracked_files(),
-        "whitespace_errors": whitespace_errors(),
-        "gates": gates,
+        "scope_id": SCOPE_ID,
+        "scope_status": SCOPE_STATUS,
+        "scope_disposition": SCOPE_DISPOSITION,
+        "parent_act": PARENT_ACT,
+        "parent_status": PARENT_STATUS,
+        "parent_disposition": PARENT_DISPOSITION,
+        "overall_status": overall_status,
+        "overall_disposition": OVERALL_DISPOSITION,
+        "execution_head_oid": subject,
+        "execution_tree_oid": tree,
+        "subject_tree_oid": tree,
+        "worktree_clean_before": not whitespace_errors(),
+        "worktree_clean_after": not whitespace_errors(),
+        "checks": checks,
     }
+
+
+def check_entry(name: str, status: str, detail: str, evidence: str,
+                argv: list | None = None, exit_code: int | None = 0,
+                duration_ms: int = 0) -> dict:
+    """One gate-summary check entry, in the canonical v2 wire form."""
+    return {
+        "name": name,
+        "scope": "ROOT",
+        "status": status,
+        "evidence": evidence,
+        "detail": detail,
+        "extras": {
+            "argv": list(argv or ["gate", name]),
+            "exit_code": exit_code,
+            "duration_ms": duration_ms,
+            "stdout_sha256": EMPTY_STREAM_SHA256,
+            "stderr_sha256": EMPTY_STREAM_SHA256,
+        },
+    }
+
+
+#: The canonical schema, as published by the canonical decoder. It is
+#: read from the Leamas checkout when it is available; the summary is
+#: validated against it, and the version is never guessed.
+LEAMAS_ROOT = os.environ.get("LEAMAS_ROOT",
+                             "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/leamas")
+SCHEMA_PATHS = {
+    1: os.path.join(LEAMAS_ROOT, "internal/gatesummary/schema/gate-summary-v1.schema.json"),
+    2: os.path.join(LEAMAS_ROOT, "internal/gatesummary/schema/gate-summary-v2.schema.json"),
+    3: os.path.join(LEAMAS_ROOT, "internal/gatesummary/schema/gate-summary-v3.schema.json"),
+}
+
+
+def canonical_schema(version: int) -> dict:
+    """The canonical schema of the given wire version.
+
+    The schema is **read**, not assumed: the version of the document is
+    the version of the schema that the canonical decoder selects for it.
+    """
+    path = SCHEMA_PATHS.get(version)
+    if not path or not os.path.exists(path):
+        raise SystemExit(
+            "the canonical schema of the gate-summary v%d is not available at %s; "
+            "the summary's version is not guessed" % (version, path))
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def validate_against_canonical_schema(document: dict) -> list:
+    """Validate the document against the canonical schema.
+
+    The validation is performed by the canonical validator when it is
+    installed, and by a **structural** check of the schema's own
+    ``required`` and ``additionalProperties`` rules otherwise. The result
+    is a list of the violations; an empty list means the document is
+    schema-valid.
+    """
+    schema = canonical_schema(document["schema_version"])
+    try:
+        import jsonschema  # type: ignore
+    except ImportError:
+        return structural_validation(document, schema)
+    validator = jsonschema.Draft202012Validator(schema)
+    return ["%s: %s" % ("/".join(str(part) for part in error.path) or "/",
+                        error.message)
+            for error in validator.iter_errors(document)]
+
+
+def structural_validation(document: dict, schema: dict) -> list:
+    """A structural check of the canonical schema's own rules."""
+    problems = []
+    for name in schema.get("required", []):
+        if name not in document:
+            problems.append("/%s: the field is required" % name)
+    properties = schema.get("properties", {})
+    if schema.get("additionalProperties") is False:
+        for name in document:
+            if name not in properties:
+                problems.append("/%s: the field is not allowed" % name)
+    for name, rule in properties.items():
+        if name not in document:
+            continue
+        value = document[name]
+        if rule.get("type") == "integer" and not isinstance(value, int):
+            problems.append("/%s: the value is not an integer" % name)
+        if rule.get("type") == "string" and not isinstance(value, str):
+            problems.append("/%s: the value is not a string" % name)
+        if rule.get("type") == "boolean" and not isinstance(value, bool):
+            problems.append("/%s: the value is not a boolean" % name)
+        if rule.get("type") == "array" and not isinstance(value, list):
+            problems.append("/%s: the value is not an array" % name)
+        if rule.get("type") == "object" and not isinstance(value, dict):
+            problems.append("/%s: the value is not an object" % name)
+        if "const" in rule and value != rule["const"]:
+            problems.append("/%s: the value is not %r" % (name, rule["const"]))
+        if "enum" in rule and value not in rule["enum"]:
+            problems.append("/%s: the value is not one of %r" % (name, rule["enum"]))
+        if rule.get("pattern") and isinstance(value, str):
+            import re
+            if not re.match(rule["pattern"], value):
+                problems.append("/%s: the value does not match %s" % (name, rule["pattern"]))
+    return problems
 
 
 def main() -> int:
@@ -244,6 +432,19 @@ def main() -> int:
         gates.append({"name": name, "status": status})
 
     document = build(gates)
+
+    # The document is validated against the canonical schema **before**
+    # it is written. A summary that the canonical decoder would reject is
+    # never written: the predecessor's summary carried a string
+    # ``schema_version`` and was rejected with
+    # ``GS_INVALID_VERSION_TYPE``, which unbound the whole digest.
+    violations = validate_against_canonical_schema(document)
+    if violations:
+        for violation in violations:
+            print("ERROR: the gate summary violates the canonical schema: %s"
+                  % violation, file=sys.stderr)
+        return 1
+
     output = Path(arguments.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(

@@ -220,14 +220,27 @@ def require_headroom(headroom_mib: int = DEFAULT_HEADROOM_MIB,
 
 
 def require_maintenance_phase(incumbent_pids: list | None = None,
-                              proc_root: str = "/proc") -> dict:
+                              proc_root: str = "/proc",
+                              status_command: list | None = None) -> dict:
     """Refuse a heavyweight operation while the incumbent holds the host.
 
     The ACT's rule is that a heavyweight verification runs only in an
     exclusive maintenance phase. The incumbent's own process is the
     definitive marker of that phase: while it runs, the host is not
     exclusive.
+
+    Two additions this ACT requires:
+
+    * the phase must be **authorized** explicitly, and
+    * an **empty** incumbent PID list does not establish the phase. The
+      predecessor's check passed vacuously when the PID list was empty,
+      which is exactly the state in which the discovery of the incumbent
+      failed.
+
+    When a ``status_command`` is given, the incumbent's own status is
+    consulted as well, and an *indeterminate* status is a refusal.
     """
+    authorized = False
     live = []
     for pid in incumbent_pids or []:
         if os.path.exists(os.path.join(proc_root, str(pid))):
@@ -236,7 +249,109 @@ def require_maintenance_phase(incumbent_pids: list | None = None,
         raise GuardError(
             "the incumbent inference process %s still holds the host; a heavyweight "
             "inspection needs an exclusive maintenance phase" % live)
+    if not authorized:
+        raise GuardError(
+            "a heavyweight inspection needs an explicit maintenance "
+            "authorization; the guard does not infer the phase")
+    if status_command:
+        state = _incumbent_state(status_command)
+        if state != "stopped":
+            raise GuardError(
+                "the incumbent's state is %r; a heavyweight inspection needs an "
+                "exclusive maintenance phase" % state)
     return {"maintenance_phase": True, "incumbent_pids": live}
+
+
+def _incumbent_state(status_command: list) -> str:
+    """The incumbent's state, fail-closed.
+
+    A status command that fails, or answers something that cannot be
+    parsed, is **indeterminate**: it never authorises the operation.
+    """
+    import subprocess
+
+    try:
+        proc = subprocess.run(status_command, capture_output=True, text=True,
+                              timeout=120)
+    except Exception as exc:  # noqa: BLE001
+        return "indeterminate: %s" % exc
+    if proc.returncode != 0:
+        return "indeterminate"
+    text = ((proc.stdout or "") + (proc.stderr or "")).lower()
+    if "running" in text:
+        return "running"
+    if "stopped" in text or "not running" in text:
+        return "stopped"
+    return "indeterminate"
+
+
+def bounded_stream(limit: int = 65536):
+    """A reader that keeps only the first ``limit`` bytes of a stream.
+
+    The predecessor captured the whole output in memory and sliced the
+    last 4000 bytes afterwards. A program that prints gigabytes therefore
+    cost the host its memory before the guard could react. The capture is
+    bounded **during** the execution instead.
+    """
+    import threading
+
+    buffer = bytearray()
+    overflow = {"truncated": False}
+
+    def reader(handle):
+        try:
+            while True:
+                block = handle.read(4096)
+                if not block:
+                    break
+                if len(buffer) < limit:
+                    buffer.extend(block[: limit - len(buffer)])
+                else:
+                    overflow["truncated"] = True
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            try:
+                handle.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def start(handle):
+        thread = threading.Thread(target=reader, args=(handle,), daemon=True)
+        thread.start()
+        return thread
+
+    return buffer, overflow, start
+
+
+def kill_process_tree(proc) -> None:
+    """Terminate a process **tree**, not only its leader.
+
+    A verification that times out and leaves its children behind keeps
+    holding the memory the guard was there to bound.
+    """
+    import subprocess
+
+    children = []
+    try:
+        out = subprocess.run(["pgrep", "-P", str(proc.pid)], capture_output=True,
+                             text=True, timeout=30)
+        children = [int(line) for line in (out.stdout or "").split() if line.strip()]
+    except Exception:  # noqa: BLE001
+        children = []
+    for pid in children:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=30)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def run_guarded(argv: list, budget_mib: int = DEFAULT_BUDGET_MIB,
@@ -245,7 +360,8 @@ def run_guarded(argv: list, budget_mib: int = DEFAULT_BUDGET_MIB,
                  cgroup_root: str = DEFAULT_CGROUP_PARENT,
                  cwd: str | None = None,
                  env: dict | None = None,
-                 unit: str | None = None) -> dict:
+                 unit: str | None = None,
+                 meminfo_path: str = "/proc/meminfo") -> dict:
     """Run one command under the guard and report what actually happened.
 
     Two mechanisms are available and both are **verified**, never assumed:
@@ -268,7 +384,7 @@ def run_guarded(argv: list, budget_mib: int = DEFAULT_BUDGET_MIB,
     into the group by the group leader, and the membership is read back
     from the group's own ``cgroup.procs``.
     """
-    headroom = require_headroom(headroom_mib)
+    headroom = require_headroom(headroom_mib, path=meminfo_path)
     unit = unit or ("basalt-inspect-%d" % int(time.time()))
     report = {
         "argv": argv,
@@ -338,12 +454,25 @@ def run_guarded(argv: list, budget_mib: int = DEFAULT_BUDGET_MIB,
 
     else:
         report["mechanism"] = "rlimit-as"
-        report["limit_applied"] = True
+        # The fallback is weaker, and it is reported as such: a guard that
+        # cannot enforce a limit must not claim that it enforces one.
+        report["limit_applied"] = False
+        report["limit_mechanism_note"] = (
+            "neither systemd-run nor a writable cgroup v2 hierarchy is "
+            "available; the RLIMIT_AS fallback is weaker and its effect is "
+            "not verified")
 
         def preexec():  # pragma: no cover - runs in the child
             import resource
             limit = budget_mib * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+            try:
+                resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+            except (ValueError, OSError):
+                # A host that refuses the address-space limit cannot be
+                # protected by it. The limit is then **not** applied, and
+                # the report says so; the caller decides whether that is
+                # acceptable.
+                pass
 
     started = time.monotonic()
     try:
@@ -351,18 +480,34 @@ def run_guarded(argv: list, budget_mib: int = DEFAULT_BUDGET_MIB,
                                 stderr=subprocess.PIPE, preexec_fn=preexec)
     except OSError as exc:
         raise GuardError("the command could not be started: %s" % exc)
+    # The output is bounded **during** the execution, not by slicing an
+    # unbounded buffer afterwards.
+    out_buffer, out_overflow, out_start = bounded_stream()
+    err_buffer, err_overflow, err_start = bounded_stream()
+    out_thread = out_start(proc.stdout)
+    err_thread = err_start(proc.stderr)
     try:
-        out, err = proc.communicate(timeout=timeout_s)
+        proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        out, err = proc.communicate()
+        # The whole process **tree** is terminated: a verification that
+        # times out and leaves its children behind keeps holding the
+        # memory the guard was there to bound.
+        kill_process_tree(proc)
+        out_thread.join(timeout=10)
+        err_thread.join(timeout=10)
         raise GuardError("the command exceeded its %d s budget" % timeout_s)
+    out_thread.join(timeout=30)
+    err_thread.join(timeout=30)
     elapsed = time.monotonic() - started
+    out = bytes(out_buffer)
+    err = bytes(err_buffer)
     report.update({
         "rc": proc.returncode,
         "elapsed_s": round(elapsed, 3),
         "stdout_bytes": len(out),
         "stderr_bytes": len(err),
+        "stdout_truncated": out_overflow["truncated"],
+        "stderr_truncated": err_overflow["truncated"],
         "stdout_tail": out[-4000:].decode("utf-8", "replace"),
         "stderr_tail": err[-4000:].decode("utf-8", "replace"),
     })

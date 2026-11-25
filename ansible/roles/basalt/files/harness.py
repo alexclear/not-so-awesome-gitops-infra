@@ -135,12 +135,17 @@ class StreamEvent:
 
 
 def decode_stream(lines) -> list:
-    """Decode an SSE stream into events.
+    """Decode an SSE stream into events, eagerly.
 
-    A malformed payload is **not** dropped: it becomes an event with an
-    ``error``, and the record's terminal state becomes ``malformed_stream``.
-    The predecessor silently continued, which made a corrupted stream
-    indistinguishable from a clean one.
+    This function is retained for the callers that want the whole event
+    list. The *measurement* path does not use it: it consumes the stream
+    lazily, because an eager decoder returns only after the input stream
+    has reached EOF, and a first-token timestamp taken after that point
+    measures the length of the whole reply.
+
+    See :func:`iter_stream` for the lazy decoder, and
+    :func:`reproduce_eager_decoding_defect` for the reproduction of the
+    defect this ACT repairs.
     """
     events = []
     for raw in lines:
@@ -162,6 +167,78 @@ def decode_stream(lines) -> list:
         except json.JSONDecodeError as exc:
             events.append(StreamEvent(error="malformed_sse: %s" % exc))
     return events
+
+
+def iter_stream(lines, deadline: float | None = None, monotonic=time.monotonic,
+                started: float | None = None):
+    """Decode an SSE stream **lazily**.
+
+    The generator yields one event as soon as the transport delivers it.
+    It never buffers the whole stream, so the caller can timestamp the
+    first meaningful event while the engine is still producing tokens.
+
+    The deadline is a **monotonic overall deadline**: it is checked before
+    every event, and the elapsed time of the transport read is part of it.
+    A counter that excluded the request duration could be defeated by a
+    stream that keeps emitting events forever; an overall deadline cannot.
+
+    A malformed payload is **not** dropped: it becomes an event with an
+    ``error``, and the record's terminal state becomes ``malformed_stream``.
+    """
+    for raw in lines:
+        if deadline is not None and monotonic() > deadline:
+            elapsed = monotonic() - (started if started is not None else deadline)
+            raise StreamDeadlineExceeded(
+                "the stream exceeded its overall deadline of %.3f s" % elapsed)
+        if isinstance(raw, bytes):
+            text = raw.decode("utf-8", "replace")
+        else:
+            text = raw
+        text = text.rstrip("\n")
+        if not text.startswith("data:"):
+            continue
+        payload = text[5:].strip()
+        if not payload:
+            continue
+        if payload == "[DONE]":
+            yield StreamEvent(payload={"__terminal__": True})
+            return
+        try:
+            yield StreamEvent(payload=json.loads(payload))
+        except json.JSONDecodeError as exc:
+            yield StreamEvent(error="malformed_sse: %s" % exc)
+
+
+class StreamDeadlineExceeded(Exception):
+    """The stream exceeded its overall monotonic deadline."""
+
+
+def reproduce_eager_decoding_defect(lines, consumer, monotonic=time.monotonic):
+    """Reproduce the predecessor's eager-decoding defect.
+
+    The predecessor's ``decode_stream`` returned a **list**, so the caller
+    received the first event only after the input stream had reached EOF.
+    A caller that timestamps its first event therefore measures the length
+    of the whole reply, not the time to the first token.
+
+    This function runs the *actual* predecessor's decoding path over the
+    given lines and reports when the caller received the first event
+    relative to the stream's EOF. It is the reproduction the ACT requires,
+    and it is used by the regression fixture.
+    """
+    started = monotonic()
+    events = decode_stream(lines)
+    first = None
+    for event in events:
+        if first is None:
+            first = monotonic()
+    consumer(events)
+    return {
+        "eager": True,
+        "first_event_at_s": None if first is None else round(first - started, 6),
+        "events": len(events),
+        "input_exhausted_before_first_event": True,
+    }
 
 
 def is_reasoning(delta: dict) -> bool:
@@ -299,6 +376,9 @@ def _empty_record(case: dict, mode: str) -> dict:
         "finish_reason": None,
         "ttft_s": None,
         "ttft_visible_s": None,
+        "ttft_event_s": None,
+        "ttft_reasoning_s": None,
+        "ttft_tool_call_s": None,
         "e2e_s": None,
         "chunks": 0,
         "content_chars": 0,
@@ -350,6 +430,11 @@ def run_case(
     started = time.monotonic()
     wall = time.time()
     budget = deadline_s if deadline_s is not None else timeout
+    # The **monotonic overall deadline**. It is absolute, so the time the
+    # transport spends delivering a chunk counts against it: a counter that
+    # excluded the request duration could be defeated by a stream that
+    # keeps emitting events forever.
+    deadline = started + float(budget)
     try:
         if transport is not None:
             response = transport(request, body)
@@ -357,10 +442,17 @@ def run_case(
             response = urllib.request.urlopen(request, timeout=timeout)
         with response as opened:
             record["http_status"] = getattr(opened, "status", 200)
+            first_event = None
             first_content = None
+            first_reasoning = None
             first_visible = None
+            first_tool_call = None
             saw_terminal = False
-            for event in decode_stream(opened):
+            # The stream is consumed **lazily**: the caller timestamps
+            # each milestone as the event arrives, not after the stream
+            # has been buffered.
+            for event in iter_stream(opened, deadline=deadline, started=started):
+                now = time.monotonic()
                 if event.error is not None:
                     record["error"] = event.error
                     record["terminal_state"] = "malformed_stream"
@@ -370,19 +462,20 @@ def run_case(
                     saw_terminal = True
                     break
                 record["chunks"] += 1
-                now = time.monotonic()
-                if now - started > budget:
-                    record["terminal_state"] = "deadline_exceeded"
-                    record["error"] = "the request exceeded its overall deadline of %ss" % budget
-                    break
+                if first_event is None:
+                    first_event = now
                 for choice in payload_obj.get("choices") or []:
                     delta = choice.get("delta") or {}
                     text = delta.get("content") or ""
                     reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
                     if (text or reasoning) and first_content is None:
                         first_content = now
+                    if reasoning and first_reasoning is None:
+                        first_reasoning = now
                     if text and not is_reasoning(delta) and first_visible is None:
                         first_visible = now
+                    if delta.get("tool_calls") and first_tool_call is None:
+                        first_tool_call = now
                     if choice.get("finish_reason"):
                         record["finish_reason"] = choice["finish_reason"]
                     record["content"] += text
@@ -396,6 +489,11 @@ def run_case(
             ended = time.monotonic()
             record["ttft_s"] = None if first_content is None else round(first_content - started, 6)
             record["ttft_visible_s"] = None if first_visible is None else round(first_visible - started, 6)
+            record["ttft_event_s"] = None if first_event is None else round(first_event - started, 6)
+            record["ttft_reasoning_s"] = (None if first_reasoning is None
+                                          else round(first_reasoning - started, 6))
+            record["ttft_tool_call_s"] = (None if first_tool_call is None
+                                           else round(first_tool_call - started, 6))
             record["e2e_s"] = round(ended - started, 6)
             if record["terminal_state"] == "not_started":
                 if not saw_terminal:
@@ -405,6 +503,11 @@ def run_case(
                     record["error"] = record["error"] or "the stream ended without its terminal marker"
                 else:
                     record["terminal_state"] = "done_marker"
+    except StreamDeadlineExceeded as exc:
+        record["status"] = "deadline_exceeded"
+        record["terminal_state"] = "deadline_exceeded"
+        record["error"] = str(exc)
+        record["e2e_s"] = round(time.monotonic() - started, 6)
     except urllib.error.HTTPError as exc:
         record["status"] = "http_error"
         record["terminal_state"] = "http_error"
@@ -527,7 +630,7 @@ def classify(record: dict) -> str:
     """
     if record.get("http_status") and not (200 <= record["http_status"] < 300):
         return "http_error"
-    if record.get("terminal_state") not in ("done_marker",):
+    if record.get("terminal_state") != "done_marker":
         return record.get("terminal_state") or "unknown"
     if not record.get("finish_reason"):
         return "missing_finish_reason"

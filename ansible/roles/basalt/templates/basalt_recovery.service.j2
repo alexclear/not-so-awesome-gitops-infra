@@ -1,0 +1,28 @@
+[Unit]
+Description=Basalt activation recovery supervisor ({{ basalt_model_alias }})
+Documentation=https://github.com/jesdga95/basalt
+After=network-online.target
+
+[Service]
+Type=simple
+User={{ basalt_user }}
+Group={{ basalt_group }}
+WorkingDirectory={{ basalt_install_root }}
+Environment=PATH={{ basalt_release_dir }}/.venv/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=LD_LIBRARY_PATH=/usr/local/cuda/lib64
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/root
+# The supervisor is the **single** rollback owner of an activation
+# transaction. It is a systemd unit and not a detached shell: the host's
+# service manager knows about it, so it cannot be orphaned, and it cannot
+# race a second recovery owner.
+ExecStart={{ basalt_install_root }}/basalt_recovery.py --state-dir {{ basalt_state_dir }} --unit {{ basalt_service_name }} --watch-timeout {{ basalt_start_timeout }}
+Restart=no
+TimeoutStartSec=30
+TimeoutStopSec=60
+KillSignal=SIGTERM
+StandardOutput=append:{{ basalt_logs_dir }}/recovery.log
+StandardError=append:{{ basalt_logs_dir }}/recovery.log
+
+[Install]
+WantedBy=multi-user.target

@@ -213,22 +213,53 @@ class TestIdempotence(unittest.TestCase):
     def test_the_model_pack_is_skipped_when_it_is_current(self):
         """The pack is adopted, not rebuilt, when it is already correct.
 
-        The corrective ACT replaced the predecessor's
-        ``basalt_model_pack_is_current`` fact with an explicit
-        *disposition*: ``adopt``, ``adopt_unverified``, ``rebuild`` or
-        ``build``. A missing expected digest must not authorise a rebuild.
+        The disposition vocabulary is the one the operational-closure ACT
+        names: ``VERIFIED_MATCH``, ``PRESENT_UNPINNED``,
+        ``DIGEST_MISMATCH`` and ``ABSENT``. A missing expected digest must
+        not authorise a rebuild.
         """
         self.assertIn("basalt_model_pack_disposition", self.tasks)
-        self.assertIn("when: basalt_model_pack_disposition in ['build', 'rebuild']",
+        for disposition in ("VERIFIED_MATCH", "PRESENT_UNPINNED",
+                            "DIGEST_MISMATCH", "ABSENT"):
+            self.assertIn(disposition, self.tasks)
+        self.assertIn("when: basalt_model_pack_disposition == 'ABSENT'",
                       self.tasks)
 
     def test_a_missing_expected_digest_does_not_authorise_a_rebuild(self):
         """The disposition must distinguish 'absent' from 'unpinned'."""
-        self.assertIn("adopt_unverified", self.tasks)
-        self.assertIn("'adopt_unverified' if", self.tasks)
+        self.assertIn("PRESENT_UNPINNED", self.tasks)
+        self.assertIn("'PRESENT_UNPINNED' if", self.tasks)
+
+    def test_a_digest_mismatch_halts_and_preserves_the_artifact(self):
+        """A digest mismatch is a HALT, not an authorization to replace."""
+        self.assertIn("Halt on a model pack whose digest contradicts the pin",
+                      self.tasks)
+
+    def test_an_unpinned_pack_requires_an_explicit_adoption_authorization(self):
+        self.assertIn("basalt_adopt_unverified", self.tasks)
+        self.assertIn("Require an explicit adoption authorization", self.tasks)
+
+    def test_an_absent_pack_requires_an_explicit_build_authorization(self):
+        self.assertIn("basalt_build_authorized", self.tasks)
+        self.assertIn("Require an explicit build authorization", self.tasks)
+
+    def test_the_identity_postcondition_is_asserted(self):
+        """The recorded digest is asserted, not only reported."""
+        self.assertIn("Require the adopted model pack to match its pin",
+                      self.tasks)
 
     def test_an_existing_pack_is_adopted_without_a_reconversion(self):
         self.assertIn("Adopt the installed Basalt model pack without rebuilding it",
+                      self.tasks)
+
+    def test_the_build_condition_is_the_candidate_and_not_the_installed_pack(self):
+        """The defect: the build's ``creates`` was the installed pack, so a
+        rebuild disposition skipped the build and the promotion alike."""
+        self.assertIn('creates: "{{ basalt_staging_dir }}/{{ basalt_model_pack_name }}"',
+                      self.tasks)
+
+    def test_a_candidate_is_verified_before_it_is_published(self):
+        self.assertIn("Verify the candidate model pack before it is published",
                       self.tasks)
 
     def test_the_release_archive_is_not_downloaded_twice(self):

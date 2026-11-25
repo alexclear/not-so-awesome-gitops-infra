@@ -136,6 +136,26 @@ basalt_verify_pack: true
 # and it does not rebuild it.
 basalt_model_pack_sha256_required: false
 
+# --- the artifact authorizations (ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01) ---
+#
+# The authorizations are **explicit** and they are **separate**:
+#
+#   basalt_adopt_unverified   the adoption of a present-but-unpinned pack
+#                             is authorized. The pack is verified first.
+#   basalt_build_authorized   a build of an absent pack is authorized.
+#
+# Neither is on by default. An absent pack is not converted and an
+# unpinned pack is not adopted without an explicit decision, because
+# neither operation is free: a conversion is the heaviest operation on
+# this host, and an adoption binds the engine to an artifact whose
+# identity was never pinned.
+basalt_adopt_unverified: false
+basalt_build_authorized: false
+
+# The expected digest of the installed pack, recorded by the adoption. It
+# is asserted as the identity postcondition of the adoption.
+basalt_model_pack_adopted_sha256: ""
+
 # The memory guard's budget for a heavyweight inspection, in MiB, and the
 # headroom the host must have before the inspection may start.
 basalt_inspect_budget_mib: 2048
@@ -164,3 +184,28 @@ basalt_start_delay: 5
 # incumbent's effective configuration.
 basalt_strata_key_file: "/root/act/keys/strata.key"
 basalt_strata_profile: "launch-iq3_s-128k"
+
+# --- the activation transaction (ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01) ---
+#
+# The activation has exactly **one** authority: the host-local transaction
+# of `basalt_transaction.py`. The predecessor had two — the wrapper's
+# detached watchdog and the Ansible task file's direct systemd start —
+# and they raced each other and the incumbent's restoration.
+#
+# The recovery supervisor is a systemd unit, not a detached shell. It is
+# the single rollback owner: the controller asks it to restore the
+# incumbent and never restores the incumbent itself.
+basalt_state_dir: "{{ basalt_install_root }}/state"
+basalt_recovery_unit_name: "basalt-recovery"
+
+# The incumbent's control program. The transaction uses it for the
+# incumbent's status, stop and start, and it is the *validated recovery
+# contract* of the incumbent.
+basalt_strata_control: "/root/.local/share/strata/components/control/0.1.61/strata.py"
+basalt_strata_control_python: "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12"
+
+# The bounded wait for the incumbent's release of its processes and GPU
+# allocations, in seconds. It is bounded: the transaction refuses to
+# proceed while the incumbent still holds the GPU, and it never waits
+# forever.
+basalt_stop_timeout: 120

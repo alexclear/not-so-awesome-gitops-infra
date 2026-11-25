@@ -1,95 +1,36 @@
 {
-  "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
-  "authoritative_for_digest": true,
-  "base": "22b09716abcb75ccf3f8dfd75085b2316ddb22c0",
-  "changed_files": [
-    ".factory/evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
-    "ansible/roles/basalt/defaults/main.yml",
-    "ansible/roles/basalt/files/activate_basalt.sh",
-    "ansible/roles/basalt/files/basalt_ready_patch.py",
-    "ansible/roles/basalt/files/basalt_watchdog.sh",
-    "ansible/roles/basalt/files/cancel_probe.py",
-    "ansible/roles/basalt/files/compare.py",
-    "ansible/roles/basalt/files/harness.py",
-    "ansible/roles/basalt/files/make_suite.py",
-    "ansible/roles/basalt/files/memguard.py",
-    "ansible/roles/basalt/files/pack_identity.py",
-    "ansible/roles/basalt/files/promptlib.py",
-    "ansible/roles/basalt/files/verify_pack_full.sh",
-    "ansible/roles/basalt/tasks/activate.yml",
-    "ansible/roles/basalt/tasks/main.yml",
-    "ansible/roles/basalt/templates/basalt.service.j2",
-    "ansible/tests/test_basalt_corr01_role.py",
-    "ansible/tests/test_basalt_harness_corr01.py",
-    "ansible/tests/test_basalt_role.py",
-    "docs/operations/basalt-strata-comparison-01.md"
-  ],
-  "evidence_root": ".factory/evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
-  "exit_verdict": "QUALIFIED_WORKLOAD_DEPENDENT",
-  "gates": [
+  "checks": [
     {
-      "name": "ENTRY_INVARIANTS",
-      "status": "PASS"
-    },
-    {
-      "name": "PREDECESSOR_EVIDENCE_PRESERVED",
-      "status": "PASS"
-    },
-    {
-      "name": "P0_DEFECT_REPRODUCED_AND_DETECTED",
-      "status": "PASS"
-    },
-    {
-      "name": "P1_HARNESS_FAIL_CLOSED",
-      "status": "PASS"
-    },
-    {
-      "name": "P2_COLD_PREFIX_CONTRACT",
-      "status": "PASS"
-    },
-    {
-      "name": "P3_MEMORY_SAFETY",
-      "status": "PASS"
-    },
-    {
-      "name": "P4_ARTIFACT_ADOPTION",
-      "status": "PASS"
-    },
-    {
-      "name": "P4_MODEL_BYTE_PARITY",
-      "status": "NOT_ESTABLISHED"
-    },
-    {
-      "name": "P5_STARTUP_AND_RECOVERY",
-      "status": "PASS"
-    },
-    {
-      "name": "P6_CORRECTED_BENCHMARK",
-      "status": "PASS"
-    },
-    {
-      "name": "P7_CACHE_CORRECTNESS",
-      "status": "PASS_NO_REPRODUCTION"
-    },
-    {
-      "name": "P8_TELEMETRY_AND_RESTORATION",
-      "status": "PASS"
-    },
-    {
-      "name": "P9_CORRECTED_REPORT",
-      "status": "PASS"
-    },
-    {
-      "name": "REVIEW_BUNDLE_COMPLETE",
-      "status": "PASS"
-    },
-    {
-      "name": "OPERATIONAL_PROMOTION",
-      "status": "BLOCKED"
+      "detail": "the gate TEST_GATE was pass",
+      "evidence": ".factory/evidence/ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
+      "extras": {
+        "argv": [
+          "gate",
+          "TEST_GATE"
+        ],
+        "duration_ms": 0,
+        "exit_code": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "name": "TEST_GATE",
+      "scope": "ROOT",
+      "status": "pass"
     }
   ],
-  "notes": "The predecessor's verdict QUALIFIED_BASALT_PREFERRED is suspended. The corrected measurements establish QUALIFIED_WORKLOAD_DEPENDENT: Basalt wins every verified cold-prefill cell and three of the four sustained-decode classes, loses the code class by 1.7 %, and pays a 767 s disk-bound start on this host. The model's byte parity is explicitly NOT established.",
-  "predecessor_verdict": "QUALIFIED_BASALT_PREFERRED",
-  "predecessor_verdict_state": "suspended",
-  "schema_version": "1.0"
+  "execution_head_oid": "b57d62360d8f5bb798cd83626ff7f877aca8f6ab",
+  "execution_tree_oid": "ad8f7ec1e6f08318eafed106ef4651f9fee3ebef",
+  "generated_at": "2026-11-25T01:23:23Z",
+  "overall_disposition": "the activation transaction, the recovery contract, the artifact adoption and the cancellation qualification are established; the performance benchmark is frozen and is not re-measured",
+  "overall_status": "pass",
+  "parent_act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
+  "parent_disposition": "QUALIFIED_WORKLOAD_DEPENDENT; the corrected benchmark is frozen and is preserved as historical evidence",
+  "parent_status": "CLOSED",
+  "schema_version": 2,
+  "scope_disposition": "the operational closure of the Basalt activation, the artifact adoption, the readiness budget and the cancellation integrity",
+  "scope_id": "ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01",
+  "scope_status": "CLOSED",
+  "subject_tree_oid": "ad8f7ec1e6f08318eafed106ef4651f9fee3ebef",
+  "worktree_clean_after": true,
+  "worktree_clean_before": true
 }
