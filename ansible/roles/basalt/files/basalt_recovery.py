@@ -221,8 +221,15 @@ class Supervisor:
 
         * the transaction asks for a rollback (the request file carries a
           ``reason``);
-        * the engine's unit is no longer active;
+        * the engine's unit **was** active and is no longer;
         * the watch budget expires.
+
+        The third clause has an important qualification. The supervisor
+        is armed **before** the engine is started, so the engine is not
+        running yet when the watch begins. The supervisor therefore
+        watches for the engine to **become** active first, and only
+        treats the engine's disappearance as a failure once it has been
+        seen.
 
         It restores the incumbent **once**: the restore is guarded by the
         armed record, which is removed as soon as the restore succeeded.
@@ -234,6 +241,8 @@ class Supervisor:
         self.write_armed(contract)
         deadline = self.monotonic() + self.watch_timeout_s
         reason = None
+        # The engine has not started yet: the supervisor waits for it.
+        seen_active = False
         while self.monotonic() < deadline:
             request = self.read_request()
             # The contract is refreshed from the request at every turn:
@@ -244,7 +253,11 @@ class Supervisor:
             if request.get("reason"):
                 reason = request["reason"]
                 break
-            if not self.engine_alive():
+            if self.engine_alive():
+                seen_active = True
+            elif seen_active:
+                # The engine was running and is gone: that is a failure.
+                reason = "the engine did not stay ready"
                 break
             time.sleep(self.poll_s)
         if reason is None:

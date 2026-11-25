@@ -90,13 +90,29 @@ replies of 1 109 and 2 048 tokens.
 | the comparability is made on medians | `test_a_median_that_hides_a_repetition_is_not_comparable` |
 | an invalid comparison exits zero | `test_an_invalid_comparison_exits_non_zero` |
 
-## 8. The two defects the live host found
+## 8. The five defects the live host found
 
-The synthetic fixtures did not find these two; the **live** cycle did.
-They are recorded here because a reproduction that only the live host
-produced is a reproduction nonetheless.
+The synthetic fixtures did not find these; the **live** cycle did. They
+are recorded here because a reproduction that only the live host
+produced is a reproduction nonetheless — and because four of the five
+are exactly the failures the ACT forbids.
 
-| The defect | How the live host showed it | The repair |
-|---|---|---|
-| the combined adapter's inherited stub shadowed the real implementation, so the arming raised `NotImplementedError` with an empty message | the transaction failed with `"error": ""` at the arming step | the implementation is resolved by the **class** attribute, skipping the base class's stubs; `test_the_real_implementations_are_reached` |
-| the rollback request **replaced** the recovery contract, so the supervisor was left with a reason and no way to restore the incumbent | the host ended with **neither** engine running, and the supervisor exited with `2/INVALIDARGUMENT` | the contract is carried in **every** phase of the request file, and the supervisor falls back to its own armed record |
+| # | The defect | How the live host showed it | The repair |
+|---|---|---|---|
+| 1 | the combined adapter's inherited stub shadowed the real implementation, so the arming raised `NotImplementedError` with an empty message | the transaction failed with `"error": ""` at the arming step | the implementation is resolved by the **class** attribute, skipping the base class's stubs; `test_the_real_implementations_are_reached` |
+| 2 | the rollback request **replaced** the recovery contract, so the supervisor was left with a reason and no way to restore the incumbent | the host ended with **neither** engine running, and the supervisor exited with `2/INVALIDARGUMENT` | the contract is carried in **every** phase of the request file, and the supervisor falls back to its own armed record |
+| 3 | the supervisor's contract lookup was **called but never defined** | `AttributeError: 'Supervisor' object has no attribute 'contract_of'` in the recovery's log | `contract_of()` is defined, and it reads the request and falls back to the armed record |
+| 4 | the supervisor's restore was bounded at 1 800 s, shorter than the incumbent's real 25-minute restoration | the incumbent's status stayed `stopped` and the host was left with neither engine running | the restore bound is the host's real restoration time (3 600 s), and the supervisor waits for the status to become `running` |
+| 5 | the supervisor treated the engine's **absence** as a failure, so it restored the incumbent **before the engine had ever started** | the arming failed: *"the recovery supervisor did not acknowledge the arming"*, and the supervisor had exited within one second | the supervisor watches for the engine to **become** active, and treats its disappearance as a failure only once it has been seen alive; `test_the_supervisor_waits_for_the_engine_to_start` reproduces the defect |
+
+The second, fourth and fifth defects are exactly the failure modes the
+ACT forbids, and they were found by the live cycle rather than by the
+synthetic fixtures. They are recorded here as findings, not hidden.
+
+The fifth defect's reproduction is worth stating precisely, because it
+is subtle: the supervisor is armed **before** the engine is started, so
+the engine is *not running* when the watch begins. A supervisor that
+treats the absence of the engine as a failure restores the incumbent
+before the engine has ever started — and the transaction then reports
+that the recovery was never armed, which is the *correct* fail-closed
+answer to a supervisor that has already restored the incumbent.

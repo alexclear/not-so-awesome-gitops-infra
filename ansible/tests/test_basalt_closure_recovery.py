@@ -134,6 +134,102 @@ class TestTheRestore(SupervisorCase):
         self.assertIn(CONTRACT["start"], calls)
 
 
+class TestTheWatch(SupervisorCase):
+    """The watch loop, and the qualification of the engine's start."""
+
+    def test_the_supervisor_waits_for_the_engine_to_start(self):
+        """The defect: the supervisor restored the incumbent immediately.
+
+        The supervisor is armed BEFORE the engine is started, so the
+        engine is not running when the watch begins. A supervisor that
+        treats the engine's absence as a failure restores the incumbent
+        before the engine has ever started.
+
+        The test records the order: the restore must happen only after
+        the engine has been seen alive.
+        """
+        import threading
+        import time
+
+        alive = {"value": False}
+        seen = {"engine_seen": False}
+
+        def runner(argv, **kwargs):
+            class Proc:
+                returncode = 0
+                stdout = "inactive"
+                stderr = ""
+            return Proc()
+
+        self.supervisor.runner = runner
+        self.supervisor.engine_alive = lambda: alive["value"]
+        self.supervisor.poll_s = 0.05
+        self.supervisor.watch_timeout_s = 3.0
+        self.supervisor.wait_for_restore = lambda contract: True
+        self.write_request({"contract": CONTRACT})
+
+        restored_at = []
+
+        def spy(contract):
+            restored_at.append(seen["engine_seen"])
+            return 0
+
+        self.supervisor.restore = spy
+
+        def start_the_engine():
+            time.sleep(0.2)
+            alive["value"] = True
+
+        def mark_seen():
+            time.sleep(0.5)
+            seen["engine_seen"] = True
+
+        def stop_the_watch():
+            time.sleep(0.9)
+            self.write_request({"contract": CONTRACT, "reason": "the test ends"})
+
+        for target in (start_the_engine, mark_seen, stop_the_watch):
+            threading.Thread(target=target, daemon=True).start()
+        self.supervisor.watch()
+        # The restore happened once, and the engine had been seen alive
+        # before it: the supervisor did not restore the incumbent just
+        # because the engine had not started yet.
+        self.assertEqual(len(restored_at), 1)
+        self.assertTrue(restored_at[0],
+                        "the supervisor restored the incumbent before the engine "
+                        "had started")
+
+    def test_the_supervisor_restores_when_the_engine_disappears(self):
+        """The engine was running and is gone: that is a failure."""
+        alive = {"value": True}
+
+        def runner(argv, **kwargs):
+            class Proc:
+                returncode = 0
+                stdout = "launch-iq3_s-128k: ready"
+                stderr = ""
+            return Proc()
+
+        self.supervisor.runner = runner
+        self.supervisor.engine_alive = lambda: alive["value"]
+        self.supervisor.poll_s = 0.05
+        self.supervisor.watch_timeout_s = 2.0
+        self.write_request({"contract": CONTRACT})
+        restored = []
+        self.supervisor.restore = lambda contract: restored.append(contract) or 0
+        self.supervisor.wait_for_restore = lambda contract: True
+        import threading
+
+        def stop_the_engine():
+            import time
+            time.sleep(0.2)
+            alive["value"] = False
+
+        threading.Thread(target=stop_the_engine, daemon=True).start()
+        self.supervisor.watch()
+        self.assertEqual(len(restored), 1)
+
+
 class TestTheDisarm(SupervisorCase):
     """The disarm."""
 
