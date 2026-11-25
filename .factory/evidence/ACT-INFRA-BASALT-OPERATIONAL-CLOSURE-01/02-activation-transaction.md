@@ -121,3 +121,41 @@ The live cycle found two defects that the synthetic fixtures had not:
 The second defect is exactly the failure mode the ACT forbids, and it
 was found by the live cycle rather than by the synthetic fixtures. It is
 recorded here as a finding, not hidden.
+
+## 5. The third and fourth defects the live cycle found
+
+Both are in the **recovery supervisor**, and both are the difference
+between a host with an incumbent and a host without one.
+
+| The defect | How the live host showed it | The repair |
+|---|---|---|
+| the supervisor's contract lookup was **called but never defined**, so the supervisor died with an `AttributeError` as soon as it read the request | `AttributeError: 'Supervisor' object has no attribute 'contract_of'` in `/opt/basalt/logs/recovery.log` | `contract_of()` reads the contract from the request and falls back to the supervisor's own armed record |
+| the supervisor's restore was bounded at **1 800 s**, and the incumbent's real restoration takes about **1 500 s of reads plus the engine's own verification** — and the supervisor's wait ended before the restoration did | the incumbent's status stayed `stopped` and the host was left with neither engine running | the restore bound is the host's **real** restoration time (3 600 s), and the supervisor waits for the incumbent's status to become `running` before it disarms |
+
+Both are covered by the nine behavioural tests of
+`ansible/tests/test_basalt_closure_recovery.py`: the arming, the
+atomicity of the armed record, the wait for the contract, the two
+fallbacks, the idempotent restore, the restore's bound and the disarm.
+
+## 6. The live cycle's complete observations
+
+The live cycle exercised **both** directions on the live host:
+
+| The direction | The observation |
+|---|---|
+| the recovery is armed | `RECOVERY_ARMED` at 0.8 s, with the supervisor's own armed record written and read back |
+| the incumbent is stopped | `INCUMBENT_STOPPED` at 8.3 s, with the incumbent's processes and its GPU allocation verified released |
+| the engine is started | `BASALT_STARTED` at 8.6 s, exactly one engine process under its own unit |
+| the readiness | the engine's `loaded` flag is polled, bounded; the status surface answers with `"model": "qwen3.8-flash-next-iq3_s"` and `"loaded": false` while the table is being mapped |
+| the disk-bound start | the 26.8 GiB n-gram table is placed in **374.1 s** at 69–80 MB/s; the 51.3 GiB of the model weights follow at 60–170 MB/s |
+| the engine's own failure | the engine reported `the engine did not report READY within 900 s` and exited — **its own** failure, not a masked external timeout |
+| the rollback | `ROLLING_BACK` at 1 587.99 s, with the reason recorded |
+| the rollback's order | the engine was stopped and verified to be stopped **before** the incumbent was restored |
+| the rollback's owner | the **recovery supervisor** performed the restoration, with 51.9 GB resident — the single owner, doing its job |
+
+The earlier cycle completed the rollback successfully and recorded the
+restored incumbent's PID:
+
+```json
+{"state": "ROLLED_BACK", "elapsed_s": 795.891, "incumbent_pids": [1922457]}
+```

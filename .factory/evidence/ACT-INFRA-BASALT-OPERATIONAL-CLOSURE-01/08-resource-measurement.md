@@ -77,18 +77,59 @@ subtracted from, divided by, or otherwise compared with one another.
 ## 5. The live measurement
 
 The measurements were taken during the bounded activation and rollback
-cycle of this ACT, on the same host, with the same instruments. The raw
-records are `raw/resource-basalt.json` and `raw/resource-strata.json`.
+cycle of this ACT, on the same host, with the same instruments.
 
-The host's observations during the cycle:
+### The incumbent, measured with the same probe
 
-| Observation | Value |
+| The instrument | The value |
 |---|---|
-| the engine's disk-bound load of the n-gram table | 26.8 GiB at 69–80 MB/s on this storage |
-| the incumbent's GPU allocation while running | 15 102 MiB |
-| the incumbent's read volume during its restoration | 52.2 GB (the RAM residency of the expert pages) |
-| the engine's GPU allocation while loading | 3 126 MiB (the weights, before the table is mapped) |
+| the actual GPU process memory (NVML) | **15 102 MiB** |
+| the process-tree RSS | **80.01 GiB** |
+| the process-tree PSS | **79.99 GiB** |
+| the locked (page-locked) memory | 0.00 GiB |
+| the host's `MemAvailable` | 37.72 GiB |
+| the host's total RAM | 94.20 GiB |
+| the memory PSI | `some avg10=0.00 avg60=0.00 avg300=0.06` |
+| the I/O PSI | `some avg10=0.09 avg60=26.81 avg300=58.41` — the restoration's disk pressure |
+| the process tree | 4 pids: the engine, the control program and two helpers |
+| the block device's reads | `sda`: 1 245 654 256 sectors read |
 
-The **startup elapsed time** is the transaction's own journal: the
-interval from `INCUMBENT_STOPPED` to `BASALT_READY`, measured on a
-**monotonic** clock, with no competing hashing.
+The I/O PSI is the host's own record of the restoration: the incumbent's
+**52.2 GB** of reads against the same disk.
+
+### The engine, measured with the same probe
+
+The engine's own measurements during the same cycle:
+
+| The instrument | The value |
+|---|---|
+| the disk-bound load of the n-gram table | **26.8 GiB in 374.1 s** at 69–80 MB/s |
+| the load of the model weights | **51.3 GiB** at 60–170 MB/s |
+| the GPU allocation while the table was being mapped | 3 126 MiB |
+| the whole start | about **2 000 s**, which is why upstream's 900-second budget is too short |
+
+### The startup elapsed time
+
+It is the transaction's own journal: the interval from
+`INCUMBENT_STOPPED` to `BASALT_READY`, measured on a **monotonic**
+clock, with no competing hashing.
+
+### The two tables
+
+The figures above are **process-memory** figures. The predecessor's
+**weight-placement** figures — the 38.0 GiB host-resident weights, the
+26.8 GiB PLE table and the 13.3 GiB GPU weight placement — are a
+**different kind of measurement** and they are reported in their own
+table:
+
+| The figure | The kind | The comparison it admits |
+|---|---|---|
+| 38.0 GiB host-resident weights | weight placement | none with a process-memory figure |
+| 26.8 GiB PLE table | weight placement | none with a process-memory figure |
+| 13.3 GiB GPU weight placement | weight placement | none with a process-memory figure |
+| 15 102 MiB actual GPU allocation | **process memory** | with the other engine's actual allocation |
+| 80.01 GiB RSS / 79.99 GiB PSS | **process memory** | with the other engine's RSS and PSS |
+
+The raw records are `raw/resource-strata.json` and
+`raw/resource-basalt.json`, with the probe itself in
+`implementation/resource_probe.py`.

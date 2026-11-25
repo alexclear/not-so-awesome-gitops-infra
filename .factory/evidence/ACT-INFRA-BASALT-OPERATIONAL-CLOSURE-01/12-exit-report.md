@@ -23,7 +23,12 @@ context and its residency are asserted, not printed, and an
 authenticated inference must succeed.
 
 The verdict is **not** `READY_FOR_OPERATOR_AUTHORIZED_TRIAL`, for two
-reasons that are findings and not gaps in the work:
+reasons that are findings and not gaps in the work. The first is the
+**activation's own outcome**: the bounded live cycle did **not** commit,
+because the engine's readiness budget was shorter than this host's real
+start. The cycle **rolled back correctly**, the incumbent was restored
+and verified, and the budget was then corrected from the measurement.
+The activation is now *ready to be re-run*, not *qualified*:
 
 1. **The cancellation qualification at the operating context was not
    completed on the live host.** The repaired probe is implemented and
@@ -86,15 +91,27 @@ fixtures had not found it.
 
 ## 4. The state of the host at the exit
 
+The observed state, from the host itself:
+
+```
+launch-iq3_s-128k: ready  instance b550b961278b4a4b95e7e2b6cbfb5040
+  http://127.0.0.1:8080  config/launch verified  generation checked
+
+basalt.service         inactive   disabled
+basalt-recovery.service inactive  disabled
+the GPU                1933090, 15102 MiB     (the incumbent, and only it)
+the model pack         87643882440 bytes    (unchanged)
+```
+
 | Item | State |
 |---|---|
-| Strata | **running**, with the DFlash 2 profile intact and the RAM residency established |
+| Strata | **running**, with the DFlash 2 profile intact and the RAM residency established (80.01 GiB RSS, 79.99 GiB PSS) |
 | Basalt | **installed** and **stopped** |
 | the model pack | **preserved**: 87 643 882 440 bytes, not reconverted, not rebuilt, not re-downloaded |
 | the release | `v0.5.7`, pinned; the readiness patch applied to the release tree, not to the archive |
-| the units | `basalt.service` and `basalt-recovery.service`, both installed and **not** enabled at boot |
-| overlapping allocations | **none** |
-| an uncommitted transaction | **none** |
+| the units | `basalt.service` and `basalt-recovery.service`, both installed, both **inactive** and **disabled** |
+| overlapping allocations | **none** — the GPU carries the incumbent alone |
+| an uncommitted transaction | **none** — the last transaction ended `ROLLED_BACK` / `FAILED`, and both are terminal |
 | a client migration | **none** |
 | a push or a merge | **none** |
 

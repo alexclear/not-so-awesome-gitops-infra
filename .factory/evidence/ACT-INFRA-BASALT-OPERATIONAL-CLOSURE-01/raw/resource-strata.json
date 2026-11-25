@@ -1,0 +1,285 @@
+{
+ "label": "strata",
+ "pattern": "strata --serve",
+ "pids": [
+  1933090,
+  1934049,
+  1934052,
+  1934054
+ ],
+ "samples": [
+  {
+   "at": 1795574078.9978938,
+   "gpu": [
+    {
+     "pid": 1933090,
+     "process_name": "/root/.local/share/strata/components/engine/0.1.60-linux-x86_64-cuda-cuda13/strata",
+     "used_memory_mib": 15102
+    }
+   ],
+   "host": {
+    "mem_available_bytes": 40522629120,
+    "mem_total_bytes": 101146673152,
+    "swap_free_bytes": 0,
+    "swap_total_bytes": 0
+   },
+   "io": {
+    "block": [
+     {
+      "device": "sda",
+      "read_bytes_estimate": 637774979072,
+      "sectors_read": 1245654256
+     },
+     {
+      "device": "sda1",
+      "read_bytes_estimate": 4166656,
+      "sectors_read": 8138
+     },
+     {
+      "device": "sda2",
+      "read_bytes_estimate": 1082368,
+      "sectors_read": 2114
+     },
+     {
+      "device": "sda3",
+      "read_bytes_estimate": 637768329216,
+      "sectors_read": 1245641268
+     },
+     {
+      "device": "sdb",
+      "read_bytes_estimate": 299836097024,
+      "sectors_read": 585617377
+     },
+     {
+      "device": "sdc",
+      "read_bytes_estimate": 822070722048,
+      "sectors_read": 1605606879
+     },
+     {
+      "device": "sdc1",
+      "read_bytes_estimate": 10551296,
+      "sectors_read": 20608
+     },
+     {
+      "device": "sdc2",
+      "read_bytes_estimate": 8566784,
+      "sectors_read": 16732
+     },
+     {
+      "device": "sdc3",
+      "read_bytes_estimate": 822050203136,
+      "sectors_read": 1605566803
+     }
+    ],
+    "process": [
+     {
+      "pid": 1933090,
+      "rchar": 52179704510,
+      "read_bytes": 56430850048
+     },
+     {
+      "pid": 1934049,
+      "rchar": 247833,
+      "read_bytes": 176128
+     },
+     {
+      "pid": 1934052,
+      "rchar": 192155,
+      "read_bytes": 0
+     },
+     {
+      "pid": 1934054,
+      "rchar": 1608495,
+      "read_bytes": 0
+     }
+    ]
+   },
+   "label": "idle-0",
+   "memory": {
+    "locked_bytes": 0,
+    "per_pid": [
+     {
+      "locked_bytes": 0,
+      "pid": 1933090,
+      "pss_bytes": 85878371328,
+      "rss_bytes": 85883043840
+     },
+     {
+      "locked_bytes": 0,
+      "pid": 1934049,
+      "pss_bytes": 986112,
+      "rss_bytes": 3723264
+     },
+     {
+      "locked_bytes": 0,
+      "pid": 1934052,
+      "pss_bytes": 3215360,
+      "rss_bytes": 8085504
+     },
+     {
+      "locked_bytes": 0,
+      "pid": 1934054,
+      "pss_bytes": 8423424,
+      "rss_bytes": 14958592
+     }
+    ],
+    "pids": [
+     1933090,
+     1934049,
+     1934052,
+     1934054
+    ],
+    "pss_bytes": 85890996224,
+    "rss_bytes": 85909811200
+   },
+   "pids": [
+    1933090,
+    1934049,
+    1934052,
+    1934054
+   ],
+   "psi": {
+    "cpu": "some avg10=0.00 avg60=0.00 avg300=0.00 total=2216413067\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0",
+    "io": "some avg10=0.18 avg60=29.63 avg300=59.62 total=10575164632\nfull avg10=0.17 avg60=29.38 avg300=59.09 total=10419681442",
+    "memory": "some avg10=0.00 avg60=0.00 avg300=0.06 total=25976792\nfull avg10=0.00 avg60=0.00 avg300=0.06 total=25949603"
+   }
+  },
+  {
+   "at": 1795574084.4755747,
+   "gpu": [
+    {
+     "pid": 1933090,
+     "process_name": "/root/.local/share/strata/components/engine/0.1.60-linux-x86_64-cuda-cuda13/strata",
+     "used_memory_mib": 15102
+    }
+   ],
+   "host": {
+    "mem_available_bytes": 40503414784,
+    "mem_total_bytes": 101146673152,
+    "swap_free_bytes": 0,
+    "swap_total_bytes": 0
+   },
+   "io": {
+    "block": [
+     {
+      "device": "sda",
+      "read_bytes_estimate": 637774979072,
+      "sectors_read": 1245654256
+     },
+     {
+      "device": "sda1",
+      "read_bytes_estimate": 4166656,
+      "sectors_read": 8138
+     },
+     {
+      "device": "sda2",
+      "read_bytes_estimate": 1082368,
+      "sectors_read": 2114
+     },
+     {
+      "device": "sda3",
+      "read_bytes_estimate": 637768329216,
+      "sectors_read": 1245641268
+     },
+     {
+      "device": "sdb",
+      "read_bytes_estimate": 299836097024,
+      "sectors_read": 585617377
+     },
+     {
+      "device": "sdc",
+      "read_bytes_estimate": 822070722048,
+      "sectors_read": 1605606879
+     },
+     {
+      "device": "sdc1",
+      "read_bytes_estimate": 10551296,
+      "sectors_read": 20608
+     },
+     {
+      "device": "sdc2",
+      "read_bytes_estimate": 8566784,
+      "sectors_read": 16732
+     },
+     {
+      "device": "sdc3",
+      "read_bytes_estimate": 822050203136,
+      "sectors_read": 1605566803
+     }
+    ],
+    "process": [
+     {
+      "pid": 1933090,
+      "rchar": 52179707342,
+      "read_bytes": 56430850048
+     },
+     {
+      "pid": 1934049,
+      "rchar": 247833,
+      "read_bytes": 176128
+     },
+     {
+      "pid": 1934052,
+      "rchar": 192155,
+      "read_bytes": 0
+     },
+     {
+      "pid": 1934054,
+      "rchar": 1662345,
+      "read_bytes": 0
+     }
+    ]
+   },
+   "label": "idle-1",
+   "memory": {
+    "locked_bytes": 0,
+    "per_pid": [
+     {
+      "locked_bytes": 0,
+      "pid": 1933090,
+      "pss_bytes": 85878371328,
+      "rss_bytes": 85883043840
+     },
+     {
+      "locked_bytes": 0,
+      "pid": 1934049,
+      "pss_bytes": 986112,
+      "rss_bytes": 3723264
+     },
+     {
+      "locked_bytes": 0,
+      "pid": 1934052,
+      "pss_bytes": 3215360,
+      "rss_bytes": 8085504
+     },
+     {
+      "locked_bytes": 0,
+      "pid": 1934054,
+      "pss_bytes": 8435712,
+      "rss_bytes": 14970880
+     }
+    ],
+    "pids": [
+     1933090,
+     1934049,
+     1934052,
+     1934054
+    ],
+    "pss_bytes": 85891008512,
+    "rss_bytes": 85909823488
+   },
+   "pids": [
+    1933090,
+    1934049,
+    1934052,
+    1934054
+   ],
+   "psi": {
+    "cpu": "some avg10=0.00 avg60=0.00 avg300=0.00 total=2216414291\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0",
+    "io": "some avg10=0.09 avg60=26.81 avg300=58.41 total=10575172362\nfull avg10=0.09 avg60=26.59 avg300=57.89 total=10419689130",
+    "memory": "some avg10=0.00 avg60=0.00 avg300=0.06 total=25976792\nfull avg10=0.00 avg60=0.00 avg300=0.06 total=25949603"
+   }
+  }
+ ],
+ "started_at": 1795574078.9978304
+}

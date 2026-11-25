@@ -39,10 +39,12 @@ class Supervisor:
     """The recovery supervisor."""
 
     def __init__(self, state_dir: str, unit: str, watch_timeout_s: int = 1800,
-                 poll_s: float = 5.0, runner=subprocess.run, monotonic=time.monotonic):
+                 poll_s: float = 5.0, runner=subprocess.run, monotonic=time.monotonic,
+                 restore_timeout_s: int = 3600):
         self.state_dir = state_dir
         self.unit = unit
         self.watch_timeout_s = watch_timeout_s
+        self.restore_timeout_s = restore_timeout_s
         self.poll_s = poll_s
         self.runner = runner
         self.monotonic = monotonic
@@ -136,11 +138,34 @@ class Supervisor:
         The restore is **idempotent**: restoring an already-running
         incumbent is a no-op that leaves it running, so a second execution
         of the rollback cannot start a second incumbent.
+
+        The restore is **bounded**, and the bound is the host's real
+        restoration time: the incumbent's expert pages take about 52 GB of
+        reads on this storage, which is roughly 25 minutes. A bound that
+        is shorter than the restoration would abandon the host with
+        neither engine running.
         """
         status = self.incumbent_status(contract)
         if status.get("state") == "running":
             return 0
-        return self.run_contract(contract["start"], timeout=1800)
+        return self.run_contract(contract["start"],
+                                 timeout=self.restore_timeout_s)
+
+    def wait_for_restore(self, contract: dict) -> bool:
+        """Wait for the incumbent to become ready again.
+
+        The control program's own ``--wait`` bounds its wait, and the
+        supervisor waits for the incumbent's status to become ``running``
+        with its own process present. The two bounds are the same
+        phenomenon seen from two sides.
+        """
+        deadline = self.monotonic() + self.restore_timeout_s
+        while self.monotonic() < deadline:
+            status = self.incumbent_status(contract)
+            if status.get("state") == "running":
+                return True
+            time.sleep(5.0)
+        return False
 
     def incumbent_status(self, contract: dict) -> dict:
         try:
@@ -225,6 +250,7 @@ class Supervisor:
         if reason is None:
             reason = "the engine did not stay ready"
         rc = self.restore(contract)
+        self.wait_for_restore(contract)
         self.disarm()
         return rc
 
@@ -235,13 +261,16 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--unit", required=True,
                         help="the engine's unit, whose liveness is watched")
     parser.add_argument("--watch-timeout", type=int, default=1800)
+    parser.add_argument("--restore-timeout", type=int, default=3600,
+                        help="the bound of the incumbent's restoration, in seconds")
     parser.add_argument("--poll", type=float, default=5.0)
     parser.add_argument("--arm-only", action="store_true",
                         help="arm the recovery and exit, without watching")
     args = parser.parse_args(argv)
 
     supervisor = Supervisor(args.state_dir, args.unit,
-                            watch_timeout_s=args.watch_timeout, poll_s=args.poll)
+                            watch_timeout_s=args.watch_timeout, poll_s=args.poll,
+                            restore_timeout_s=args.restore_timeout)
     if args.arm_only:
         contract = supervisor.wait_for_contract()
         if not contract.get("start"):

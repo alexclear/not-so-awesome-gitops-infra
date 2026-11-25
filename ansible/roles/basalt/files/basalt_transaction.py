@@ -1043,11 +1043,16 @@ def main(argv: list | None = None) -> int:
     incumbent = StrataIncumbentAdapter(args.python, args.control, args.profile)
     recovery = SupervisorRecoveryAdapter(args.recovery_unit, args.state_dir)
 
+    # The control program caps its own wait at 1800 s, and the
+    # incumbent's real restoration on this host takes about 25 minutes,
+    # so the cap is used. The supervisor waits for the incumbent's status
+    # to become ``running`` afterwards, so the cap bounds the control
+    # program's wait and not the restoration.
     contract = {
         "profile": args.profile,
         "stop": [args.python, args.control, "runtime", "stop", "--profile", args.profile],
         "start": [args.python, args.control, "runtime", "start", "--profile", args.profile,
-                  "--wait", "1200"],
+                  "--wait", "1800"],
         "status": [args.python, args.control, "runtime", "status", "--profile", args.profile],
     }
     transaction = Transaction(CombinedAdapter(engine, incumbent, recovery), journal, lock, {
