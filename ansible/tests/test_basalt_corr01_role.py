@@ -53,14 +53,16 @@ class TestArtifactAdoption(unittest.TestCase):
             self.assertIn(disposition, self.tasks)
 
     def test_the_build_is_conditional_on_the_disposition(self):
-        self.assertIn("when: basalt_model_pack_disposition == 'ABSENT'", self.tasks)
+        """The build is disabled on this host: the pack is adopted."""
+        self.assertNotIn("when: basalt_model_pack_disposition == 'ABSENT'", self.tasks)
+        self.assertIn("basalt_model_pack_disposition == 'VERIFIED_MATCH'", self.tasks)
 
     def test_the_old_unconditional_rebuild_fact_is_gone(self):
         self.assertNotIn("basalt_model_pack_is_current", self.tasks)
 
     def test_an_existing_pack_is_adopted(self):
-        self.assertIn("Adopt the installed Basalt model pack without rebuilding it",
-                      self.tasks)
+        self.assertIn("Report the adopted Basalt model pack", self.tasks)
+        self.assertNotIn("Build the Basalt model pack", self.tasks)
 
     def test_the_verification_uses_the_full_upstream_operation(self):
         self.assertIn("verify_pack_full.sh", self.tasks)

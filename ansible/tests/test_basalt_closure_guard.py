@@ -99,14 +99,21 @@ class TestTheGuardIntegration(unittest.TestCase):
     """The guard's own integration with the role."""
 
     def test_the_role_installs_the_guard_before_it_uses_it(self):
-        """The defect: the guard was invoked before it was installed."""
+        """The defect: the guard was invoked before it was installed.
+
+        The guard is still installed before anything could use it, and the
+        role performs no heavyweight operation at all: the conversion is
+        disabled on this host, so the guard is never asked for a headroom.
+        """
         with open(os.path.join(ROOT, "roles", "basalt", "tasks", "main.yml"),
                   "r", encoding="utf-8") as handle:
             tasks = handle.read()
         install = tasks.index("- name: Install the Basalt pack builder and verifier")
         # the *command*, not the comment that mentions it
-        use = tasks.index('cmd: "{{ basalt_install_root }}/memguard.py --check-only"')
-        self.assertLess(install, use)
+        self.assertNotIn('cmd: "{{ basalt_install_root }}/memguard.py --check-only"',
+                         tasks)
+        self.assertNotIn("Build the Basalt model pack", tasks)
+        self.assertGreater(install, 0)
 
     def test_the_guard_is_verified_before_it_is_used(self):
         with open(os.path.join(ROOT, "roles", "basalt", "tasks", "main.yml"),
@@ -114,9 +121,9 @@ class TestTheGuardIntegration(unittest.TestCase):
             tasks = handle.read()
         install = tasks.index("- name: Install the Basalt pack builder and verifier")
         verify = tasks.index("- name: Verify that the memory guard is installed")
-        use = tasks.index('cmd: "{{ basalt_install_root }}/memguard.py --check-only"')
         self.assertLess(install, verify)
-        self.assertLess(verify, use)
+        self.assertNotIn('cmd: "{{ basalt_install_root }}/memguard.py --check-only"',
+                         tasks)
 
     def test_the_guard_is_in_the_installed_file_list(self):
         with open(os.path.join(ROOT, "roles", "basalt", "tasks", "main.yml"),

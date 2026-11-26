@@ -1,0 +1,41 @@
+{
+  "state_dir": "/opt/basalt/state",
+  "engine_unit": "basalt",
+  "reconcile_unit": "basalt-reconcile",
+  "activate_unit": "basalt-activate",
+  "incumbent": {
+    "control": "/root/.local/share/strata/components/control/0.1.61/strata.py",
+    "python": "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12",
+    "profile": "launch-iq3_s-128k",
+    "process_match": "strata --serve"
+  },
+  "engine": {
+    "base_url": "http://127.0.0.1:18081",
+    "key_file": "/opt/basalt/keys/basalt.key",
+    "model": "qwen3.8-flash-next-iq3_s",
+    "expected_context": 131072,
+    "log_path": "/opt/basalt/logs/engine.log",
+    "residency_components": [
+      "experts_gpu=resident",
+      "experts_ram=resident",
+      "experts_file=absent",
+      "ple_ram=resident",
+      "ple_direct=absent"
+    ]
+  },
+  "artifact": {
+    "path": "/opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 0
+  },
+  "budgets": {
+    "stop_timeout_s": 120,
+    "restore_timeout_s": 4200,
+    "load_timeout_s": 4200,
+    "max_restore_attempts": 3,
+    "poll_s": 5,
+    "command_timeout_s": 120,
+    "http_timeout_ms": 30000,
+    "lock_wait_s": 900
+  }
+}

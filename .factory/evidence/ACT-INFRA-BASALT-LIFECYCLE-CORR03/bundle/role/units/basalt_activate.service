@@ -1,0 +1,45 @@
+[Unit]
+Description=Basalt activation (qwen3.8-flash-next-iq3_s)
+Documentation=https://github.com/jesdga95/basalt
+After=network-online.target
+Wants=network-online.target
+# The activation is **supervised**. The controller is the single authority
+# of the lifecycle, and the service manager is what makes its death
+# actionable: when the controller dies between the shutdown of the
+# incumbent and the start of the engine, this unit fails and the service
+# manager starts the reconciliation, which restores the incumbent through
+# the very same Nim path.
+#
+# There is no second watchdog, no second daemon and no acknowledgement
+# protocol: the recovery obligation is durable, and this unit is what
+# executes it.
+OnFailure=basalt-reconcile.service
+StartLimitIntervalSec=900
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/basalt
+Environment=HOME=/root
+# The one activation. The controller performs the whole operation: it
+# validates, it persists the recovery contract, it stops the incumbent, it
+# starts the engine under its own unit, it establishes the readiness and it
+# commits. A failure of any of these steps ends in the bounded
+# restoration of the incumbent.
+ExecStart=/opt/basalt/bin/basaltctl activate --config /opt/basalt/basaltctl.json
+# The deadline of the operation is the controller's own budget plus the
+# margin of the service manager. It is finite, and it is longer than the
+# engine's readiness budget, so that the engine's own failure is reported
+# as the engine's failure.
+TimeoutStartSec=7200
+TimeoutStopSec=120
+KillSignal=SIGTERM
+StandardOutput=append:/opt/basalt/logs/activate.log
+StandardError=append:/opt/basalt/logs/activate.log
+
+[Install]
+# The unit is started on demand by the operator's Ansible run. It is never
+# enabled at boot: the activation is an explicit operation.
+WantedBy=multi-user.target

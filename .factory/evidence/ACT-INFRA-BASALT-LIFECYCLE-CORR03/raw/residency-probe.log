@@ -1,0 +1,8 @@
+== the residency rules against the preserved start-up log of the pinned v0.5.7 release ==
+source: .evidence/ACT-INFRA-BASALT-STRATA-COMPARISON-01/11-basalt-benchmark/startup.log
+this generation reads the PLE table from the drive and takes the experts from the model file:
+experts_gpu requirement=resident reported=true state=bsResident resident=true evidence=the expert cache holds 4803 of 4803 slots in VRAM
+experts_ram requirement=resident reported=true state=bsResident resident=true evidence=a RAM cache complement holds 47.57 GiB (47.57 GiB pinned)
+experts_file requirement=absent reported=true state=bsResident resident=true evidence=the experts are read from the model file
+ple_ram requirement=resident reported=true state=bsNotResident resident=false evidence=the PLE table is read from the drive
+ple_direct requirement=absent reported=true state=bsResident resident=true evidence=the PLE table is read from the drive

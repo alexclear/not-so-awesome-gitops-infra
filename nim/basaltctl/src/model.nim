@@ -6,6 +6,7 @@
 
 import std/[json, strutils]
 import ./util
+import ./sha256
 
 type
   IncumbentState* = enum
@@ -33,10 +34,27 @@ type
     allocations*: seq[GpuAllocation]
     error*: string
 
+  BackingState* = enum
+    ## The three states of a backing. The distinction between "not
+    ## resident" and "indeterminate" is the whole point: an observation
+    ## that does not establish the backing never authorises anything.
+    ## The zero value is the **indeterminate** one: an observation that
+    ## says nothing is never a residency.
+    bsIndeterminate     ## the evidence does not establish the tier
+    bsResident          ## the evidence establishes that the tier holds it
+    bsNotResident       ## the evidence establishes that the tier does not
+
+  ResidencyRequirement* = object
+    name*: string          ## the normalised name of the component
+    requirement*: string   ## "resident" or "absent"
+
   ResidencyComponent* = object
     name*: string
     reported*: bool     ## the engine reported this component at all
     resident*: bool     ## and reported it as resident
+    state*: BackingState
+    evidence*: string   ## the observation that established the report
+    requirement*: string ## "resident" or "absent"
 
   ResidencyEvidence* = object
     components*: seq[ResidencyComponent]
@@ -78,6 +96,8 @@ type
     status*: seq[string]
     stop*: seq[string]
     start*: seq[string]
+    processMatch*: string   ## the incumbent's own process pattern
+    identity*: string       ## the digest of the contract's own content
 
   RecoveryRecord* = object
     operationId*: string
@@ -99,9 +119,12 @@ type
     incumbentProcessMatch*: string
     engineBaseUrl*: string
     engineKeyFile*: string
+    engineLogPath*: string
     engineModel*: string
     engineExpectedContext*: int
     residencyComponents*: seq[string]
+    residencyRequirements*: seq[ResidencyRequirement]
+    lockWaitS*: int
     artifactPath*: string
     artifactSha256*: string
     artifactSize*: int64
@@ -125,6 +148,9 @@ proc phaseName*(phase: RecoveryPhase): string =
   of rpFailed: "FAILED"
 
 proc phaseOf*(name: string): RecoveryPhase =
+  ## The persisted phase is read **exactly**. An unknown state is not a
+  ## state: it is an invalid record, and an invalid record must never be
+  ## mistaken for the absence of an obligation.
   case name
   of "NONE": rpNone
   of "PENDING": rpPending
@@ -134,34 +160,145 @@ proc phaseOf*(name: string): RecoveryPhase =
   of "RESTORED": rpRestored
   of "COMMITTED": rpCommitted
   of "FAILED": rpFailed
-  else: rpNone
+  else:
+    raise newException(ValueError,
+      "the recovery phase " & name & " is not a known state")
+
+proc obligationLive*(phase: RecoveryPhase): bool =
+  ## The recovery obligation is **live** from the moment the contract is
+  ## persisted until the incumbent is back.
+  ##
+  ## A committed activation is a committed *activation*, not a discharged
+  ## *obligation*: while the engine replaces the incumbent, the incumbent's
+  ## recovery contract must remain usable. The obligation is discharged
+  ## only by a restoration.
+  phase in [rpPending, rpIncumbentStopped, rpEngineStarted, rpRestoring,
+            rpCommitted, rpFailed]
 
 proc isUnresolved*(phase: RecoveryPhase): bool =
   ## An unresolved obligation is one that forbids a new activation. The
-  ## obligation survives a failure of the restoration itself.
-  phase in [rpPending, rpIncumbentStopped, rpEngineStarted, rpRestoring, rpFailed]
+  ## obligation survives a failure of the restoration itself, and it
+  ## survives a committed activation: the incumbent is still down.
+  obligationLive(phase)
+
+proc isDischarged*(phase: RecoveryPhase): bool =
+  ## The obligation is discharged when the incumbent is back, or when there
+  ## never was an obligation at all.
+  phase in [rpNone, rpRestored]
+
+proc residencyRequirement*(spec: string): (string, string) =
+  ## The name of a residency component and the state that it must reach.
+  ## The specification is ``name=resident`` or ``name=absent``: an
+  ## absent requirement is a positive statement that the tier must not be
+  ## there, and it is not satisfied by an indeterminate observation.
+  let separator = spec.find('=')
+  if separator <= 0:
+    return (spec.strip(), "resident")
+  (spec[0 ..< separator].strip(), spec[separator + 1 .. ^1].strip().toLowerAscii)
+
+proc residencyRequirements*(specs: seq[string]): seq[ResidencyRequirement] =
+  ## The specification of the residency, normalised **exactly once**.
+  ##
+  ## The name of a component is the name itself; the state that it must
+  ## reach is a separate fact. The production extraction, the evidence of
+  ## the engine's log and the readiness gate all speak the same
+  ## normalised names, and a specification that names the same component
+  ## twice is rejected.
+  for spec in specs:
+    let (name, requirement) = residencyRequirement(spec)
+    if name.len == 0:
+      continue
+    for existing in result:
+      if existing.name == name:
+        raise newException(ValueError,
+          "the residency policy names the component " & name & " twice")
+    let state = if requirement == "resident" or requirement == "absent": requirement
+                else: "resident"
+    result.add ResidencyRequirement(name: name, requirement: state)
+
+proc residencySatisfied*(requirements: seq[ResidencyRequirement],
+                         components: seq[ResidencyComponent]): (bool, seq[string]) =
+  ## The readiness of the residency.
+  ##
+  ## Every required component must be present **exactly once** and must
+  ## have reached the state that the policy requires. An observation that
+  ## does not establish the state is not a state, and an omission is not
+  ## an absence.
+  var problems: seq[string] = @[]
+  for requirement in requirements:
+    var found: seq[ResidencyComponent] = @[]
+    for component in components:
+      if component.name == requirement.name:
+        found.add component
+    if found.len == 0:
+      problems.add("the component " & requirement.name & " was not observed")
+      continue
+    if found.len > 1:
+      problems.add("the component " & requirement.name & " was observed " &
+                   $found.len & " times")
+      continue
+    let component = found[0]
+    if requirement.requirement == "resident":
+      if not component.reported or component.state != bsResident:
+        problems.add("the component " & requirement.name &
+                     " is not resident: " & component.evidence)
+    elif requirement.requirement == "absent":
+      if not component.reported or component.state != bsNotResident:
+        problems.add("the component " & requirement.name &
+                     " is not absent: " & component.evidence)
+    else:
+      problems.add("the requirement of the component " & requirement.name &
+                   " is not known")
+  (problems.len == 0, problems)
+
+proc residencyName*(spec: string): string =
+  residencyRequirement(spec)[0]
+
+proc contractIdentity*(contract: RecoveryContract): string =
+  ## The identity of a recovery contract: the digest of the contract's own
+  ## content. It is the established identity mechanism of this
+  ## repository, and it is what binds a restoration to the contract that
+  ## was persisted with the operation.
+  var canonical = contract.profile
+  for command in contract.status:
+    canonical.add "\n" & command
+  canonical.add "\n--stop--\n"
+  for command in contract.stop:
+    canonical.add "\n" & command
+  canonical.add "\n--start--\n"
+  for command in contract.start:
+    canonical.add "\n" & command
+  canonical.add "\n--process--\n" & contract.processMatch
+  var bytes = newSeq[byte](canonical.len)
+  for index, character in canonical:
+    bytes[index] = byte(ord(character))
+  sha256Hex(bytes)
 
 proc contractComplete*(contract: RecoveryContract): bool =
-  ## A recovery contract is complete when it names the profile and the
-  ## three commands of the incumbent's own control program.
+  ## A recovery contract is complete when it names the profile, the three
+  ## commands of the incumbent's own control program and the pattern of
+  ## its processes: the restoration uses all of them, and they must all
+  ## come from the persisted contract.
   contract.profile.len > 0 and contract.status.len > 0 and
-    contract.stop.len > 0 and contract.start.len > 0
+    contract.stop.len > 0 and contract.start.len > 0 and
+    contract.processMatch.len > 0
 
 # --- the configuration -------------------------------------------------------
 
 proc nodeOf(node: JsonNode, key: string): JsonNode =
-  if node.kind == JObject and node.hasKey(key):
+  if node != nil and node.kind == JObject and node.hasKey(key):
     node[key]
   else:
     nil
 
 proc stringOf(node: JsonNode, key: string, fallback: string): string =
   let child = nodeOf(node, key)
-  if child.kind == JString: child.getStr else: fallback
+  if child != nil and child.kind == JString: child.getStr else: fallback
 
 proc intOf(node: JsonNode, key: string, fallback: int): int =
   let child = nodeOf(node, key)
-  if child.kind == JInt: child.getInt
+  if child == nil: fallback
+  elif child.kind == JInt: child.getInt
   elif child.kind == JFloat: int(child.getFloat)
   elif child.kind == JString:
     try: parseInt(child.getStr)
@@ -170,13 +307,14 @@ proc intOf(node: JsonNode, key: string, fallback: int): int =
 
 proc int64Of(node: JsonNode, key: string, fallback: int64): int64 =
   let child = nodeOf(node, key)
-  if child.kind == JInt: int64(child.getInt)
+  if child == nil: fallback
+  elif child.kind == JInt: int64(child.getInt)
   elif child.kind == JFloat: int64(child.getFloat)
   else: fallback
 
 proc stringListOf(node: JsonNode, key: string): seq[string] =
   let child = nodeOf(node, key)
-  if child.kind == JArray:
+  if child != nil and child.kind == JArray:
     for item in child:
       if item.kind == JString:
         result.add item.getStr
@@ -202,9 +340,12 @@ proc parseConfig*(path: string): Config =
   result.engineKeyFile = stringOf(engine, "key_file", "")
   result.engineModel = stringOf(engine, "model", "")
   result.engineExpectedContext = intOf(engine, "expected_context", 0)
+  result.engineLogPath = stringOf(engine, "log_path", "")
   result.residencyComponents = stringListOf(engine, "residency_components")
   if result.residencyComponents.len == 0:
-    result.residencyComponents = @["experts", "ple"]
+    result.residencyComponents = @["experts_gpu=resident", "experts_ram=resident",
+                                   "experts_file=absent", "ple_ram=resident",
+                                   "ple_direct=absent"]
   let artifact = nodeOf(node, "artifact")
   result.artifactPath = stringOf(artifact, "path", "")
   result.artifactSha256 = stringOf(artifact, "sha256", "").toLowerAscii
@@ -216,6 +357,8 @@ proc parseConfig*(path: string): Config =
   result.maxRestoreAttempts = intOf(budgets, "max_restore_attempts", 3)
   result.pollS = intOf(budgets, "poll_s", 5)
   result.commandTimeoutS = intOf(budgets, "command_timeout_s", 120)
+  result.lockWaitS = intOf(budgets, "lock_wait_s", 900)
+  result.residencyRequirements = residencyRequirements(result.residencyComponents)
   result.httpTimeoutMs = intOf(budgets, "http_timeout_ms", 30000)
 
 # --- the recovery record -----------------------------------------------------
@@ -226,12 +369,16 @@ proc contractToJson(contract: RecoveryContract): JsonNode =
   result["status"] = %contract.status
   result["stop"] = %contract.stop
   result["start"] = %contract.start
+  result["process_match"] = %contract.processMatch
+  result["identity"] = %contract.identity
 
 proc contractOfJson(node: JsonNode): RecoveryContract =
   result.profile = stringOf(node, "profile", "")
   result.status = stringListOf(node, "status")
   result.stop = stringListOf(node, "stop")
   result.start = stringListOf(node, "start")
+  result.processMatch = stringOf(node, "process_match", "")
+  result.identity = stringOf(node, "identity", "")
 
 proc recordToJson*(record: RecoveryRecord): JsonNode =
   result = newJObject()
@@ -245,7 +392,96 @@ proc recordToJson*(record: RecoveryRecord): JsonNode =
   result["reason"] = %record.reason
   result["last_error"] = %record.lastError
 
+proc recordProblems*(node: JsonNode): seq[string] =
+  ## The problems of a recovery record.
+  ##
+  ## A record is a document with **mandatory** fields, and every one of
+  ## them must be there, of the right type and meaningful. A missing
+  ## field, a null field, a field of the wrong type and an unknown phase
+  ## are all defects: the record cannot be trusted, and a record that
+  ## cannot be trusted never authorises an operation.
+  var problems: seq[string] = @[]
+  if node == nil or node.kind != JObject:
+    return @["the recovery record is not an object"]
+  for key in ["schema", "operation_id", "phase", "contract", "created_at",
+              "updated_at", "attempts", "reason", "last_error"]:
+    if not node.hasKey(key):
+      problems.add("the mandatory field " & key & " is missing")
+  if node.hasKey("schema"):
+    let schema = node["schema"]
+    if schema.kind != JInt:
+      problems.add("the field schema is not an integer")
+    elif schema.getInt != 1:
+      problems.add("the record carries the unknown schema " & $schema.getInt)
+  if node.hasKey("operation_id"):
+    let value = node["operation_id"]
+    if value.kind != JString:
+      problems.add("the field operation_id is not a string")
+    elif value.getStr.strip().len == 0:
+      problems.add("the field operation_id is empty")
+  if node.hasKey("phase"):
+    let value = node["phase"]
+    if value.kind != JString:
+      problems.add("the field phase is not a string")
+    else:
+      try:
+        discard phaseOf(value.getStr)
+      except ValueError as error:
+        problems.add(error.msg)
+  if node.hasKey("created_at") and node["created_at"].kind notin {JInt, JFloat}:
+    problems.add("the field created_at is not a number")
+  if node.hasKey("updated_at") and node["updated_at"].kind notin {JInt, JFloat}:
+    problems.add("the field updated_at is not a number")
+  if node.hasKey("attempts"):
+    let value = node["attempts"]
+    if value.kind != JInt:
+      problems.add("the field attempts is not an integer")
+    elif value.getInt < 0:
+      problems.add("the field attempts is negative")
+  for key in ["reason", "last_error"]:
+    if node.hasKey(key) and node[key].kind != JString:
+      problems.add("the field " & key & " is not a string")
+  if node.hasKey("contract"):
+    let contract = node["contract"]
+    if contract == nil or contract.kind != JObject:
+      problems.add("the field contract is not an object")
+    else:
+      for key in ["profile", "status", "stop", "start", "process_match", "identity"]:
+        if not contract.hasKey(key):
+          problems.add("the mandatory field of the contract " & key & " is missing")
+      for key in ["profile", "process_match", "identity"]:
+        if contract.hasKey(key) and contract[key].kind != JString:
+          problems.add("the field of the contract " & key & " is not a string")
+        elif contract.hasKey(key) and contract[key].getStr.strip().len == 0:
+          problems.add("the field of the contract " & key & " is empty")
+      for key in ["status", "stop", "start"]:
+        if contract.hasKey(key):
+          let value = contract[key]
+          if value.kind != JArray:
+            problems.add("the field of the contract " & key & " is not an array")
+          elif value.len == 0:
+            problems.add("the field of the contract " & key & " is empty")
+          else:
+            for item in value:
+              if item.kind != JString or item.getStr.len == 0:
+                problems.add("the field of the contract " & key &
+                            " carries an empty command")
+                break
+      # The digest of the contract is **verified**, not merely carried: a
+      # contract whose content does not match its digest is not the
+      # contract that was validated.
+      if contract.kind == JObject and contract.hasKey("identity") and
+         contract["identity"].kind == JString:
+        var parsed = contractOfJson(contract)
+        if parsed.identity.len > 0 and contractIdentity(parsed) != parsed.identity:
+          problems.add("the digest of the recovery contract does not match its content")
+  problems
+
 proc recordOfJson*(node: JsonNode): RecoveryRecord =
+  let problems = recordProblems(node)
+  if problems.len > 0:
+    raise newException(ValueError,
+      "the recovery record is invalid: " & problems.join("; "))
   result.operationId = stringOf(node, "operation_id", "")
   result.phase = phaseOf(stringOf(node, "phase", "NONE"))
   result.contract = contractOfJson(nodeOf(node, "contract"))

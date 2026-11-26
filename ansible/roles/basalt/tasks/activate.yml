@@ -79,6 +79,18 @@
       - (basalt_start_delay | int) > 0
       - (basalt_stop_timeout | int) > 0
       - (basalt_max_restore_attempts | int) > 0
+      - (basalt_lock_wait_s | int) > 0
+      # Three **different** deadlines, and they are not to be confused:
+      #
+      #   basalt_engine_ready_s    the engine's own internal readiness
+      #                             deadline (the vendor's, raised by the
+      #                             pinned patch),
+      #   basalt_start_timeout      the controller's own budget,
+      #   basalt_activation_timeout the deadline of the systemd unit,
+      #                             which must cover the controller's
+      #                             budget and the wait for the lock.
+      - (basalt_activation_timeout | int) >= ((basalt_start_timeout | int) + (basalt_lock_wait_s | int) + 60)
+      - (basalt_activation_timeout | int) < 86400
     fail_msg: >-
       the activation's budgets are not usable: the engine's readiness
       budget is {{ basalt_engine_ready_s }} s, the external wait is
@@ -131,18 +143,47 @@
   notify: Reload systemd
   tags: [basalt, basalt_activate]
 
+- name: Install the activation unit of the lifecycle
+  ansible.builtin.template:
+    src: basalt_activate.service.j2
+    dest: "/etc/systemd/system/{{ basalt_activate_unit_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: [basalt, basalt_activate]
+
+# --- the units are never stopped here ---------------------------------------
+#
+# The predecessor stopped the engine's unit and the reconciliation unit
+# **before** the controller took its exclusive lock. That was a mutation
+# of the host outside the ownership of the lifecycle, and it was the very
+# same defect that the Python implementation had. The activation path
+# stops nothing: the units are installed, they are not enabled at boot, and
+# the controller owns every mutation of the runtime.
 - name: Do not enable the Basalt service at boot
   ansible.builtin.systemd_service:
     name: "{{ basalt_service_name }}"
     enabled: "{{ 'yes' if (basalt_autostart | bool) else 'no' }}"
-    state: stopped
   tags: [basalt, basalt_activate]
 
 - name: Do not enable the reconciliation unit at boot
   ansible.builtin.systemd_service:
     name: "{{ basalt_reconcile_unit_name }}"
     enabled: "no"
-    state: stopped
+  tags: [basalt, basalt_activate]
+
+- name: Do not enable the activation unit at boot
+  ansible.builtin.systemd_service:
+    name: "{{ basalt_activate_unit_name }}"
+    enabled: "no"
+  tags: [basalt, basalt_activate]
+
+# The service manager must know the units before anything is submitted to
+# it: an ordering that the handler alone would leave to chance.
+- name: Reload the service manager before the units are used
+  ansible.builtin.systemd:
+    daemon_reload: true
   tags: [basalt, basalt_activate]
 
 # --- the controller ---------------------------------------------------------
@@ -167,13 +208,25 @@
     success_msg: "the lifecycle controller is installed"
   tags: [basalt, basalt_activate]
 
-- name: Render the configuration of the lifecycle controller
-  ansible.builtin.template:
-    src: basaltctl.json.j2
-    dest: "{{ basaltctl_config_file }}"
-    owner: "{{ basalt_user }}"
-    group: "{{ basalt_group }}"
-    mode: "0644"
+# The configuration of the controller belongs to the **installation**. It is
+# not rewritten on the activation path: a configuration that changes
+# between the installation and the activation would change the recovery
+# contract, and the contract is what the restoration executes.
+- name: Require the configuration of the lifecycle controller
+  ansible.builtin.stat:
+    path: "{{ basaltctl_config_file }}"
+  register: basaltctl_config_stat
+  tags: [basalt, basalt_activate]
+
+- name: Require the configuration of the controller to be present
+  ansible.builtin.assert:
+    that:
+      - basaltctl_config_stat.stat.exists
+    fail_msg: >-
+      the configuration {{ basaltctl_config_file }} is not present; run the
+      installation playbook first, because the activation path does not
+      write it
+    success_msg: "the configuration of the controller is present"
   tags: [basalt, basalt_activate]
 
 - name: Validate the configuration and the installed artifact
@@ -201,21 +254,63 @@
 # the GPU allocations, it starts the engine under its own unit, it
 # establishes the readiness and it commits. A failure of any of these
 # steps ends in the bounded restoration of the incumbent.
-- name: Run the activation of the Basalt engine
+# The activation is **submitted to the service manager**. The controller is
+# not executed over SSH: the service manager supervises it, and the death
+# of the controller is what starts the reconciliation of the incumbent.
+# The activation is **submitted to the service manager** as a blocking
+# start job: systemd completes the job when the unit's operation is
+# over, and the exit code of the job is the **actual** result of the
+# lifecycle. Ansible supervises the submission with a bounded
+# asynchronous wait, so a run that outlives its budget fails loudly
+# instead of hanging, and the failure counters of the service manager
+# are left alone: they are the service manager's own history.
+- name: Submit the activation to the service manager and wait for its completion
   ansible.builtin.command:
     argv:
-      - "{{ basaltctl_binary }}"
-      - "activate"
-      - "--config"
-      - "{{ basaltctl_config_file }}"
-  register: basaltctl_activate
+      - "systemctl"
+      - "start"
+      - "{{ basalt_activate_unit_name }}.service"
+  async: "{{ (basalt_activation_timeout | int) + 120 }}"
+  poll: 15
+  register: basaltctl_activate_submit
   changed_when: true
-  failed_when: basaltctl_activate.rc != 0
+  failed_when: basaltctl_activate_submit.rc != 0
   tags: [basalt, basalt_activate]
 
 - name: Report the activation
   ansible.builtin.debug:
-    msg: "{{ basaltctl_activate.stdout_lines | default([]) }}"
+    msg: "{{ basaltctl_activate_submit.stdout_lines | default([]) }}"
+  tags: [basalt, basalt_activate]
+
+# The result of the unit is read, and it is the result of **this**
+# operation: the start job above returned the exit code of the unit, and
+# the state below is the state that the unit is in now.
+- name: Read the result of the activation unit
+  ansible.builtin.command:
+    argv:
+      - "systemctl"
+      - "show"
+      - "{{ basalt_activate_unit_name }}.service"
+      - "--property=ActiveState"
+      - "--property=Result"
+      - "--property=ExecMainStatus"
+  register: basaltctl_activate_result
+  changed_when: false
+  failed_when: false
+  tags: [basalt, basalt_activate]
+
+- name: Require the activation unit to have succeeded
+  ansible.builtin.assert:
+    that:
+      - "'Result=success' in basaltctl_activate_result.stdout"
+      - "'ExecMainStatus=0' in basaltctl_activate_result.stdout"
+    fail_msg: >-
+      the activation unit {{ basalt_activate_unit_name }} did not succeed:
+      {{ basaltctl_activate_result.stdout | default('') | replace('\n', ' ') }}. The
+      controller's own account of the operation is in
+      {{ basalt_logs_dir }}/activate.log, and the incumbent is restored by the
+      reconciliation when the controller died
+    success_msg: "the activation unit succeeded"
   tags: [basalt, basalt_activate]
 
 # --- the postconditions ----------------------------------------------------
@@ -240,6 +335,10 @@
     that:
       - basaltctl_status.rc == 0
       - (basaltctl_status.stdout | from_json).recovery.phase == "COMMITTED"
+      # The identity of the operation: the record that the controller
+      # committed carries it, and it is not the identity of an earlier
+      # operation.
+      - (basaltctl_status.stdout | from_json).recovery.operation_id | length > 0
     fail_msg: >-
       the activation did not commit; the host is not in the activated state
       and the incumbent's state must be established before anything else is

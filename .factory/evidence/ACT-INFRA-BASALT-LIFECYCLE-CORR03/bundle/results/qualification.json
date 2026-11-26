@@ -1,0 +1,156 @@
+{
+  "act": "ACT-INFRA-BASALT-LIFECYCLE-CORR03 (production boundary micro-amendment)",
+  "mode": "SOURCE_ONLY / CONSERVATION",
+  "risk": "R3",
+  "subject": {
+    "repository": "not-so-awesome-argocd-infra",
+    "entry_head": "8e09ad47f54ea01e7e2ea90a4840c39e17dc05da",
+    "entry_tree": "8916eeb74544d201eee1c7cd56c64526e8ddc639",
+    "architecture": "unchanged: one Nim lifecycle controller, one systemd authority",
+    "amendment": "the eight corrections of the first pass are preserved; this amendment closes the residency oracle, the authority of the recovery record, the recovery notification and the lock race, the idempotent restoration and the production completion"
+  },
+  "build": {
+    "compiler": "Nim Compiler Version 2.2.4",
+    "pinned_compiler": "2.2.4",
+    "build_command": "nim/basaltctl/build.sh with BASALTCTL_CC=<the cross C compiler>",
+    "c_toolchain": "zig cc -target x86_64-linux-gnu (fPIE, pie)",
+    "options": "--os:linux --cpu:amd64 --hints:off -d:release",
+    "target": "linux/amd64",
+    "executable_sha256": "cffb949a3cb38e0579461514d8396d145f2396dec279b6951999c7188870d7a5",
+    "elf": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.0.0, with debug_info, not stripped",
+    "source_identity": {
+      "nim/basaltctl/src/backend.nim": "023871126e9ccea51c85f58872522426be4a39c5e1924ca8016b4cd8be4c3761",
+      "nim/basaltctl/src/basaltctl.nim": "3acc95dc427c9d928df6cd8a578069f1d3c5d02f125796fabf731a33eeb24585",
+      "nim/basaltctl/src/cli.nim": "7251db9b051f6d6c1b622c1f1db38a867c27a25800125a4b01498ef536b47f5b",
+      "nim/basaltctl/src/exec.nim": "6b20b2d3bb14fa38e83c94c3e41d8ba09706662aa5a7e775dcc04e0bc8206bb0",
+      "nim/basaltctl/src/http.nim": "e877f2f93146e5f8bd6c41c13c0dbe829fa71416f1dbd84dc1f6dd9b2eb35c69",
+      "nim/basaltctl/src/lifecycle.nim": "6abcee7405a63e4c4ed760063d57b031440361a0ae62e4eae9d4d89d1c453c6f",
+      "nim/basaltctl/src/model.nim": "c760a5d8589239181837731f1fd75d7c04cb9a825fafcb6612ff798e39b08eac",
+      "nim/basaltctl/src/sha256.nim": "5e7257ed2d38f269196bfe45eb5012b94ac766e180dc5360e5c66faefbb853de",
+      "nim/basaltctl/src/store.nim": "ba7af3ec380117c94c05e1fe10278c3fa8ff7b8377cf54910e9ffdb09b21e891",
+      "nim/basaltctl/src/util.nim": "5f6375f59452c783d30f4344390bdba9419ffba4446f3b19163f73ef2ba96e70",
+      "nim/basaltctl/tests/test_lifecycle.nim": "d37c6e417461df5a4c9ea5d851a7e61815aa78e31920ec77fe1567a317c269a5",
+      "nim/basaltctl/build.sh": "e8b7a4898f3b5ae0fa137ca3b3d53e6acabaf0770ca79810994ca59f3d966562"
+    },
+    "behavioural_test": {
+      "exit_code": 0,
+      "passed": 34,
+      "failed": 0,
+      "executed_on": "the host's own target, against the identical source (the linux/amd64 binary was built here and not executed here: no SSH to the inference host is permitted)"
+    },
+    "focused_checks": "the affected behavioural checks only: the residency integration, the restoration authorization and the existing lifecycle witnesses",
+    "broad_gate": "not repeated in this amendment; the gate of the previous amendment stands (no new repository failure)"
+  },
+  "ansible_tests": {
+    "command": "python3 -m unittest discover -s ansible/tests -p 'test_basalt*.py'",
+    "ran": 229,
+    "failures": 0,
+    "note": "the focused qualification only; the broader gate was run once at the closure and its summary is in the exit report"
+  },
+  "systemd_qualification": {
+    "environment": "192.168.50.111, systemd 255, an isolated user-level systemd instance with disposable units",
+    "on_failure": "a failing activation unit triggered its OnFailure reconciliation; a successful one triggered nothing",
+    "lock_race": "the unordered reconciliation gave up at once (unordered-failed) while the activation held the lock; the ordered reconciliation waited for the activation and then acquired the lock (ordered-acquired, ordered-ok)",
+    "cleanup": "no disposable unit, marker or file remains; the production units were not touched",
+    "limitation": "the production units were not installed in the system manager of the host; the triggering and the ordering were qualified with disposable units in an isolated systemd instance"
+  },
+  "corrections": {
+    "residency_integration": "the specification is normalised exactly once (model.residencyRequirements at the parsing of the configuration); the extraction of the status surface, the evidence of the engine's log and the merger all speak the normalised names; the merger leaves exactly one observation per required component, in the order of the policy, and the readiness is evaluated by the one shared rule (model.residencySatisfied): the exact configured set, no duplicates, no omissions, and the log is the authority on a contradiction",
+    "invocation_binding": "the evidence of the log is bound to the invocation that the service manager is running now: the identity of the invocation is its main process and the moment that process started (backend.unitInvocation and backend.processStartEpoch); an unknown identity and a log that is older than the invocation both yield INDETERMINATE, and the modification time of the file alone is never the identity",
+    "restoration_authorization": "the restoration has two authorized branches (already restored: the engine is positively absent, the persisted incumbent identity is established and the allocations are attributable to the incumbent; start required: the engine is positively absent, the incumbent is positively stopped, its processes are absent and the allocation ledger is positively empty) and every other observation forbids the start; the unchecked prior process list of engineReleased is gone, and an unknown unit state is not an absence",
+    "synthetic_ledger": "the synthetic resource ledger of the fixture refuses an overlapping allocation at the point of the mutation",
+    "ansible_completion": "the activation is submitted as a blocking start job with a bounded asynchronous supervision by Ansible; the failure counters of the service manager are not reset; the operation identity (the committed operation id) and the actual lifecycle result (the unit's Result and ExecMainStatus) are verified; the three deadlines -- the engine's internal readiness deadline, the controller's budget and the unit's deadline -- are asserted apart"
+  },
+  "invariants": {
+    "I1": {
+      "disposition": "ESTABLISHED",
+      "witness": "nim/basaltctl/src/lifecycle.nim engineAbsent and engineReleased: the engine is absent and its allocations are released before the incumbent is restored"
+    },
+    "I2": {
+      "disposition": "ESTABLISHED",
+      "witness": "nim/basaltctl/src/util.nim and store.nim: every synchronisation is checked and only a genuine ENOENT establishes the absence of the record"
+    },
+    "I3": {
+      "disposition": "ESTABLISHED",
+      "witness": "the supervised activation unit, the reconciliation ordered after it, and the disposable systemd qualification of the lock race"
+    },
+    "I4": {
+      "disposition": "ESTABLISHED",
+      "witness": "the committed activation is not a discharged obligation; the record's authority and the bounded attempts"
+    },
+    "I5": {
+      "disposition": "ESTABLISHED",
+      "witness": "a failed discovery is unknown, an unknown phase is rejected, and the residency is a tri-state that never authorises anything"
+    },
+    "I6": {
+      "disposition": "ESTABLISHED",
+      "witness": "the readiness requires the residency of the engine's own generation-bound evidence and a meaningful inference"
+    },
+    "I7": {
+      "disposition": "ESTABLISHED",
+      "witness": "the adoption-only role and the identity of the file that binds the cached verification"
+    },
+    "I8": {
+      "disposition": "ESTABLISHED",
+      "witness": "the activation is submitted to the service manager, stops nothing, rewrites no configuration, and its result cannot be a stale one"
+    }
+  },
+  "scenarios": {
+    "the incumbent's vocabulary is matched exactly": "PASS",
+    "a failed GPU discovery is not an empty ledger": "PASS",
+    "a successful asynchronous activation commits the operation": "PASS",
+    "an interruption after the incumbent's shutdown is reconciled": "PASS",
+    "an interruption during the loading of the engine restores the incumbent": "PASS",
+    "a recovery while the engine is active releases the engine first": "PASS",
+    "a failed GPU discovery keeps the restoration unresolved": "PASS",
+    "an unresolved restoration forbids the next activation": "PASS",
+    "a concurrent entry point is refused": "PASS",
+    "an invalid incumbent status authorises nothing": "PASS",
+    "a mismatched model pack halts the activation": "PASS",
+    "the death of the controller after the incumbent's shutdown is recovered": "PASS",
+    "the failure of the engine after a committed activation restores the incumbent": "PASS",
+    "a persistence that cannot be established forbids the mutation of the incumbent": "PASS",
+    "an unknown or unreadable recovery record blocks the activation": "PASS",
+    "a configuration drift cannot change the target of the restoration": "PASS",
+    "the restoration attempts remain bounded": "PASS",
+    "a failed discovery does not authorise the release of the resource": "PASS",
+    "the SSD-backed generation does not qualify as RAM residency": "PASS",
+    "a RAM-backed generation qualifies": "PASS",
+    "the generations of the engine's log are not combined": "PASS",
+    "an absent start-up log establishes no residency": "PASS",
+    "an empty or malformed recovery record blocks the activation": "PASS",
+    "a contract whose digest does not match its content blocks the activation": "PASS",
+    "an unreadable recovery record blocks the activation": "PASS",
+    "an unexpected object at the record path blocks the activation": "PASS",
+    "the reconciliation waits for the lock of the activation": "PASS",
+    "a healthy incumbent that owns the GPU allocations is already restored": "PASS",
+    "an allocation that does not belong to the incumbent is not a restoration": "PASS",
+    "the extraction, the merger and the readiness gate speak one policy": "PASS",
+    "a RAM-backed generation passes the complete readiness gate": "PASS",
+    "an unknown discovery forbids the start of the incumbent": "PASS",
+    "a residual allocation forbids the start of the incumbent": "PASS"
+  },
+  "failed_scenarios": [],
+  "residual_blockers": [
+    "the residency evidence was exercised against the preserved start-up log of the pinned release and against synthetic generations, and not against a live engine in this ACT",
+    "the production units were verified by systemd-analyze verify and the triggering and the ordering were qualified with disposable units in an isolated systemd instance; they were not installed in the system manager of the host",
+    "the linux/amd64 executable was built here with a cross C compiler and was not executed here; the focused checks were executed against the identical source on the host's own target",
+    "no activation was executed: no installation, no activation, no model hashing, no download, no conversion and no benchmark were performed"
+  ],
+  "verdict": "READY_FOR_SINGLE_LIVE_QUALIFICATION",
+  "live_activation_authorized": false,
+  "incumbent": "Strata remains the incumbent",
+  "residency_contract": {
+    "authority": "the pinned v0.5.7 implementation (jesdga95/basalt @ 400b411c58031d064812ea21a259b2381acdaa3e): src/models/qwen4exp/load/vision.cpp (the PLE's modes and the drive's keep-alive), src/models/qwen4exp/load/cache_size.cpp (the expert cache), src/models/qwen4exp/load/sources.cpp (the expert source), src/core/expert_source.cpp (the cache complement), src/program/cli/gpu.cpp (the invocation header)",
+    "parser": "nim/basaltctl/src/backend.nim residencyFromLog",
+    "negative_witness": "the preserved start-up log of the pinned release reads the table from the drive and takes the experts from the model file: it is not a RAM residency",
+    "invented_status_fields": 0,
+    "upstream_patches": 0
+  },
+  "counterexample_reproduction": {
+    "method": "the two production defects were reintroduced in a scratch copy of the sources and the same fixture was run against them",
+    "residency_defect": "the extraction of the predecessor used the literal specification as the name of the component, its merger kept the union of the two sources and its readiness required every observed component to be resident: the witnesses 'the extraction, the merger and the readiness gate speak one policy' and 'a RAM-backed generation passes the complete readiness gate' fail",
+    "restoration_defect": "the predecessor started the incumbent whenever the incumbent was not established: the witnesses 'an allocation that does not belong to the incumbent is not a restoration', 'an unknown discovery forbids the start of the incumbent' and 'a residual allocation forbids the start of the incumbent' fail",
+    "raw": "raw/defect-reproduction-summary.txt"
+  }
+}

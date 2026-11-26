@@ -1,0 +1,62 @@
+act: ACT-INFRA-BASALT-LIFECYCLE-CORR03 (production boundary micro-amendment)
+entry_head: 8e09ad47f54ea01e7e2ea90a4840c39e17dc05da
+tree: 8916eeb74544d201eee1c7cd56c64526e8ddc639
+date: 2026-11-26T12:08:48Z
+
+== the changed sources ==
+ .gitignore                                         |   3 +
+ ansible/roles/basalt/defaults/main.yml             |  14 +
+ ansible/roles/basalt/tasks/activate.yml            | 133 ++++-
+ ansible/roles/basalt/tasks/main.yml                | 246 +--------
+ .../basalt/templates/basalt_reconcile.service.j2   |  11 +-
+ ansible/roles/basalt/templates/basaltctl.json.j2   |   7 +-
+ ansible/tests/test_basalt_closure_guard.py         |  17 +-
+ ansible/tests/test_basalt_closure_readiness.py     |   2 +-
+ ansible/tests/test_basalt_corr01_role.py           |   8 +-
+ ansible/tests/test_basalt_lifecycle_wiring.py      | 184 ++++++-
+ ansible/tests/test_basalt_role.py                  |  63 ++-
+ nim/basaltctl/README.md                            |  60 ++-
+ nim/basaltctl/build.sh                             |  12 +
+ nim/basaltctl/src/backend.nim                      | 505 +++++++++++++++++-
+ nim/basaltctl/src/exec.nim                         |  37 +-
+ nim/basaltctl/src/lifecycle.nim                    | 248 ++++++++-
+ nim/basaltctl/src/model.nim                        | 260 ++++++++-
+ nim/basaltctl/src/store.nim                        |  86 ++-
+ nim/basaltctl/src/util.nim                         |  38 +-
+ nim/basaltctl/tests/test_lifecycle.nim             | 578 ++++++++++++++++++++-
+ 20 files changed, 2134 insertions(+), 378 deletions(-)
+
+== the digests of the corrected sources ==
+023871126e9ccea51c85f58872522426be4a39c5e1924ca8016b4cd8be4c3761  nim/basaltctl/src/backend.nim
+3acc95dc427c9d928df6cd8a578069f1d3c5d02f125796fabf731a33eeb24585  nim/basaltctl/src/basaltctl.nim
+7251db9b051f6d6c1b622c1f1db38a867c27a25800125a4b01498ef536b47f5b  nim/basaltctl/src/cli.nim
+6b20b2d3bb14fa38e83c94c3e41d8ba09706662aa5a7e775dcc04e0bc8206bb0  nim/basaltctl/src/exec.nim
+e877f2f93146e5f8bd6c41c13c0dbe829fa71416f1dbd84dc1f6dd9b2eb35c69  nim/basaltctl/src/http.nim
+6abcee7405a63e4c4ed760063d57b031440361a0ae62e4eae9d4d89d1c453c6f  nim/basaltctl/src/lifecycle.nim
+c760a5d8589239181837731f1fd75d7c04cb9a825fafcb6612ff798e39b08eac  nim/basaltctl/src/model.nim
+5e7257ed2d38f269196bfe45eb5012b94ac766e180dc5360e5c66faefbb853de  nim/basaltctl/src/sha256.nim
+ba7af3ec380117c94c05e1fe10278c3fa8ff7b8377cf54910e9ffdb09b21e891  nim/basaltctl/src/store.nim
+5f6375f59452c783d30f4344390bdba9419ffba4446f3b19163f73ef2ba96e70  nim/basaltctl/src/util.nim
+d37c6e417461df5a4c9ea5d851a7e61815aa78e31920ec77fe1567a317c269a5  nim/basaltctl/tests/test_lifecycle.nim
+e8b7a4898f3b5ae0fa137ca3b3d53e6acabaf0770ca79810994ca59f3d966562  nim/basaltctl/build.sh
+e2ea0c5c2756ffa0c56e5cd27b783b10ea735eb8ed1baf3152ff02cc64c5f79b  ansible/roles/basalt/tasks/activate.yml
+6fb833180f2fad6ad4818d9b9f5d7a55b3fe8b76f1020482b041bec621e60edc  ansible/roles/basalt/tasks/main.yml
+ab40d4acaff4e1e655de135b225b27de9050ddc3c817540ef23ade627982b8f9  ansible/roles/basalt/templates/basalt.service.j2
+89ee499aec4680a618a413d99db948f80e116e7f8e7cdde74f6cd7c1e509e01a  ansible/roles/basalt/templates/basalt_activate.service.j2
+cb43405120fdfc170cfd579c6d43920503fe10506e49a1add205350bf7d796aa  ansible/roles/basalt/templates/basalt_config.json.j2
+98fd3b4b2fc51fef8525b238b0052f9d3bc4980943195a7a8ba896d516f06c5a  ansible/roles/basalt/templates/basalt_reconcile.service.j2
+523644a3deb0ed56f7b3e3b4f4bb80f4d83207139c9f9e92d894a8e750b04dd6  ansible/roles/basalt/templates/basaltctl.json.j2
+99f5ba325249e860acc89e9003fd0322b749b0391262f04b8ae983ed49706eb4  ansible/tests/test_basalt_closure_artifacts.py
+954dd33730282d8f62f3ad9a0bc17b0c3cba7629a45d9c0277a2eb55793a6752  ansible/tests/test_basalt_closure_cancellation.py
+370c2e7fa9c2270bc1f7081b3d1fd1300c6df847c48ed4883e6701e988af3160  ansible/tests/test_basalt_closure_compare.py
+cbe8fb9aec6010866cf2155857ca1a62034010b6dab8c07ab66e6b8817bc7224  ansible/tests/test_basalt_closure_guard.py
+8c792596669078aeafef23db69595b6145bbdece18f77c4cfc4fcdc778bc4218  ansible/tests/test_basalt_closure_readiness.py
+7cfed5536a24be089ba4a061e963434f3b6a61c19f968d721031ffca83768652  ansible/tests/test_basalt_closure_streaming.py
+c26bcc00cf89f1ecfe42b7b707c3484da92cba464fa1a97e172a49674844cba5  ansible/tests/test_basalt_closure_wal.py
+79e635cce6190ae46af5acda60063db75798a9252794bd15a04745c07febbdf4  ansible/tests/test_basalt_corr01_role.py
+c9588ec0678f3532bf7298bd2d322d17b10a8c6762c5b3a38a93ec2c59e6804f  ansible/tests/test_basalt_harness_corr01.py
+aa85066bc45950b767515828b26a43fa7a3bcd50702eec17c9a37dc306db90ba  ansible/tests/test_basalt_lifecycle_wiring.py
+b6c6e6e378154ae0fdcad7de3020ae666955cd8c2cbdd94114e3ac8bb936abe9  ansible/tests/test_basalt_role.py
+
+== the linux/amd64 executable ==
+cffb949a3cb38e0579461514d8396d145f2396dec279b6951999c7188870d7a5  build/basaltctl (linux/amd64, Nim 2.2.4)

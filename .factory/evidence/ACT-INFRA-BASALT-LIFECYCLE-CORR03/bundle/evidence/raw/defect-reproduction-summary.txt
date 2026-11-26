@@ -1,0 +1,21 @@
+== the two production defects, reintroduced in a scratch copy of the sources ==
+
+The residency defect: the extraction of the predecessor used the literal specification
+("experts_gpu=resident") as the name of the component, its merger kept the union of
+the two sources, and its readiness required every observed component to be resident.
+The restoration defect: the predecessor started the incumbent whenever the
+incumbent was not established.
+
+The affected witnesses against the predecessor's code:
+  [FAILED] a successful asynchronous activation commits the operation
+  [FAILED] the failure of the engine after a committed activation restores the incumbent
+  [FAILED] a failed discovery does not authorise the release of the resource
+  [FAILED] an allocation that does not belong to the incumbent is not a restoration
+  [FAILED] the extraction, the merger and the readiness gate speak one policy
+  [FAILED] a RAM-backed generation passes the complete readiness gate
+  [FAILED] an unknown discovery forbids the start of the incumbent
+  [FAILED] a residual allocation forbids the start of the incumbent
+
+The same fixture against the corrected sources:
+34
+scenarios pass and none fails.

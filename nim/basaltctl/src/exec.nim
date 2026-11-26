@@ -26,11 +26,17 @@ proc setNonBlocking(fd: cint) =
   if flags >= 0:
     discard posix.fcntl(fd, F_SETFL, flags or O_NONBLOCK)
 
-proc drain(fd: cint, sink: var string, limit: int): bool =
-  ## Read what is available. The result is false when the pipe reached its
-  ## end and the descriptor must be closed.
+proc drain(fd: cint, sink: var string, limit: int, deadline: float): (bool, bool) =
+  ## Read what is available.
+  ##
+  ## The result carries two facts: whether the pipe reached its end (and
+  ## the descriptor must be closed), and whether the deadline expired
+  ## **during** the capture. The capture of a chatty command must not be
+  ## able to outlive the command's own budget.
   var chunk: array[8192, byte]
   while true:
+    if monotonicSeconds() >= deadline:
+      return (true, true)
     let count = posix.read(fd, addr chunk[0], chunk.len)
     if count > 0:
       if sink.len < limit:
@@ -38,9 +44,9 @@ proc drain(fd: cint, sink: var string, limit: int): bool =
         sink.add(cast[string](chunk.toOpenArray(0, room - 1)))
       continue
     if count == 0:
-      return false
+      return (false, false)
     # A non-blocking read without data is EAGAIN: the pipe is still open.
-    return true
+    return (true, false)
 
 proc execCapture*(argv: seq[string], timeoutMs: int,
                   captureLimit: int = DefaultCaptureLimit): CommandResult =
@@ -59,6 +65,15 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
   stdout.flushFile()
   stderr.flushFile()
   let pid = posix.fork()
+  if pid < 0:
+    # A negative value is not a child: it is the failure of the fork. It
+    # must never reach the signalling and the waiting logic below, which
+    # address one specific child.
+    discard posix.close(outPipe[0])
+    discard posix.close(outPipe[1])
+    discard posix.close(errPipe[0])
+    discard posix.close(errPipe[1])
+    return CommandResult(rc: -1, spawnFailed: true, stderr: "the fork failed")
   if pid == 0:
     # The child. It never returns.
     discard posix.close(outPipe[0])
@@ -98,9 +113,17 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
     if ready == 0:
       continue
     if outOpen and (descriptors[0].revents and (posix.POLLIN or posix.POLLHUP)) != 0:
-      outOpen = drain(outPipe[0], outText, captureLimit)
+      let (stillOpen, expired) = drain(outPipe[0], outText, captureLimit, deadline)
+      outOpen = stillOpen
+      if expired:
+        timedOut = true
+        break
     if errOpen and (descriptors[1].revents and (posix.POLLIN or posix.POLLHUP)) != 0:
-      errOpen = drain(errPipe[0], errText, captureLimit)
+      let (stillOpen, expired) = drain(errPipe[0], errText, captureLimit, deadline)
+      errOpen = stillOpen
+      if expired:
+        timedOut = true
+        break
 
   if timedOut:
     discard posix.kill(pid, posix.SIGKILL)

@@ -40,12 +40,23 @@ fi
 mkdir -p "$HERE/build"
 NIMCACHE=$HERE/build/nimcache
 
+# The C compiler. It is the host's own by default, and it may be a cross
+# compiler: the deployment target is linux/amd64, and a host that has no
+# Linux toolchain can still produce the qualified executable with one.
+#
+#   BASALTCTL_CC=/path/to/cross-cc ./build.sh build/basaltctl
+EXTRA=""
+if [ -n "${BASALTCTL_CC:-}" ]; then
+  EXTRA="--gcc.exe:$BASALTCTL_CC --gcc.linkerexe:$BASALTCTL_CC"
+fi
+
 # The controller. The target is stated explicitly, so that a build on
 # another host cannot produce an executable for the wrong system.
 "$NIM" c \
   --os:linux --cpu:amd64 \
   --hints:off \
   --nimcache:"$NIMCACHE" \
+  $EXTRA \
   -d:release \
   -o:"$OUTPUT" \
   "$HERE/src/basaltctl.nim"
@@ -55,6 +66,7 @@ NIMCACHE=$HERE/build/nimcache
   --os:linux --cpu:amd64 \
   --hints:off \
   --nimcache:"$NIMCACHE/tests" \
+  $EXTRA \
   -d:release \
   -o:"$HERE/build/test_lifecycle" \
   "$HERE/tests/test_lifecycle.nim"

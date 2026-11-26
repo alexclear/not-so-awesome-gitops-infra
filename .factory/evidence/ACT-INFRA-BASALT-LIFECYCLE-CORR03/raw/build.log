@@ -1,0 +1,5 @@
+== the pinned compiler ==
+Nim Compiler Version 2.2.4 [MacOSX: arm64]
+== the semantic check for the deployment target ==
+controller: OK
+fixture: OK

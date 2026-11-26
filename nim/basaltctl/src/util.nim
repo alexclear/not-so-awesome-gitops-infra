@@ -28,20 +28,35 @@ proc ensureDirectory*(path: string) =
 
 proc fsyncDirectory*(path: string) =
   ## A rename is durable only when the *directory* is synchronised too.
+  ##
+  ## The synchronisation is **checked**: a failed `fsync()`, and a directory
+  ## that cannot even be opened, are errors. A caller that ignores them
+  ## would believe that a durable record exists when it does not.
   let fd = posix.open(path.cstring, posix.O_RDONLY)
-  if fd >= 0:
-    discard posix.fsync(fd)
-    discard posix.close(fd)
+  if fd < 0:
+    raise newException(IOError,
+      "the directory " & path & " could not be opened for synchronisation")
+  let synced = posix.fsync(fd)
+  discard posix.close(fd)
+  if synced != 0:
+    raise newException(IOError,
+      "the directory " & path & " could not be synchronised")
 
 proc writeFileDurable*(path: string, content: string) =
   ## Write a file so that a crash leaves either the previous content or the
   ## new one, and never a truncated mixture of the two.
+  ##
+  ## The write is **checked**: when the file or its directory cannot be
+  ## synchronised, the write is reported as a failure and the caller must
+  ## not treat the content as durable.
   let temporary = path & ".partial"
   var handle = open(temporary, fmWrite)
   try:
     handle.write(content)
     handle.flushFile()
-    discard posix.fsync(cint(getFileHandle(handle)))
+    if posix.fsync(cint(getFileHandle(handle))) != 0:
+      raise newException(IOError,
+        "the file " & temporary & " could not be synchronised")
   finally:
     handle.close()
   moveFile(temporary, path)
@@ -49,7 +64,20 @@ proc writeFileDurable*(path: string, content: string) =
 
 proc readFileIfExists*(path: string): (bool, string) =
   ## Read a file, and report its absence as a fact of its own. A missing
-  ## file and an unreadable file are different observations.
+  ## file and an unreadable file are different observations: an existing
+  ## file that cannot be read is an **error**, never an absence.
+  if not fileExists(path):
+    return (false, "")
+  try:
+    (true, readFile(path))
+  except OSError as error:
+    raise newException(IOError,
+      "the file " & path & " exists but could not be read: " & error.msg)
+
+proc readFileOptional*(path: string): (bool, string) =
+  ## Read a file whose absence is expected and whose loss is not fatal:
+  ## the process table of the kernel and the verification cache. An
+  ## unreadable file is reported as an absence here, and only here.
   if not fileExists(path):
     return (false, "")
   try:

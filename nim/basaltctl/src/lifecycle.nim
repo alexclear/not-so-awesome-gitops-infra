@@ -21,6 +21,7 @@ const
   ExitReadinessFailed* = 6
   ExitRollbackFailed* = 7
   ExitArtifactMismatch* = 8
+  ExitPersistenceFailed* = 9
 
 type
   LifecycleError* = object of CatchableError
@@ -48,6 +49,8 @@ proc contractOf*(config: Config): RecoveryContract =
                   "stop", "--profile", config.incumbentProfile]
   result.start = @[config.incumbentPython, config.incumbentControl, "runtime",
                    "start", "--profile", config.incumbentProfile, "--wait", "1800"]
+  result.processMatch = config.incumbentProcessMatch
+  result.identity = contractIdentity(result)
 
 proc fail(message: string, exitCode: int, detail: JsonNode = nil) {.noreturn.} =
   var error = newException(LifecycleError, message)
@@ -99,6 +102,7 @@ proc residencyJson(evidence: ResidencyEvidence): JsonNode =
     entry["name"] = %component.name
     entry["reported"] = %component.reported
     entry["resident"] = %component.resident
+    entry["evidence"] = %component.evidence
     result["components"].add entry
   for pid in evidence.servePids:
     result["serve_pids"].add %pid
@@ -113,6 +117,7 @@ proc contractJson(contract: RecoveryContract): JsonNode =
   result["status"] = %contract.status
   result["stop"] = %contract.stop
   result["start"] = %contract.start
+  result["identity"] = %contract.identity
 
 proc recordJson(record: RecoveryRecord): JsonNode =
   result = %* {"operation_id": record.operationId,
@@ -177,6 +182,8 @@ proc validate*(lifecycle: Lifecycle): JsonNode =
     problems.add "the poll interval is not positive"
   if config.commandTimeoutS <= 0:
     problems.add "the command budget is not positive"
+  if config.lockWaitS <= 0:
+    problems.add "the wait for the lifecycle lock is not positive"
   if not contractComplete(contractOf(config)):
     problems.add "the recovery contract is incomplete"
   let artifact = lifecycle.backend.artifactState()
@@ -224,6 +231,104 @@ proc status*(lifecycle: Lifecycle): JsonNode =
   result["recovery"] = recordJson(record)
 
 
+proc incumbentEstablished(lifecycle: Lifecycle,
+                           contract: RecoveryContract): tuple[ok: bool, message: string] =
+  ## The incumbent is established when its own control program says that
+  ## it is running, when its own processes are observed, and when every
+  ## GPU allocation that exists belongs to it.
+  ##
+  ## The status and the process discovery come from the **persisted**
+  ## recovery contract: the identity of the incumbent that is restored is
+  ## the identity of the contract, not the identity of the configuration
+  ## that happens to be loaded now.
+  ##
+  ## A healthy incumbent may legitimately own GPU allocations. They are
+  ## not a defect: they are attributed to the incumbent, and they are
+  ## only a defect when they belong to somebody else.
+  let state = lifecycle.backend.incumbentStatusCommand(contract.status)
+  if state != incRunning:
+    return (false, "the incumbent does not report that it is running")
+  let pids = lifecycle.backend.incumbentPidsCommand(contract.processMatch)
+  if not pids.known:
+    return (false, "the incumbent's processes could not be discovered: " & pids.error)
+  if pids.pids.len == 0:
+    return (false, "the incumbent's processes are not observed")
+  let ledger = lifecycle.backend.gpuLedger()
+  if not ledger.known:
+    return (false, "the GPU allocations could not be discovered: " & ledger.error)
+  for allocation in ledger.allocations:
+    if allocation.pid notin pids.pids:
+      return (false, "the GPU allocation of the process " & $allocation.pid &
+                   " does not belong to the incumbent")
+  (true, "")
+
+type
+  RestoreDecision* = enum
+    rdAlreadyRestored   ## the incumbent is back and owns what it owns
+    rdStartRequired     ## the incumbent is stopped and the card is free
+    rdForbidden         ## every other observation forbids a start
+
+proc enginePositivelyAbsent(lifecycle: Lifecycle): tuple[ok: bool, message: string] =
+  ## The engine is **positively** absent: its unit is in a state that is
+  ## known and that is not active, and it has no process. An unknown
+  ## state is not an absence, and neither is an active unit.
+  let unit = lifecycle.backend.engineUnitState()
+  if unit == engUnknown:
+    return (false, "the state of the engine's unit is not established")
+  if unit == engActive:
+    return (false, "the engine's unit is active")
+  let pids = lifecycle.backend.enginePids()
+  if not pids.known:
+    return (false, "the engine's processes could not be discovered: " & pids.error)
+  if pids.pids.len > 0:
+    return (false, "the engine's processes are still running")
+  (true, "")
+
+proc restorationDecision(lifecycle: Lifecycle,
+                         contract: RecoveryContract): (RestoreDecision, string) =
+  ## The decision of the restoration: two authorized branches and
+  ## everything else.
+  ##
+  ## **Already restored**: the engine is positively absent, the
+  ## incumbent's persisted identity is established, and every GPU
+  ## allocation that exists belongs to the incumbent.
+  ##
+  ## **Start required**: the engine is positively absent, the incumbent
+  ## is positively stopped, the incumbent's processes are absent, and the
+  ## GPU allocation ledger is positively empty.
+  ##
+  ## Every other observation **forbids** the start of the incumbent.
+  let absent = enginePositivelyAbsent(lifecycle)
+  if not absent.ok:
+    return (rdForbidden, "the engine is not absent: " & absent.message)
+  let status = lifecycle.backend.incumbentStatusCommand(contract.status)
+  let pids = lifecycle.backend.incumbentPidsCommand(contract.processMatch)
+  if not pids.known:
+    return (rdForbidden,
+            "the incumbent's processes could not be discovered: " & pids.error)
+  let ledger = lifecycle.backend.gpuLedger()
+  if not ledger.known:
+    return (rdForbidden,
+            "the GPU allocations could not be discovered: " & ledger.error)
+  if status == incRunning:
+    if pids.pids.len == 0:
+      return (rdForbidden,
+              "the incumbent reports that it is running, but its processes are not observed")
+    for allocation in ledger.allocations:
+      if allocation.pid notin pids.pids:
+        return (rdForbidden,
+                "the GPU allocation of the process " & $allocation.pid &
+                " does not belong to the incumbent")
+    return (rdAlreadyRestored, "")
+  if status == incStopped:
+    if pids.pids.len > 0:
+      return (rdForbidden,
+              "the incumbent reports that it is stopped, but its processes are still running")
+    if ledger.allocations.len > 0:
+      return (rdForbidden, "the GPU allocations are not empty")
+    return (rdStartRequired, "")
+  (rdForbidden, "the state of the incumbent is not established")
+
 proc performRestore*(lifecycle: Lifecycle, reason: string): (bool, string) =
   ## The one restoration path.
   ##
@@ -232,35 +337,60 @@ proc performRestore*(lifecycle: Lifecycle, reason: string): (bool, string) =
   ## never resumes a forward activation. A failed restoration keeps the
   ## recovery contract, the operation identity and the failure state, and
   ## it forbids a new activation.
-  var record = lifecycle.store.loadRecord()
+  ##
+  ## The restoration executes the **persisted** recovery contract. The
+  ## command vectors of the record are the ones that were validated when
+  ## the operation began, so a configuration that changed in the meantime
+  ## cannot change the target of the restoration.
+  var record: RecoveryRecord
+  try:
+    record = lifecycle.store.loadRecord()
+  except ValueError as error:
+    return (false, "the recovery record cannot be used: " & error.msg)
   if not contractComplete(record.contract):
     return (false, "there is no validated recovery contract to restore with")
   let config = lifecycle.config
   let deadline = monotonicSeconds() + float(config.restoreTimeoutS)
   var lastError = "the restoration was not attempted"
   while true:
+    # The budget is checked **before** the attempt: a bounded restoration
+    # must not spend one attempt more than it is allowed to.
+    if record.attempts >= config.maxRestoreAttempts:
+      record.phase = rpFailed
+      record.lastError = lastError
+      lifecycle.persist(record)
+      return (false, lastError)
+    if monotonicSeconds() >= deadline:
+      record.phase = rpFailed
+      record.lastError = lastError
+      lifecycle.persist(record)
+      return (false, lastError)
+
     record.attempts += 1
     record.phase = rpRestoring
     record.reason = reason
     record.lastError = ""
     lifecycle.persist(record)
 
-    if lifecycle.backend.incumbentStatus() == incRunning:
+    # The engine is stopped first: the two engines must never hold the
+    # card at the same time. The decision below is the only authority
+    # for the start of the incumbent.
+    let stopError = lifecycle.backend.engineStop()
+    let (decision, why) = restorationDecision(lifecycle, record.contract)
+    if stopError.len > 0:
+      lastError = "the engine was not stopped: " & stopError
+    elif decision == rdForbidden:
+      lastError = "the restoration is not authorised: " & why
+    elif decision == rdAlreadyRestored:
       record.phase = rpRestored
       lifecycle.persist(record)
       return (true, "")
-
-    # The engine must be released before the incumbent is restored: the
-    # two engines must never hold the card at the same time.
-    discard lifecycle.backend.engineStop()
-    let released = releaseConfirmed(lifecycle, true)
-    if not released.ok:
-      lastError = "the engine was not released: " & released.message
     else:
-      let error = lifecycle.backend.incumbentStart()
+      let error = lifecycle.backend.incumbentStartCommand(record.contract.start)
       if error.len == 0:
         while monotonicSeconds() < deadline:
-          if lifecycle.backend.incumbentStatus() == incRunning:
+          let ready = incumbentEstablished(lifecycle, record.contract)
+          if ready.ok:
             record.phase = rpRestored
             lifecycle.persist(record)
             return (true, "")
@@ -271,11 +401,6 @@ proc performRestore*(lifecycle: Lifecycle, reason: string): (bool, string) =
 
     record.lastError = lastError
     lifecycle.persist(record)
-    if record.attempts >= config.maxRestoreAttempts or monotonicSeconds() >= deadline:
-      record.phase = rpFailed
-      record.lastError = lastError
-      lifecycle.persist(record)
-      return (false, lastError)
     sleepMilliseconds(config.pollS * 1000)
 
 proc awaitReadiness(lifecycle: Lifecycle): (bool, string, JsonNode) =
@@ -295,10 +420,11 @@ proc awaitReadiness(lifecycle: Lifecycle): (bool, string, JsonNode) =
                      "residency": residencyJson(identity.residency),
                      "error": %identity.error}
     if identity.observed:
-      var residencyReady = identity.residency.components.len > 0
-      for component in identity.residency.components:
-        if not component.reported or not component.resident:
-          residencyReady = false
+      # The residency is evaluated by the one shared rule: every
+      # required component must be present exactly once and must have
+      # reached the state that the policy requires.
+      let (residencyReady, residencyProblems) =
+        residencySatisfied(config.residencyRequirements, identity.residency.components)
       if identity.loaded and identity.model == config.engineModel and
          identity.maxContext == config.engineExpectedContext and residencyReady:
         let inference = lifecycle.backend.engineInference()
@@ -312,6 +438,8 @@ proc awaitReadiness(lifecycle: Lifecycle): (bool, string, JsonNode) =
           return (true, "", readiness)
       else:
         lastDetail["residency_ready"] = %residencyReady
+        if residencyProblems.len > 0:
+          lastDetail["residency_problems"] = %residencyProblems
     if lifecycle.backend.engineUnitState() == engFailed:
       return (false, "the engine's unit failed", lastDetail)
     sleepMilliseconds(config.pollS * 1000)
@@ -328,7 +456,19 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
   if not lifecycle.store.acquireLock():
     fail("another lifecycle operation holds the lock " & lifecycle.store.lockPath, ExitLockBusy)
   try:
-    var record = lifecycle.store.loadRecord()
+    var record: RecoveryRecord
+    try:
+      record = lifecycle.store.loadRecord()
+    except ValueError as error:
+      # Only a positively established absence of a record permits a new
+      # operation. An unreadable, malformed or unknown record blocks it.
+      fail("the recovery record cannot be used: " & error.msg,
+           ExitRecoveryPending)
+    except IOError as error:
+      # The record exists and it cannot be read: it is not the absence of
+      # an obligation.
+      fail("the recovery record cannot be used: " & error.msg,
+           ExitRecoveryPending)
     if isUnresolved(record.phase):
       fail("the recovery obligation of the operation " & record.operationId &
            " is unresolved; it must be restored before anything else is started",
@@ -344,10 +484,17 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
                             createdAt: wallClockSeconds(), updatedAt: wallClockSeconds(),
                             attempts: 0, reason: "the activation " & identity,
                             lastError: "")
-    lifecycle.persist(record)
+    # The obligation is persisted **before** the incumbent is interrupted,
+    # and a persistence that cannot be established ends the operation
+    # before anything on the host is mutated.
+    try:
+      lifecycle.persist(record)
+    except IOError as error:
+      fail("the recovery obligation could not be persisted: " & error.msg,
+           ExitPersistenceFailed)
     try:
       if incumbent == incRunning:
-        let stopError = lifecycle.backend.incumbentStop()
+        let stopError = lifecycle.backend.incumbentStopCommand(record.contract.stop)
         if stopError.len > 0:
           fail(stopError, ExitIncumbentUnknown)
       let stopDeadline = monotonicSeconds() + float(config.stopTimeoutS)
@@ -393,16 +540,39 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
         return (ExitRollbackFailed, report)
       report["recovery"] = recordJson(lifecycle.store.loadRecord())
       return (error.exitCode, report)
+    except IOError as error:
+      # A persistence that fails in the middle of the operation ends it
+      # with the very same restoration path as any other failure.
+      let (restored, message) = lifecycle.performRestore(
+        "the activation could not be persisted: " & error.msg)
+      let report = %* {"command": "activate", "ok": false,
+                       "operation_id": record.operationId,
+                       "error": error.msg, "exit_code": %ExitPersistenceFailed,
+                       "restored": %restored, "restore_error": %message}
+      report["recovery"] = recordJson(lifecycle.store.loadRecord())
+      if not restored:
+        return (ExitRollbackFailed, report)
+      return (ExitPersistenceFailed, report)
   finally:
     lifecycle.store.releaseLock()
 
 proc restore*(lifecycle: Lifecycle): (int, JsonNode) =
   ## The explicit restoration. It uses the same path as the
   ## reconciliation, and it never resumes a forward activation.
-  if not lifecycle.store.acquireLock():
+  ##
+  ## The lock is acquired with a **bounded wait**: the operation that
+  ## triggered this one may still hold it, and an operation that gives
+  ## up at once would leave the recovery obligation unexecuted.
+  if not lifecycle.store.acquireLockWithin(lifecycle.config.lockWaitS):
     fail("another lifecycle operation holds the lock " & lifecycle.store.lockPath, ExitLockBusy)
   try:
-    let record = lifecycle.store.loadRecord()
+    var record: RecoveryRecord
+    try:
+      record = lifecycle.store.loadRecord()
+    except ValueError as error:
+      fail("the recovery record cannot be used: " & error.msg, ExitRecoveryPending)
+    except IOError as error:
+      fail("the recovery record cannot be used: " & error.msg, ExitRecoveryPending)
     if not contractComplete(record.contract):
       fail("there is no recovery contract to restore with", ExitRecoveryPending,
            recordJson(record))
@@ -420,19 +590,41 @@ proc reconcile*(lifecycle: Lifecycle): (int, JsonNode) =
   ##
   ## It is the path that the service manager takes when the engine's unit
   ## fails. It restores the incumbent and it never resumes the activation.
-  if not lifecycle.store.acquireLock():
+  if not lifecycle.store.acquireLockWithin(lifecycle.config.lockWaitS):
     fail("another lifecycle operation holds the lock " & lifecycle.store.lockPath, ExitLockBusy)
   try:
-    let record = lifecycle.store.loadRecord()
+    var record: RecoveryRecord
+    try:
+      record = lifecycle.store.loadRecord()
+    except ValueError as error:
+      # An unreadable, malformed or unknown record is not an absence of an
+      # obligation: the reconciliation cannot decide, and it fails loudly.
+      fail("the recovery record cannot be used: " & error.msg, ExitRecoveryPending)
+    except IOError as error:
+      fail("the recovery record cannot be used: " & error.msg, ExitRecoveryPending)
     if not isUnresolved(record.phase):
       let report = %* {"command": "reconcile", "ok": true, "action": "nothing to reconcile",
                        "recovery": recordJson(record)}
       return (ExitOk, report)
+
+    if record.phase == rpCommitted:
+      # The activation was committed, but the **recovery obligation was
+      # never discharged**: the incumbent is still down and the contract is
+      # still live. The failure of the engine is the trigger, and the
+      # incumbent must come back.
+      let unit = lifecycle.backend.engineUnitState()
+      if unit == engActive:
+        let report = %* {"command": "reconcile", "ok": true,
+                         "action": "nothing to reconcile: the engine is running",
+                         "recovery": recordJson(record)}
+        return (ExitOk, report)
+
     let (restored, message) = lifecycle.performRestore(
       "the reconciliation of the interrupted operation " & record.operationId)
-    let report = %* {"command": "reconcile", "ok": restored, "error": %message,
+    var report = %* {"command": "reconcile", "ok": restored, "error": %message,
                      "recovery": recordJson(lifecycle.store.loadRecord())}
     if restored:
+      report["action"] = %"the incumbent was restored"
       return (ExitOk, report)
     return (ExitRollbackFailed, report)
   finally:

@@ -1,7 +1,14 @@
 [Unit]
 Description=Basalt lifecycle reconciliation ({{ basalt_model_alias }})
 Documentation=https://github.com/jesdga95/basalt
-After=network-online.target
+# The reconciliation is **ordered after the activation**. The service
+# manager may start it while the activation still holds the lifecycle
+# lock -- the engine can fail before the activation completes -- and an
+# operation that gave up at once would leave the recovery obligation
+# unexecuted. The ordering makes the reconciliation wait for the
+# activation to finish, and the controller waits for the lock with a
+# bounded budget of its own.
+After=network-online.target {{ basalt_activate_unit_name }}.service
 # The reconciliation is bounded. The service manager starts it when the
 # engine's unit fails, and it may start it again a few times; it does
 # not start it forever.
@@ -20,7 +27,7 @@ Environment=HOME=/root
 ExecStart={{ basaltctl_binary }} reconcile --config {{ basaltctl_config_file }}
 Restart=on-failure
 RestartSec=30
-TimeoutStartSec=3600
+TimeoutStartSec={{ basalt_start_timeout | int + basalt_lock_wait_s | int + 60 }}
 TimeoutStopSec=120
 KillSignal=SIGTERM
 StandardOutput=append:{{ basalt_logs_dir }}/reconcile.log

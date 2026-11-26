@@ -222,8 +222,19 @@ class TestIdempotence(unittest.TestCase):
         for disposition in ("VERIFIED_MATCH", "PRESENT_UNPINNED",
                             "DIGEST_MISMATCH", "ABSENT"):
             self.assertIn(disposition, self.tasks)
-        self.assertIn("when: basalt_model_pack_disposition == 'ABSENT'",
-                      self.tasks)
+
+    def test_the_pack_is_never_built_on_this_host(self):
+        """This host adopts the installed pack and nothing else.
+
+        The corrective ACT disables the conversion, the replacement of an
+        installed pack and the adoption of an unpinned pack: they are the
+        heaviest operations of this host and none of them is needed for
+        the activation.
+        """
+        self.assertNotIn("Build the Basalt model pack", self.tasks)
+        self.assertNotIn("Promote the Basalt model pack", self.tasks)
+        self.assertNotIn("when: basalt_model_pack_disposition == 'ABSENT'",
+                         self.tasks)
 
     def test_a_missing_expected_digest_does_not_authorise_a_rebuild(self):
         """The disposition must distinguish 'absent' from 'unpinned'."""
@@ -235,32 +246,47 @@ class TestIdempotence(unittest.TestCase):
         self.assertIn("Halt on a model pack whose digest contradicts the pin",
                       self.tasks)
 
-    def test_an_unpinned_pack_requires_an_explicit_adoption_authorization(self):
+    def test_an_unpinned_pack_is_refused_and_never_adopted(self):
+        """The adoption of an unpinned artifact is disabled on this host."""
         self.assertIn("basalt_adopt_unverified", self.tasks)
-        self.assertIn("Require an explicit adoption authorization", self.tasks)
+        self.assertIn("Refuse a conversion, a replacement and an unverified adoption",
+                      self.tasks)
+        self.assertIn("basalt_model_pack_disposition == 'VERIFIED_MATCH'",
+                      self.tasks)
 
-    def test_an_absent_pack_requires_an_explicit_build_authorization(self):
+    def test_an_absent_pack_is_refused_and_never_built(self):
+        """The conversion of an absent pack is disabled on this host."""
         self.assertIn("basalt_build_authorized", self.tasks)
-        self.assertIn("Require an explicit build authorization", self.tasks)
+        self.assertNotIn("Build the Basalt model pack", self.tasks)
 
     def test_the_identity_postcondition_is_asserted(self):
         """The recorded digest is asserted, not only reported."""
-        self.assertIn("Require the adopted model pack to match its pin",
+        self.assertIn("Require the installed model pack to match its pin",
+                      self.tasks)
+        self.assertIn("basalt_model_pack_stat.stat.checksum == basalt_model_pack_sha256",
                       self.tasks)
 
     def test_an_existing_pack_is_adopted_without_a_reconversion(self):
-        self.assertIn("Adopt the installed Basalt model pack without rebuilding it",
-                      self.tasks)
+        self.assertIn("Report the adopted Basalt model pack", self.tasks)
+        self.assertNotIn("Build the Basalt model pack", self.tasks)
 
     def test_the_build_condition_is_the_candidate_and_not_the_installed_pack(self):
         """The defect: the build's ``creates`` was the installed pack, so a
-        rebuild disposition skipped the build and the promotion alike."""
-        self.assertIn('creates: "{{ basalt_staging_dir }}/{{ basalt_model_pack_name }}"',
-                      self.tasks)
+        rebuild disposition skipped the build and the promotion alike.
+
+        There is no build and no promotion at all on this host: the
+        installed pack is adopted when it matches its pin, and the role
+        halts otherwise.
+        """
+        self.assertNotIn('creates: "{{ basalt_staging_dir }}/{{ basalt_model_pack_name }}"',
+                         self.tasks)
+        self.assertNotIn("Promote the Basalt model pack", self.tasks)
 
     def test_a_candidate_is_verified_before_it_is_published(self):
-        self.assertIn("Verify the candidate model pack before it is published",
-                      self.tasks)
+        """No candidate is ever published: nothing is converted."""
+        self.assertNotIn("Verify the candidate model pack before it is published",
+                         self.tasks)
+        self.assertNotIn("Promote the Basalt model pack", self.tasks)
 
     def test_the_release_archive_is_not_downloaded_twice(self):
         self.assertIn(
@@ -268,9 +294,16 @@ class TestIdempotence(unittest.TestCase):
         )
 
     def test_the_source_gguf_digest_is_checked_before_the_conversion(self):
-        self.assertIn(
+        """The source is not converted at all on this host.
+
+        The conversion and the publication are disabled, so there is no
+        source digest to check before a conversion: the source GGUF is
+        never read by the role.
+        """
+        self.assertNotIn(
             "basalt_source_gguf_stat.stat.checksum == basalt_source_gguf_sha256", self.tasks
         )
+        self.assertNotIn("Build the Basalt model pack", self.tasks)
 
     def test_the_configuration_digest_is_read(self):
         """The drift check must cover the whole file, not only max-context."""

@@ -221,6 +221,20 @@ basaltctl_binary_sha256: ""
 # starts it when the engine's unit fails; it restores the incumbent and
 # it never resumes a forward activation.
 basalt_reconcile_unit_name: "basalt-reconcile"
+# The unit that performs the activation. The activation is **submitted to
+# the service manager** and it is never executed by Ansible over SSH: the
+# service manager supervises the controller, and the death of the
+# controller is what starts the reconciliation.
+basalt_activate_unit_name: "basalt-activate"
+# The deadline of the activation unit, in seconds. It is longer than the
+# controller's own budget, so that the controller's failure is reported as
+# the controller's failure.
+basalt_activation_timeout: 7200
+# The budget of the wait for the lifecycle lock, in seconds. The
+# reconciliation is started by the service manager while the activation
+# may still hold the lock; the reconciliation waits for it with this
+# budget instead of giving up at once.
+basalt_lock_wait_s: 900
 # The number of attempts of one restoration. The attempts are bounded, and
 # an unresolved obligation forbids the next activation.
 basalt_max_restore_attempts: 3

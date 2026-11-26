@@ -1,0 +1,42 @@
+== the isolated systemd instance ==
+systemd 255 (255.4-1ubuntu8.14)
+Linux 6.17.0-19-generic
+
+== the disposable units of the OnFailure trigger ==
+-- the activation unit fails: the reconciliation must be triggered --
+start_rc=1
+Job for basalt-corr03-probe-activate.service failed because the control process exited with error code.
+See "systemctl --user status basalt-corr03-probe-activate.service" and "journalctl --user -xeu basalt-corr03-probe-activate.service" for details.
+Result=exit-code
+ExecMainStatus=1
+ActiveState=failed
+Result=success
+ExecMainStatus=0
+ActiveState=inactive
+marker:
+reconcile-triggered
+-- a successful activation triggers nothing --
+start_rc=0
+marker_after_success:
+cat: /tmp/corr03/reconcile.marker: No such file or directory
+
+== the interleaving of the lock ==
+-- the activation holds the lock, the engine fails during it, and the
+   reconciliation is triggered. Without the ordering it gives up at
+   once; with the ordering it waits for the activation. --
+the marker, in order:
+activate-start
+unordered-failed
+activate-end
+ordered-acquired
+ordered-ok
+Result=success
+ActiveState=inactive
+
+== the cleanup ==
+user_units_left:
+0
+system_units_left:
+0
+the production units are untouched:
+3

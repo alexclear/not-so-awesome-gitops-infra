@@ -1,0 +1,46 @@
+[Unit]
+Description=Basalt inference engine (qwen3.8-flash-next-iq3_s)
+Documentation=https://github.com/jesdga95/basalt
+After=network-online.target nvidia-persistenced.service
+Wants=network-online.target
+# The engine's unit does **not** restart itself. A restart would resume a
+# forward activation that nobody witnessed, and the incumbent would still
+# be down. The failure of the unit is a reconciliation instead: the
+# service manager starts `basalt-reconcile`, and the controller restores
+# the incumbent through the authoritative recovery path.
+OnFailure=basalt-reconcile.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/basalt/basalt-v0.5.7-linux-x64
+Environment=PATH=/opt/basalt/basalt-v0.5.7-linux-x64/.venv/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=LD_LIBRARY_PATH=/usr/local/cuda/lib64
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/root
+# The engine's **own** startup readiness budget. Upstream v0.5.7 hard-codes
+# 900 s; the pinned source patch makes it configurable. This is the
+# engine's readiness budget, not the supervisor's start deadline: the two
+# are kept apart so that an internal readiness failure is reported as the
+# engine's own failure and is not disguised by a longer external timeout.
+Environment=BASALT_ENGINE_READY_S=3600
+# The engine maps large model and CUDA allocations. LimitMEMLOCK is
+# retained so that the page-locked expert buffers can be pinned; no
+# address-space limit is imposed.
+LimitMEMLOCK=infinity
+ExecStart=/opt/basalt/basalt-v0.5.7-linux-x64/bin/basalt serve --config /opt/basalt/basalt_config.json --api-key-file /opt/basalt/keys/basalt.key
+# The engine's unit never restarts itself: the failure of the engine is
+# reconciled, and the reconciliation restores the incumbent.
+Restart=no
+RestartSec=20
+TimeoutStartSec=3600
+TimeoutStopSec=120
+KillSignal=SIGTERM
+StandardOutput=append:/opt/basalt/logs/engine.log
+StandardError=append:/opt/basalt/logs/engine.log
+
+[Install]
+# The unit is started on demand. The host's boot does not start it
+# unless the operator enables it explicitly.
+WantedBy=multi-user.target

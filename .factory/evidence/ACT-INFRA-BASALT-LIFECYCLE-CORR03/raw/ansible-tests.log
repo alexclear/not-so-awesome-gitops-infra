@@ -1,0 +1,1377 @@
+......./nix/store/rsv5yysx2j4s2yibb26z06nx9fhcb2bc-python3-3.12.14-env/lib/python3.12/unittest/suite.py:107: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/basalt-lifecycle-nj7erazn/publication.lock' mode='a+' encoding='utf-8'>
+  for index, test in enumerate(self):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+................................the comparison is invalid: mandatory requests failed: ['strata: PP512 repetition 0 failed (error)', 'strata: PP512 repetition 1 failed (error)', 'strata: PP512 repetition 2 failed (error)']
+.....................................................................................................no case matched; nothing was measured
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/roles/basalt/files/harness.py:902: ResourceWarning: unclosed file <_io.BufferedReader name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpqhy6dvqu/suite.json'>
+  "suite_sha256": hashlib.sha256(open(args.suite, "rb").read()).hexdigest(),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+................................................................................................/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpjmxewen_/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services traefik of the Compose project are missing
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp__mv_8hs/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'failed': the Compose project could not be read, so the containers of the receiver are unknown
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp_c53sa_m/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services akvorado-inlet of the Compose project are duplicated
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp7jzd4tej/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services kafka-ui of the Compose project are not expected
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpxeozx212/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services akvorado-inlet of the Compose project are missing
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpa4wypwe4/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services akvorado-inlet of the Compose project are missing
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmphi80e7tv/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp8m9ospbv/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+......../Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpmguh5mv_/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+flow_capacity_guard: the unit akvorado-stack.service could not be released: Failed to start akvorado-stack.service: simulated failure
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpmguh5mv_/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: the unit akvorado-stack.service could not be suspended: Failed to stop akvorado-stack.service: simulated failure
+flow_capacity_guard: the receivers akvorado-stack.service still accept flow data; the suspension is not recorded
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp6szfa06c/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: the unit akvorado-stack.service could not be suspended: the unit is still active after the stop
+flow_capacity_guard: the receivers akvorado-stack.service still accept flow data; the suspension is not recorded
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp_4iiv6r_/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: the unit akvorado-stack.service is not loaded, so the receiver cannot be suspended; the suspension is not recorded
+flow_capacity_guard: the receivers akvorado-stack.service still accept flow data; the suspension is not recorded
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp2gfof4mz/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: the unit akvorado-stack.service could not be suspended: Failed to stop akvorado-stack.service: simulated failure
+flow_capacity_guard: the receivers akvorado-stack.service still accept flow data; the suspension is not recorded
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp9cq4t2nt/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp9cq4t2nt/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the containers akvorado-akvorado-console-1, akvorado-akvorado-inlet-1, akvorado-akvorado-orchestrator-1, akvorado-akvorado-outlet-1, akvorado-clickhouse-1, akvorado-kafka-1, akvorado-redis-1, akvorado-traefik-1 are not running
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmps4qx8pno/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmptpnh0wj1/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the containers akvorado-akvorado-inlet-1 are not running
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmptpnh0wj1/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.{
+ "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
+ "corresponding_request_pairs": 3,
+ "expected_arms": [
+  "basalt",
+  "strata"
+ ],
+ "labels": [
+  "basalt",
+  "strata"
+ ],
+ "prefix_reuse": [
+  {
+   "case": "PP512",
+   "engines": {
+    "basalt": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    },
+    "strata": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    }
+   }
+  }
+ ],
+ "rejected_cold_cells": [],
+ "rules": {
+  "cold": "a cell appears in the cold table only when the harness accepted it",
+  "comparability": "two engines are compared on a cell only when their newly processed token counts agree within 5 %, repetition by repetition",
+  "drift": "no overall drift bound is derived from the prefill metrics alone",
+  "prefix_reuse": "the prefix-reuse figures are E2E-like measurements of a warm or an incremental cell and are not published as verified TTFT",
+  "sustained": "a decode cell is classified as sustained only when at least 512 tokens were actually generated, per repetition"
+ },
+ "suite_sha256": "suite-sha-256",
+ "sustained_decode": [],
+ "valid": true,
+ "verified_cold_prefill": [
+  {
+   "case": "PP512",
+   "comparable": true,
+   "engines": {
+    "basalt": {
+     "accepted": true,
+     "cached_tokens": 0,
+     "common_prefix_tokens_max": null,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens": 1000,
+     "ok": 3,
+     "prompt_tokens": 1000,
+     "reasons": [],
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    },
+    "strata": {
+     "accepted": true,
+     "cached_tokens": 0,
+     "common_prefix_tokens_max": null,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens": 1000,
+     "ok": 3,
+     "prompt_tokens": 1000,
+     "reasons": [],
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    }
+   },
+   "new_work_spread": 0.0,
+   "per_repetition": [
+    {
+     "comparable": true,
+     "left": 1000,
+     "repetition": 0,
+     "right": 1000,
+     "spread": 0.0
+    },
+    {
+     "comparable": true,
+     "left": 1000,
+     "repetition": 1,
+     "right": 1000,
+     "spread": 0.0
+    },
+    {
+     "comparable": true,
+     "left": 1000,
+     "repetition": 2,
+     "right": 1000,
+     "spread": 0.0
+    }
+   ]
+  }
+ ]
+}
+{
+ "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
+ "corresponding_request_pairs": 3,
+ "expected_arms": [
+  "basalt",
+  "strata"
+ ],
+ "labels": [
+  "basalt",
+  "strata"
+ ],
+ "prefix_reuse": [
+  {
+   "case": "WARM_REUSE_16K",
+   "engines": {
+    "basalt": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "WARM_EXACT_REUSE",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    },
+    "strata": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "WARM_EXACT_REUSE",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    }
+   }
+  }
+ ],
+ "rejected_cold_cells": [],
+ "rules": {
+  "cold": "a cell appears in the cold table only when the harness accepted it",
+  "comparability": "two engines are compared on a cell only when their newly processed token counts agree within 5 %, repetition by repetition",
+  "drift": "no overall drift bound is derived from the prefill metrics alone",
+  "prefix_reuse": "the prefix-reuse figures are E2E-like measurements of a warm or an incremental cell and are not published as verified TTFT",
+  "sustained": "a decode cell is classified as sustained only when at least 512 tokens were actually generated, per repetition"
+ },
+ "suite_sha256": "suite-sha-256",
+ "sustained_decode": [],
+ "valid": true,
+ "verified_cold_prefill": []
+}
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpj_hmws1i/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+flow_capacity_guard: the unit akvorado-stack.service could not be released: the unit did not leave the inactive state after the start
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpj_hmws1i/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: the receivers akvorado-stack.service still accept flow data; the suspension is not recorded
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpvueuuhbq/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmptoav6vhv/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmptoav6vhv/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.usage: python3 -m unittest [-h] --mount-point MOUNT_POINT --warning-percent
+                           WARNING_PERCENT --critical-percent CRITICAL_PERCENT
+                           --suspend-percent SUSPEND_PERCENT
+                           --minimum-free-bytes MINIMUM_FREE_BYTES
+                           --state-file STATE_FILE
+                           [--expected-filesystem-uuid EXPECTED_FILESYSTEM_UUID]
+                           [--suspend-unit SUSPEND_UNIT] [--receiver RECEIVER]
+                           [--compose-file COMPOSE_FILE]
+                           [--compose-project COMPOSE_PROJECT]
+                           [--compose-owner COMPOSE_OWNER]
+                           [--expected-service EXPECTED_SERVICE] [--dry-run]
+python3 -m unittest: error: unrecognized arguments: SuccessExitStatus=0 3
+.flow_capacity_guard: CRITICAL: the data filesystem / carries the filesystem aaaaaaaa-1111-2222-3333-444444444444, while the declared filesystem is bbbbbbbb-1111-2222-3333-444444444444; the pilot ingestion is suspended and the receiver services are not started
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpzlx88h6p/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpnr5bx9_g/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..flow_capacity_guard: the receivers akvorado-stack.service still accept flow data; the suspension is not recorded
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpaj89pktf/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+...../Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpq9rjc0je/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpq9rjc0je/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmprsazqfr1/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmprsazqfr1/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: another run of the guard holds the lock; this run does nothing
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpxtxfxp0o/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpxtxfxp0o/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp5ul2rmfy/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp5ul2rmfy/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpt76esw0b/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpt76esw0b/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp1ukis3_t/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the unit nfcapd-flow-archive.service could not be suspended: Failed to stop nfcapd-flow-archive.service: simulated failure
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp1ukis3_t/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpud5bdyu6/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpud5bdyu6/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpeywzx0qu/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpeywzx0qu/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpbe25mlv_/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpbe25mlv_/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp6ni7ka9c/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp6ni7ka9c/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpcbo4mu7a/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpcbo4mu7a/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpk5apj3nf/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpk5apj3nf/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'failed': the Compose project could not be read, so the containers of the receiver are unknown
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpqffo49k1/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpmbgh_j2n/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpmbgh_j2n/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services akvorado-console, akvorado-inlet, akvorado-orchestrator, akvorado-outlet, clickhouse, kafka, redis, traefik of the Compose project are missing
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpe5ngivxs/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpa_xzfr5y/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpa_xzfr5y/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'failed': the Compose project could not be read, so the containers of the receiver are unknown
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpm9loehqo/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpejm8li5v/not-mounted is not mounted; the pilot ingestion is suspended and the receiver services are not started
+flow_capacity_guard: the suspension is not recorded, because a receiver still accepts flow data
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpejm8li5v/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..................flow_startup_preflight: CRITICAL: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the ingestion is suspended at 0 % and at less than 1 free bytes; the receiver is not started
+.flow_startup_preflight: CRITICAL: the data filesystem /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpe593sfqg/not-mounted is not mounted; the receiver is not started
+.flow_startup_preflight: CRITICAL: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the ingestion is suspended at 100 % and at less than 999999999999999999 free bytes; the receiver is not started
+.flow_startup_preflight: CRITICAL: the data filesystem / carries the filesystem aaaaaaaa-1111-2222, while the declared filesystem is bbbbbbbb-1111-2222; the receiver is not started
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp0go2gjqa/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp0go2gjqa/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp7xglrw79/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp7xglrw79/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+......./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpyuf5xk5_/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpyuf5xk5_/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the containers akvorado-akvorado-console-1 are not healthy
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpqyq7kmwa/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the containers akvorado-akvorado-outlet-1 are not healthy
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpqyq7kmwa/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services akvorado-inlet of the Compose project are missing
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmprmvih2qz/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+flow_capacity_guard: WARNING: the receiver akvorado-stack.service is 'degraded': the services akvorado-outlet of the Compose project are missing
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmprmvih2qz/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.flow_capacity_guard: CRITICAL: the data filesystem / carries the filesystem aaaaaaaa-1111-2222-3333-444444444444, while the declared filesystem is bbbbbbbb-1111-2222-3333-444444444444; the pilot ingestion is suspended and the receiver services are not started
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpj6gc3az8/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+../Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpabla6wjr/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp6aw0l3wg/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853458944 of 994662584320 bytes used, 49809125376 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853454848 of 994662584320 bytes used, 49809129472 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+  the negative control: the old criterion accepts the receiver (True), the new one rejects it (requires=False, after=False)
+flow_startup_preflight: OK: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the receiver may start
+flow_startup_preflight: OK: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the receiver may start
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853487616 of 994662584320 bytes used, 49809096704 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853487616 of 994662584320 bytes used, 49809096704 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853487616 of 994662584320 bytes used, 49809096704 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853487616 of 994662584320 bytes used, 49809096704 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: OK: the data filesystem / is at 95 % (944853487616 of 994662584320 bytes used, 49809096704 bytes free); the decision is 'ok' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'critical' (warning at 0 %, critical at 0 %, suspend at 100 % and at less than 1 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'suspend' (warning at 100 %, critical at 100 %, suspend at 100 % and at less than 999999999999999999 free bytes)
+flow_capacity_guard: CRITICAL: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'suspend' (warning at 0 %, critical at 0 %, suspend at 0 % and at less than 1 free bytes)/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpaxtp42js/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_capacity_guard.py:493: ResourceWarning: unclosed file <_io.TextIOWrapper name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp4n0462ua/state/capacity-state.json.lock' mode='a+' encoding='UTF-8'>
+  return guard.main(arguments)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.....................EEEEEEEE.........EEEEE........EEEEEEEEEEE..........................................................................................................................................................................................F.FF........netbox_backup: REFUSED: the directory of the media was not declared; a backup without the media recovers only the database.
+.netbox_backup: REFUSED: the media could not be copied: Injected rename failure
+.netbox_backup: REFUSED: the media could not be copied: Injected rename failure
+.netbox_backup: REFUSED: the directory of the media /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/netbox-fixture-0p07j5bg/absent does not exist; a backup without the media recovers only the database.
+........netbox_backup: REFUSED: the media could not be copied: Injected rename failure
+.................................................................................................................................................................................................................................................................................digest_cache: the file /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpg429x_d3/shard.gguf changed before its digest could be recorded
+........
+flow_capacity_guard: WARNING: the data filesystem / is at 95 % (944853483520 of 994662584320 bytes used, 49809100800 bytes free); the decision is 'warning' (warning at 0 %, critical at 100 %, suspend at 100 % and at less than 1 free bytes)
+{"backup": "netbox-20261126T110354Z-50289182", "database_version": "18.7", "dump_bytes": 8, "dump_sha256": "18f35fef87c980de042e5dc32b10c58538c7cf207178cf99a1bcad86885abd21", "media_files": 1, "media_sha256": "e8fb49d5373ad0d7c2ed30e26e4d2228c9e2b4fe0b32204976646ac4ab068709", "pruned": []}
+{"backup": "netbox-20261126T110354Z-8f7c06bf", "database_version": "18.7", "dump_bytes": 8, "dump_sha256": "18f35fef87c980de042e5dc32b10c58538c7cf207178cf99a1bcad86885abd21", "media_files": 1, "media_sha256": "e8fb49d5373ad0d7c2ed30e26e4d2228c9e2b4fe0b32204976646ac4ab068709", "pruned": []}
+{"backup": "netbox-20261126T110355Z-8c0c16c5", "database_version": "18.7", "dump_bytes": 8, "dump_sha256": "18f35fef87c980de042e5dc32b10c58538c7cf207178cf99a1bcad86885abd21", "media_files": 1, "media_sha256": "558fff482f2dd912d8ee26407b6dc46a0ff764dcb5598c40d42f0a91d233ffda", "pruned": []}
+{"backup": "netbox-20261126T110355Z-50777f49", "database_version": "18.7", "dump_bytes": 8, "dump_sha256": "18f35fef87c980de042e5dc32b10c58538c7cf207178cf99a1bcad86885abd21", "media_files": 1, "media_sha256": "558fff482f2dd912d8ee26407b6dc46a0ff764dcb5598c40d42f0a91d233ffda", "pruned": []}
+{"backup": "netbox-20261123T120709Z-efd4bcf5", "database_version": "18.7", "dump_bytes": 8, "dump_sha256": "18f35fef87c980de042e5dc32b10c58538c7cf207178cf99a1bcad86885abd21", "media_files": 1, "media_sha256": "558fff482f2dd912d8ee26407b6dc46a0ff764dcb5598c40d42f0a91d233ffda", "pruned": []}
+{"backup": "netbox-20261123T120709Z-a6d703cc", "database_version": "18.7", "dump_bytes": 8, "dump_sha256": "18f35fef87c980de042e5dc32b10c58538c7cf207178cf99a1bcad86885abd21", "media_files": 1, "media_sha256": "558fff482f2dd912d8ee26407b6dc46a0ff764dcb5598c40d42f0a91d233ffda", "pruned": []}
+{"cached": false, "ctime_ns": 1795691052847416339, "dev": 16777230, "file": "shard.gguf", "ino": 467889303, "mtime": 1795691052, "mtime_ns": 1795691052847416339, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp6y2wd1mf/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052848033506, "dev": 16777230, "file": "shard.gguf", "ino": 467889303, "mtime": 1795691112, "mtime_ns": 1795691112000000000, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp6y2wd1mf/shard.gguf", "sha256": "050de5a75aec4f276f51694516dcf63a81ba4cf1abc5c00a8a7984cb26ec7dbc", "size": 18}
+{"cached": false, "ctime_ns": 1795691052848841757, "dev": 16777230, "file": "shard.gguf", "ino": 467889308, "mtime": 1795691052, "mtime_ns": 1795691052848841757, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmplzjys7r4/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052850099842, "dev": 16777230, "file": "shard.gguf", "ino": 467889315, "mtime": 1795691052, "mtime_ns": 1795691052850099842, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp5iihpg_a/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052850812842, "dev": 16777230, "file": "shard.gguf", "ino": 467889319, "mtime": 1795691052, "mtime_ns": 1795691052850812842, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpghvhuu44/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052851413510, "dev": 16777230, "file": "shard.gguf", "ino": 467889323, "mtime": 1795691052, "mtime_ns": 1795691052851413510, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpr48qzpw1/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052852217302, "dev": 16777230, "file": "shard.gguf", "ino": 467889328, "mtime": 1795691052, "mtime_ns": 1795691052852217302, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmplpm2wbu2/shard.gguf", "sha256": "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1", "size": 4096}
+{"cached": true, "expected": "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1", "file": "shard.gguf", "mtime": 1795691052, "mtime_ns": 1795691052852217302, "sha256": "725bcd6c66d02acf6ebeab9c92410e010ea22e336876256aaf05a211f4ce1902", "size": 4096, "valid": false}
+{"cached": false, "ctime_ns": 1795691052853221178, "dev": 16777230, "file": "shard.gguf", "ino": 467889333, "mtime": 1795691052, "mtime_ns": 1795691052853221178, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpz3_zmfn7/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"error": "unstable", "file": "shard.gguf"}
+{"cached": false, "ctime_ns": 1795691052854867805, "dev": 16777230, "file": "shard.gguf", "ino": 467889344, "mtime": 1795691052, "mtime_ns": 1795691052854867805, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpu6oicctk/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052856060556, "dev": 16777230, "file": "shard.gguf", "ino": 467889352, "mtime": 1795691052, "mtime_ns": 1795691052856060556, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmphe_gxnky/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052856651140, "dev": 16777230, "file": "shard.gguf", "ino": 467889356, "mtime": 1795691052, "mtime_ns": 1795691052856651140, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpfl8izp1t/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": false, "ctime_ns": 1795691052857325058, "dev": 16777230, "file": "shard.gguf", "ino": 467889360, "mtime": 1795691052, "mtime_ns": 1795691052857325058, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmp69tf8psk/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": true, "expected": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "file": "shard.gguf", "mtime": 1795691052, "mtime_ns": 1795691052857325058, "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18, "valid": true}
+{"cached": false, "ctime_ns": 1795691052857991058, "dev": 16777230, "file": "shard.gguf", "ino": 467889364, "mtime": 1795691052, "mtime_ns": 1795691052857991058, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpftfa7ig2/shard.gguf", "sha256": "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1", "size": 4096}
+{"cached": true, "expected": "6896d9ea3f73a4434f5832bc65714e7d066f177373f36f34dc8a6f735daa41b1", "file": "shard.gguf", "mtime": 1795691052, "mtime_ns": 1795691052857991058, "sha256": "725bcd6c66d02acf6ebeab9c92410e010ea22e336876256aaf05a211f4ce1902", "size": 4096, "valid": false}
+{"cached": false, "ctime_ns": 1795691052858955393, "dev": 16777230, "file": "shard.gguf", "ino": 467889369, "mtime": 1795691052, "mtime_ns": 1795691052858955393, "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-2zCnEP/tmpxp1solsp/shard.gguf", "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18}
+{"cached": true, "expected": "0000000000000000000000000000000000000000000000000000000000000000", "file": "shard.gguf", "mtime"...................................................................................................................................................................................................................................................................................................................................................................................................................................................................F.......
+======================================================================
+ERROR: test_the_aliasing_strategy_rejects_the_aliasing_names (test_flow_collector_lan_console.ComposePublicationTests.test_the_aliasing_strategy_rejects_the_aliasing_names)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_clickhouse_and_the_kafka_are_not_published (test_flow_collector_lan_console.ComposePublicationTests.test_the_clickhouse_and_the_kafka_are_not_published)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_dashboard_is_not_published (test_flow_collector_lan_console.ComposePublicationTests.test_the_dashboard_is_not_published)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_lan_console_is_not_published_on_an_unspecified_address (test_flow_collector_lan_console.ComposePublicationTests.test_the_lan_console_is_not_published_on_an_unspecified_address)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_lan_console_is_published_on_the_verified_address (test_flow_collector_lan_console.ComposePublicationTests.test_the_lan_console_is_published_on_the_verified_address)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_netflow_port_is_unchanged (test_flow_collector_lan_console.ComposePublicationTests.test_the_netflow_port_is_unchanged)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_private_endpoints_stay_on_the_loopback (test_flow_collector_lan_console.ComposePublicationTests.test_the_private_endpoints_stay_on_the_loopback)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_tls_material_is_mounted_read_only (test_flow_collector_lan_console.ComposePublicationTests.test_the_tls_material_is_mounted_read_only)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_entry_point_declares_no_certificate_resolver (test_flow_collector_lan_console.NetworkBindingTests.test_the_entry_point_declares_no_certificate_resolver)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 257, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_file_provider_is_declared (test_flow_collector_lan_console.NetworkBindingTests.test_the_file_provider_is_declared)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 257, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_lan_entry_point_declares_tls (test_flow_collector_lan_console.NetworkBindingTests.test_the_lan_entry_point_declares_tls)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 257, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_lan_entry_point_is_declared (test_flow_collector_lan_console.NetworkBindingTests.test_the_lan_entry_point_is_declared)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 257, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_upstream_entry_points_are_preserved (test_flow_collector_lan_console.NetworkBindingTests.test_the_upstream_entry_points_are_preserved)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 257, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_aliasing_strategy_rejects_the_aliasing_names (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_aliasing_strategy_rejects_the_aliasing_names)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_clickhouse_and_the_kafka_are_not_published (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_clickhouse_and_the_kafka_are_not_published)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_console_of_the_upstream_stays_on_the_public_entry_point (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_console_of_the_upstream_stays_on_the_public_entry_point)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_dashboard_is_not_published (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_dashboard_is_not_published)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_lan_console_is_not_published_on_an_unspecified_address (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_lan_console_is_not_published_on_an_unspecified_address)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_lan_console_is_published_on_the_verified_address (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_lan_console_is_published_on_the_verified_address)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_netflow_port_is_unchanged (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_netflow_port_is_unchanged)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_private_endpoints_stay_on_the_loopback (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_private_endpoints_stay_on_the_loopback)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_static_identity_is_removed (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_static_identity_is_removed)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_static_identity_value_is_absent_from_the_override (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_static_identity_value_is_absent_from_the_override)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+ERROR: test_the_tls_material_is_mounted_read_only (test_flow_collector_lan_console.UpstreamIdentityTests.test_the_tls_material_is_mounted_read_only)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 467, in setUp
+    self.rendered = render(
+                    ^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_collector_lan_console.py", line 73, in render
+    return renderer(template.read_text(encoding="utf-8"), variables)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/ansible_template.py", line 149, in render
+    raise RuntimeError(
+RuntimeError: template rendering failed: Traceback (most recent call last):
+  File "<string>", line 36, in <module>
+    result = templar.template(_trusted(template_text))
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/template/__init__.py", line 284, in template
+    return self._engine.template(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        variable=variable,
+        ^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+        mode=_engine.TemplateMode.ALWAYS_FINALIZE,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 303, in template
+    template_result = self._finalize_top_level_template_result(
+        variable, options, template_result, stop_on_container=mode is TemplateMode.STOP_ON_CONTAINER
+    )
+  File "/nix/store/rq12yh8jfndszsmvkfrrzh5p4nsawli2-python3.13-ansible-core-2.21.1/lib/python3.13/site-packages/ansible/_internal/_templating/_engine.py", line 365, in _finalize_top_level_template_result
+    raise exception_to_raise from raise_from  # always raise from something to avoid the currently active exception becoming __context__
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ansible.errors.AnsibleUndefinedVariable: 'flow_collector_akvorado_netbox_integration_network' is undefined
+
+======================================================================
+FAIL: test_the_summary_carries_the_gates (test_flow_netbox_housekeeping.TestTheEvidenceIsBoundToTheTree.test_the_summary_carries_the_gates)
+The summary carries the verdict of every gate.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_netbox_housekeeping.py", line 471, in test_the_summary_carries_the_gates
+    self.assertIn("gates", payload)
+AssertionError: 'gates' not found in {'checks': [{'detail': 'the gate lifecycle-controller was pass', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'lifecycle-controller'], 'duration_ms': 0, 'exit_code': 0, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'lifecycle-controller', 'scope': 'ROOT', 'status': 'pass'}, {'detail': 'the gate linux-amd64-build was pass', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'linux-amd64-build'], 'duration_ms': 0, 'exit_code': 0, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'linux-amd64-build', 'scope': 'ROOT', 'status': 'pass'}, {'detail': 'the gate behavioural-fixture was pass', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'behavioural-fixture'], 'duration_ms': 0, 'exit_code': 0, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'behavioural-fixture', 'scope': 'ROOT', 'status': 'pass'}, {'detail': 'the gate live-activation was skip', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'live-activation'], 'duration_ms': 0, 'exit_code': None, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'live-activation', 'scope': 'ROOT', 'status': 'skip'}, {'detail': 'the gate residency-contract was skip', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'residency-contract'], 'duration_ms': 0, 'exit_code': None, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'residency-contract', 'scope': 'ROOT', 'status': 'skip'}], 'execution_head_oid': 'bbfa50a254cb03f0ca5cbd1d78476b8b1eb09362', 'execution_tree_oid': 'c09945e2fa8eaf838861eb07a0829d48d418b6c6', 'generated_at': '2026-11-25T15:35:20Z', 'overall_disposition': 'the single authority, the single recovery record, the single exclusive ownership and the single reconciliation path are established in the compiled controller; the live activation is deferred, the incumbent Strata is untouched, and the performance benchmark is frozen and is not re-measured', 'overall_status': 'pass', 'parent_act': 'ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01', 'parent_disposition': "CLOSED; the predecessor's evidence is preserved as historical evidence and its performance benchmark is frozen and is not re-measured", 'parent_status': 'CLOSED', 'schema_version': 2, 'scope_disposition': 'the fragmented Python activation, the independently running recovery supervisor and the shell wrapper are consolidated into one compiled, host-local lifecycle controller; the Linux amd64 build and the behavioural fixture are qualified', 'scope_id': 'ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'scope_status': 'PARTIAL', 'subject_tree_oid': 'c09945e2fa8eaf838861eb07a0829d48d418b6c6', 'worktree_clean_after': True, 'worktree_clean_before': True}
+
+======================================================================
+FAIL: test_the_summary_is_not_stale (test_flow_netbox_housekeeping.TestTheEvidenceIsBoundToTheTree.test_the_summary_is_not_stale)
+The summary is **regenerated** when the tree changes.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_netbox_housekeeping.py", line 485, in test_the_summary_is_not_stale
+    self.assertEqual(payload.get("index"), self.revision_of_the_candidate())
+AssertionError: None != 'c053cb9f31ac1616fb38301dd89137a635324c29'
+
+======================================================================
+FAIL: test_the_summary_names_the_state_of_the_tree (test_flow_netbox_housekeeping.TestTheEvidenceIsBoundToTheTree.test_the_summary_names_the_state_of_the_tree)
+The summary names the revision of the tree that it describes.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_flow_netbox_housekeeping.py", line 453, in test_the_summary_names_the_state_of_the_tree
+    self.assertIn("state_binding", payload)
+AssertionError: 'state_binding' not found in {'checks': [{'detail': 'the gate lifecycle-controller was pass', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'lifecycle-controller'], 'duration_ms': 0, 'exit_code': 0, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'lifecycle-controller', 'scope': 'ROOT', 'status': 'pass'}, {'detail': 'the gate linux-amd64-build was pass', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'linux-amd64-build'], 'duration_ms': 0, 'exit_code': 0, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'linux-amd64-build', 'scope': 'ROOT', 'status': 'pass'}, {'detail': 'the gate behavioural-fixture was pass', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'behavioural-fixture'], 'duration_ms': 0, 'exit_code': 0, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'behavioural-fixture', 'scope': 'ROOT', 'status': 'pass'}, {'detail': 'the gate live-activation was skip', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'live-activation'], 'duration_ms': 0, 'exit_code': None, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'live-activation', 'scope': 'ROOT', 'status': 'skip'}, {'detail': 'the gate residency-contract was skip', 'evidence': '.factory/evidence/ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'extras': {'argv': ['gate', 'residency-contract'], 'duration_ms': 0, 'exit_code': None, 'stderr_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'stdout_sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}, 'name': 'residency-contract', 'scope': 'ROOT', 'status': 'skip'}], 'execution_head_oid': 'bbfa50a254cb03f0ca5cbd1d78476b8b1eb09362', 'execution_tree_oid': 'c09945e2fa8eaf838861eb07a0829d48d418b6c6', 'generated_at': '2026-11-25T15:35:20Z', 'overall_disposition': 'the single authority, the single recovery record, the single exclusive ownership and the single reconciliation path are established in the compiled controller; the live activation is deferred, the incumbent Strata is untouched, and the performance benchmark is frozen and is not re-measured', 'overall_status': 'pass', 'parent_act': 'ACT-INFRA-BASALT-OPERATIONAL-CLOSURE-01', 'parent_disposition': "CLOSED; the predecessor's evidence is preserved as historical evidence and its performance benchmark is frozen and is not re-measured", 'parent_status': 'CLOSED', 'schema_version': 2, 'scope_disposition': 'the fragmented Python activation, the independently running recovery supervisor and the shell wrapper are consolidated into one compiled, host-local lifecycle controller; the Linux amd64 build and the behavioural fixture are qualified', 'scope_id': 'ACT-INFRA-BASALT-LIFECYCLE-CORR02', 'scope_status': 'PARTIAL', 'subject_tree_oid': 'c09945e2fa8eaf838861eb07a0829d48d418b6c6', 'worktree_clean_after': True, 'worktree_clean_before': True}
+
+======================================================================
+FAIL: test_no_undefined_variable_reference_in_a_role (test_polystrata_filters.VariableResolutionTests.test_no_undefined_variable_reference_in_a_role)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/tests/test_polystrata_filters.py", line 2102, in test_no_undefined_variable_reference_in_a_role
+    self.assertEqual(
+AssertionError: {'ansible': ['roles/flow_akvorado_netbox/t[2546 chars]ml']} != {}
+Diff is 3292 characters long. Set self.maxDiff to None to see it. : unresolved variable references
+
+----------------------------------------------------------------------
+Ran 1337 tests in 102.597s
+
+FAILED (failures=4, errors=24)
+: 1795691052, "mtime_ns": 1795691052858955393, "sha256": "e3714b37796f3a9ec828bf16c1fa3f90cf41521a5b8db0d7f8fb63e969cc8f6e", "size": 18, "valid": false}
+full_suite_rc=1

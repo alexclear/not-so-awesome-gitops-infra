@@ -197,18 +197,12 @@
 
 # --- the model pack ----------------------------------------------------------
 #
-# The conversion is **content-identity-aware**: a pack that is already
-# present and already matches its recorded digest is not rebuilt, and the
-# source is not read at all. The conversion itself is idempotent in the
-# same way - the converter writes a `.partial` file and promotes it with
-# a rename, so an interrupted run leaves no usable model behind.
-#
-# The corrective ACT adds the **adoption** path. The predecessor rebuilt
-# the pack whenever the recorded digest was empty, which made an 81.6 GiB
-# reconversion the default consequence of re-running Ansible. An empty
-# digest now means: *verify the installed pack and record its digest*, not
-# *replace the installed pack*. A rebuild is only permitted when the
-# installed pack is genuinely absent or genuinely fails its verification.
+# This host **adopts** the model pack and nothing else. A conversion, a
+# replacement of an installed pack and the adoption of an unpinned pack are
+# disabled: they are the heaviest operations of this host, they are not
+# needed for the activation, and an unverified artifact must never be
+# bound to the engine. The pack that is installed is the pack that is
+# pinned; when it is not, the role halts and the operator decides.
 - name: Check the existing Basalt model pack
   ansible.builtin.stat:
     path: "{{ basalt_model_pack }}"
@@ -225,11 +219,6 @@
     #   PRESENT_UNPINNED       the pack is present and no digest is pinned
     #   DIGEST_MISMATCH        the pack contradicts the pin: HALT
     #   ABSENT                 the pack is absent
-    #
-    # The predecessor's inline expression mapped an empty digest to a
-    # *rebuild*, which authorised an 81.6 GiB reconversion as the default
-    # consequence of re-running Ansible. A missing expected digest no
-    # longer authorises overwriting a valid installed artifact.
     basalt_model_pack_disposition: >-
       {{ 'VERIFIED_MATCH' if (basalt_model_pack_stat.stat.exists | default(false)) and
                     (basalt_model_pack_sha256 | length > 0) and
@@ -262,222 +251,41 @@
     success_msg: "the model pack's digest does not contradict the pin"
   tags: [basalt, basalt_install, basalt_model]
 
-- name: Require an explicit adoption authorization for an unpinned pack
+# The adoption-only gate. The role refuses to convert, to replace and to
+# adopt an unverified artifact on this host.
+- name: Refuse a conversion, a replacement and an unverified adoption
   ansible.builtin.assert:
     that:
-      - basalt_model_pack_disposition != 'PRESENT_UNPINNED' or
-        (basalt_adopt_unverified | bool)
+      - not (basalt_build_authorized | bool)
+      - not (basalt_adopt_unverified | bool)
     fail_msg: >-
-      the installed model pack {{ basalt_model_pack }} is present but no
-      digest is pinned. It must be verified and its adoption must be
-      authorized explicitly; the role does not adopt an unpinned artifact
-      on its own.
-    success_msg: "the adoption of an unpinned pack is authorized"
+      this host adopts the installed model pack and nothing else: a
+      conversion, a replacement of the installed pack and the adoption of
+      an unpinned pack are disabled. The role never converts a model on its
+      own, and it never binds the engine to an artifact whose identity was
+      never pinned.
+    success_msg: "the conversion, the replacement and the unverified adoption are disabled"
   tags: [basalt, basalt_install, basalt_model]
 
-- name: Require an explicit build authorization for an absent pack
+- name: Require the installed model pack to match its pin
   ansible.builtin.assert:
     that:
-      - basalt_model_pack_disposition != 'ABSENT' or
-        (basalt_build_authorized | bool)
+      - basalt_model_pack_disposition == 'VERIFIED_MATCH'
     fail_msg: >-
-      the model pack {{ basalt_model_pack }} is absent. A build is an
-      explicit, authorized operation; the role does not convert a model
-      on its own.
-    success_msg: "the build of an absent pack is authorized"
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Require a source GGUF when the model pack has to be built
-  ansible.builtin.assert:
-    that:
-      - basalt_source_gguf | length > 0
-      - basalt_source_gguf is file
-    fail_msg: >-
-      basalt_source_gguf must name an existing GGUF when the model pack
-      has to be built; the role never downloads a model
-    success_msg: "the source GGUF is present"
-  when: basalt_model_pack_disposition == 'ABSENT'
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Verify the digest of the source GGUF
-  ansible.builtin.stat:
-    path: "{{ basalt_source_gguf }}"
-    checksum_algorithm: sha256
-  register: basalt_source_gguf_stat
-  when:
-    - basalt_model_pack_disposition == 'ABSENT'
-    - basalt_source_gguf_sha256 | length > 0
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Require the source GGUF to match its recorded digest
-  ansible.builtin.assert:
-    that:
-      - basalt_source_gguf_stat.stat.checksum == basalt_source_gguf_sha256
-    fail_msg: >-
-      the source GGUF does not match its recorded digest; refusing to
-      convert weights that are not the ones that were approved
-    success_msg: "the source GGUF matches its recorded digest"
-  when:
-    - basalt_model_pack_disposition == 'ABSENT'
-    - basalt_source_gguf_sha256 | length > 0
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Read the host's memory headroom
-  ansible.builtin.command:
-    cmd: "{{ basalt_install_root }}/memguard.py --check-only"
-  register: basalt_headroom
-  changed_when: false
-  failed_when: false
-  when: basalt_model_pack_disposition == 'ABSENT'
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Require the host's headroom before a reconversion
-  ansible.builtin.assert:
-    that:
-      - (basalt_headroom.stdout | from_json).mem_available_mib | int >= (basalt_convert_headroom_mib | int)
-    fail_msg: >-
-      the host reports less than {{ basalt_convert_headroom_mib }} MiB of
-      available memory; a reconversion of the model pack is refused, because
-      the host is already known to suffer OOM failures
-    success_msg: "the host has the headroom for a reconversion"
-  when: basalt_model_pack_disposition == 'ABSENT'
-  tags: [basalt, basalt_install, basalt_model]
-
-# --- the pinned readiness patch ---------------------------------------------
-#
-# Upstream v0.5.7 hard-codes the engine's startup readiness budget as a
-# module-level constant with no override. The patch makes it configurable
-# while keeping upstream's default, and it is applied to the **release
-# tree**, never to the upstream archive. The patch is idempotent.
-- name: Apply the pinned readiness patch to the Basalt release
-  ansible.builtin.command:
-    cmd: "{{ basalt_install_root }}/basalt_ready_patch.py --release-dir {{ basalt_release_dir }} --report {{ basalt_logs_dir }}/ready-patch.json"
-  register: basalt_ready_patch
-  changed_when: false
-  failed_when: basalt_ready_patch.rc != 0
-  tags: [basalt, basalt_install, basalt_engine]
-
-- name: Report the patched readiness budget
-  ansible.builtin.debug:
-    msg: "{{ basalt_ready_patch.stdout }}"
-  tags: [basalt, basalt_install, basalt_engine]
-
-- name: Build the Basalt model pack
-  ansible.builtin.command:
-    argv: >-
-      {{ [basalt_install_root ~ '/build_pack.sh',
-          basalt_source_dir ~ '/tools/convert/convert.py',
-          basalt_release_dir ~ '/.venv',
-          basalt_staging_dir ~ '/' ~ basalt_model_pack_name,
-          basalt_model_alias,
-          basalt_source_gguf]
-         + basalt_source_gguf_extra
-         + (['--mmproj', basalt_mmproj_gguf] if basalt_mmproj_gguf | length > 0 else [])
-         + (['--mtp-source', basalt_mtp_source_dir] if basalt_mtp_source_dir | length > 0 else [])
-         + (['--draft-vocab', basalt_draft_vocab_file] if basalt_draft_vocab_file | length > 0 else []) }}
-    # The ``creates`` condition is the **candidate**, not the installed
-    # pack. The predecessor used the installed pack as the condition, so
-    # a rebuild disposition skipped the build *and* the promotion when an
-    # incorrect artifact was already in place: the wrong artifact was
-    # never replaced.
-    creates: "{{ basalt_staging_dir }}/{{ basalt_model_pack_name }}"
-    timeout: "{{ basalt_conversion_timeout }}"
-  when: basalt_model_pack_disposition == 'ABSENT'
-  register: basalt_conversion
-  changed_when: true
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Verify the candidate model pack before it is published
-  ansible.builtin.command:
-    argv:
-      - "{{ basalt_install_root }}/verify_pack_full.sh"
-      - "{{ basalt_source_dir }}"
-      - "{{ basalt_release_dir }}/.venv"
-      - "{{ basalt_staging_dir }}/{{ basalt_model_pack_name }}"
-      - "{{ basalt_source_gguf }}"
-      - "{{ basalt_logs_dir }}/verify-pack-candidate.json"
-    timeout: "{{ basalt_conversion_timeout }}"
-  register: basalt_verify_candidate
-  changed_when: false
-  failed_when: basalt_verify_candidate.rc != 0
-  when:
-    - basalt_verify_pack | bool
-    - basalt_model_pack_disposition == 'ABSENT'
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Promote the Basalt model pack
-  ansible.builtin.command:
-    cmd: "mv -f {{ basalt_staging_dir }}/{{ basalt_model_pack_name }} {{ basalt_model_pack }}"
-    creates: "{{ basalt_model_pack }}"
-  when:
-    - basalt_model_pack_disposition == 'ABSENT'
-    - not (basalt_verify_pack | bool) or basalt_verify_candidate.rc == 0
-  changed_when: true
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Verify the Basalt model pack against its source
-  ansible.builtin.command:
-    argv:
-      - "{{ basalt_install_root }}/verify_pack_full.sh"
-      - "{{ basalt_source_dir }}"
-      - "{{ basalt_release_dir }}/.venv"
-      - "{{ basalt_model_pack }}"
-      - "{{ basalt_source_gguf }}"
-      - "{{ basalt_logs_dir }}/verify-pack.json"
-    timeout: "{{ basalt_conversion_timeout }}"
-  register: basalt_verify
-  changed_when: false
-  failed_when: basalt_verify.rc != 0
-  when:
-    - basalt_verify_pack | bool
-    - basalt_model_pack_disposition in ['ABSENT', 'PRESENT_UNPINNED']
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Adopt the installed Basalt model pack without rebuilding it
-  ansible.builtin.stat:
-    path: "{{ basalt_model_pack }}"
-    checksum_algorithm: sha256
-  register: basalt_model_pack_adopted
+      the model pack {{ basalt_model_pack }} is {{ basalt_model_pack_disposition }}:
+      the installed pack is neither absent nor matching the pin
+      {{ basalt_model_pack_sha256 }}. This host adopts a pinned pack and
+      nothing else; the pack must be installed and verified by the
+      operator, and the role does not convert, replace or adopt it.
+    success_msg: "the installed model pack matches its pin"
   tags: [basalt, basalt_install, basalt_model]
 
 - name: Report the adopted Basalt model pack
   ansible.builtin.debug:
     msg: >-
       the Basalt model pack {{ basalt_model_pack }} was adopted without a
-      reconversion: {{ basalt_model_pack_adopted.stat.size }} bytes, digest
-      {{ basalt_model_pack_adopted.stat.checksum }}
-  when: >-
-    basalt_model_pack_disposition in ['VERIFIED_MATCH', 'PRESENT_UNPINNED']
-  tags: [basalt, basalt_install, basalt_model]
-
-# --- the identity postcondition ---------------------------------------------
-#
-# The digest that was finally recorded is **asserted** against the pin.
-# The predecessor only reported it, so a wrong artifact could be adopted
-# silently. The postcondition is checked independently: the digest is
-# re-read from the file system after the disposition.
-- name: Read the digest of the adopted model pack again
-  ansible.builtin.stat:
-    path: "{{ basalt_model_pack }}"
-    checksum_algorithm: sha256
-  register: basalt_model_pack_postcondition
-  when: >-
-    basalt_model_pack_disposition in ['VERIFIED_MATCH', 'PRESENT_UNPINNED']
-  tags: [basalt, basalt_install, basalt_model]
-
-- name: Require the adopted model pack to match its pin
-  ansible.builtin.assert:
-    that:
-      - basalt_model_pack_sha256 | length == 0 or
-        basalt_model_pack_postcondition.stat.checksum == basalt_model_pack_sha256
-    fail_msg: >-
-      the model pack {{ basalt_model_pack }} carries the digest
-      {{ basalt_model_pack_postcondition.stat.checksum | default('unknown') }}
-      and the pin names {{ basalt_model_pack_sha256 }}. The identity
-      postcondition of the adoption failed.
-    success_msg: "the adopted model pack matches its pin"
-  when: >-
-    basalt_model_pack_disposition in ['VERIFIED_MATCH', 'PRESENT_UNPINNED']
+      reconversion: {{ basalt_model_pack_stat.stat.size }} bytes, digest
+      {{ basalt_model_pack_stat.stat.checksum }}
   tags: [basalt, basalt_install, basalt_model]
 
 # --- the configuration -------------------------------------------------------

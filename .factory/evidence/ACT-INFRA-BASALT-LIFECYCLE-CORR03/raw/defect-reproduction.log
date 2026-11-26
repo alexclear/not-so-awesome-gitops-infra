@@ -1,0 +1,71 @@
+
+[Suite] the lifecycle of the Basalt engine
+  [OK] the incumbent's vocabulary is matched exactly
+  [OK] a failed GPU discovery is not an empty ledger
+    /private/tmp/repro/tests/test_lifecycle.nim(258, 15): Check failed: code == ExitOk
+    code was 6
+    ExitOk was 0
+    /private/tmp/repro/tests/test_lifecycle.nim(264, 23): Check failed: record.phase == rpCommitted
+    record.phase was rpRestored
+    rpCommitted was rpCommitted
+  [FAILED] a successful asynchronous activation commits the operation
+  [OK] an interruption after the incumbent's shutdown is reconciled
+  [OK] an interruption during the loading of the engine restores the incumbent
+  [OK] a recovery while the engine is active releases the engine first
+  [OK] a failed GPU discovery keeps the restoration unresolved
+  [OK] an unresolved restoration forbids the next activation
+  [OK] a concurrent entry point is refused
+  [OK] an invalid incumbent status authorises nothing
+  [OK] a mismatched model pack halts the activation
+  [OK] the death of the controller after the incumbent's shutdown is recovered
+    /private/tmp/repro/tests/test_lifecycle.nim(434, 34): Check failed: activateCode(lifecycle) == ExitOk
+    activateCode(lifecycle) was 6
+    ExitOk was 0
+    /private/tmp/repro/tests/test_lifecycle.nim(435, 45): Check failed: lifecycle.store.loadRecord().phase == rpCommitted
+    lifecycle.store.loadRecord().phase was rpRestored
+    rpCommitted was rpCommitted
+  [FAILED] the failure of the engine after a committed activation restores the incumbent
+  [OK] a persistence that cannot be established forbids the mutation of the incumbent
+  [OK] an unknown or unreadable recovery record blocks the activation
+  [OK] a configuration drift cannot change the target of the restoration
+  [OK] the restoration attempts remain bounded
+    /private/tmp/repro/tests/test_lifecycle.nim(515, 10): Check failed: not host.events.contains("incumbentStart")
+    host.events.contains("incumbentStart") was true
+  [FAILED] a failed discovery does not authorise the release of the resource
+  [OK] the SSD-backed generation does not qualify as RAM residency
+  [OK] a RAM-backed generation qualifies
+  [OK] the generations of the engine's log are not combined
+  [OK] an absent start-up log establishes no residency
+  [OK] an empty or malformed recovery record blocks the activation
+  [OK] a contract whose digest does not match its content blocks the activation
+  [OK] an unreadable recovery record blocks the activation
+  [OK] an unexpected object at the record path blocks the activation
+  [OK] the reconciliation waits for the lock of the activation
+  [OK] a healthy incumbent that owns the GPU allocations is already restored
+    /private/tmp/repro/tests/test_lifecycle.nim(751, 10): Check failed: not host.events.contains("incumbentStart")
+    host.events.contains("incumbentStart") was true
+  [FAILED] an allocation that does not belong to the incumbent is not a restoration
+    /private/tmp/repro/tests/test_lifecycle.nim(776, 25): Check failed: components.len == policy.residencyRequirements.len
+    components.len was 10
+    policy.residencyRequirements.len was 5
+  [FAILED] the extraction, the merger and the readiness gate speak one policy
+    /private/tmp/repro/tests/test_lifecycle.nim(808, 34): Check failed: activateCode(lifecycle) == ExitOk
+    activateCode(lifecycle) was 6
+    ExitOk was 0
+    /private/tmp/repro/tests/test_lifecycle.nim(809, 45): Check failed: lifecycle.store.loadRecord().phase == rpCommitted
+    lifecycle.store.loadRecord().phase was rpRestored
+    rpCommitted was rpCommitted
+  [FAILED] a RAM-backed generation passes the complete readiness gate
+    /private/tmp/repro/tests/test_lifecycle.nim(825, 35): Check failed: reconcileCode(lifecycle) == ExitRollbackFailed
+    reconcileCode(lifecycle) was 0
+    ExitRollbackFailed was 7
+    /private/tmp/repro/tests/test_lifecycle.nim(826, 10): Check failed: not host.events.contains("incumbentStart")
+    host.events.contains("incumbentStart") was true
+    /private/tmp/repro/tests/test_lifecycle.nim(827, 45): Check failed: lifecycle.store.loadRecord().phase == rpFailed
+    lifecycle.store.loadRecord().phase was rpRestored
+    rpFailed was rpFailed
+  [FAILED] an unknown discovery forbids the start of the incumbent
+    /private/tmp/repro/tests/test_lifecycle.nim(844, 10): Check failed: not host.events.contains("incumbentStart")
+    host.events.contains("incumbentStart") was true
+  [FAILED] a residual allocation forbids the start of the incumbent
+  [OK] the validation reports the problems of the configuration

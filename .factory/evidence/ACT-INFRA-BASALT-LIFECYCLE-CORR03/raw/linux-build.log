@@ -1,0 +1,75 @@
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+== the build environment ==
+Linux 6.17.0-19-generic x86_64
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'
+Nim Compiler Version 2.2.4 [Linux: amd64]
+== the sources that are built ==
+23c64ff2a5b0114d276b0c882b36ea095db9914496f34e7937109b84bc3aac60  src/lifecycle.nim
+2ac111b6ce9ef88f2be92df58a26c0f4b0263f244d7b6c75a69c2134d16ccc17  src/backend.nim
+324806ea014c7eb3c252816af05a47ce4c1deb927f8acc6af04b873e0d0196f3  src/model.nim
+3acc95dc427c9d928df6cd8a578069f1d3c5d02f125796fabf731a33eeb24585  src/basaltctl.nim
+5e7257ed2d38f269196bfe45eb5012b94ac766e180dc5360e5c66faefbb853de  src/sha256.nim
+5f6375f59452c783d30f4344390bdba9419ffba4446f3b19163f73ef2ba96e70  src/util.nim
+6b20b2d3bb14fa38e83c94c3e41d8ba09706662aa5a7e775dcc04e0bc8206bb0  src/exec.nim
+7251db9b051f6d6c1b622c1f1db38a867c27a25800125a4b01498ef536b47f5b  src/cli.nim
+7825d1e823d90507353d68e889c36de91daf8e1aa045929d1bc85ee3936c24a8  tests/test_lifecycle.nim
+949744f5630b5ea3eaf865fe69bb2471ae69e2e0d573f6025892d8a2fb9127a3  build.sh
+ba7af3ec380117c94c05e1fe10278c3fa8ff7b8377cf54910e9ffdb09b21e891  src/store.nim
+c63f0277f60a90f64f140b9e01271126302a1f3202e61f8e332a268cbaa0cb7d  config.nims
+e877f2f93146e5f8bd6c41c13c0dbe829fa71416f1dbd84dc1f6dd9b2eb35c69  src/http.nim
+== the qualified build ==
+== the identity of the executable ==
+cc8e053ef6c8391653cc60a0e75ddbe1c302da202a92baf19169c3edc7c22753  build/basaltctl
+120fcf383987407083af882850b5a43ba5b80a790528eef9cf467c83deb5083d  build/test_lifecycle
+build/basaltctl: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=77c648c0c4c66ca820389f7e0a91dd134a7d2ea5, for GNU/Linux 3.2.0, not stripped
+	linux-vdso.so.1 (0x00007fef113fa000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007fef11000000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007fef113fc000)
+== the focused fixture against the final source ==
+
+[Suite] the lifecycle of the Basalt engine
+  [OK] the incumbent's vocabulary is matched exactly
+  [OK] a failed GPU discovery is not an empty ledger
+  [OK] a successful asynchronous activation commits the operation
+  [OK] an interruption after the incumbent's shutdown is reconciled
+  [OK] an interruption during the loading of the engine restores the incumbent
+  [OK] a recovery while the engine is active releases the engine first
+  [OK] a failed GPU discovery keeps the restoration unresolved
+  [OK] an unresolved restoration forbids the next activation
+  [OK] a concurrent entry point is refused
+  [OK] an invalid incumbent status authorises nothing
+  [OK] a mismatched model pack halts the activation
+  [OK] the death of the controller after the incumbent's shutdown is recovered
+  [OK] the failure of the engine after a committed activation restores the incumbent
+  [OK] a persistence that cannot be established forbids the mutation of the incumbent
+  [OK] an unknown or unreadable recovery record blocks the activation
+  [OK] a configuration drift cannot change the target of the restoration
+  [OK] the restoration attempts remain bounded
+  [OK] a failed discovery does not authorise the release of the resource
+  [OK] the SSD-backed generation does not qualify as RAM residency
+  [OK] a RAM-backed generation qualifies
+  [OK] the generations of the engine's log are not combined
+  [OK] an absent start-up log establishes no residency
+  [OK] an empty or malformed recovery record blocks the activation
+  [OK] a contract whose digest does not match its content blocks the activation
+  [OK] an unreadable recovery record blocks the activation
+  [OK] an unexpected object at the record path blocks the activation
+  [OK] the reconciliation waits for the lock of the activation
+  [OK] a healthy incumbent that owns the GPU allocations is already restored
+  [OK] an allocation that does not belong to the incumbent is not a restoration
+  [OK] the validation reports the problems of the configuration
+fixture_rc=0
