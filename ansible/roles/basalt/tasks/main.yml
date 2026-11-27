@@ -158,15 +158,6 @@
     success_msg: "the compiled lifecycle controller is available"
   tags: [basalt, basalt_install, basalt_lifecycle]
 
-- name: Install the compiled lifecycle controller
-  ansible.builtin.copy:
-    src: "{{ basaltctl_binary_source }}"
-    dest: "{{ basaltctl_binary }}"
-    owner: "{{ basalt_user }}"
-    group: "{{ basalt_group }}"
-    mode: "0755"
-  tags: [basalt, basalt_install, basalt_lifecycle]
-
 # --- the identity of the controller (the deployment gate) ------------------
 #
 # The controller is the **only** authority of the lifecycle, and it may
@@ -211,6 +202,18 @@
       controller is the single authority of the lifecycle, and only the
       qualified artifact may interrupt the incumbent
     success_msg: "the distributed lifecycle controller is the qualified artifact"
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+# The installation happens **after** the gate: the executable that is
+# copied is the artifact that was measured, and a controller that is not
+# the qualified artifact never reaches the host.
+- name: Install the compiled lifecycle controller
+  ansible.builtin.copy:
+    src: "{{ basaltctl_binary_source }}"
+    dest: "{{ basaltctl_binary }}"
+    owner: "{{ basalt_user }}"
+    group: "{{ basalt_group }}"
+    mode: "0755"
   tags: [basalt, basalt_install, basalt_lifecycle]
 
 - name: Install the persistent service of the incumbent

@@ -26,6 +26,28 @@ const
   F_SETFL = 4
   O_NONBLOCK = 0o4000
   DefaultCaptureLimit = 1 shl 20
+  ## The **storage ceiling** of a capture file: the number of bytes that
+  ## the capture of one command may occupy on the disk at any moment.
+  ##
+  ## The ceiling is enforced by the **kernel**, with the limit of the
+  ## file size of the process that writes the capture: the write that
+  ## would exceed it fails, and the file never exceeds it. The ceiling
+  ## is therefore independent of the throughput of the producer and of
+  ## the latency of the controller: a program that writes at any speed
+  ## cannot make the capture file grow beyond it.
+  ##
+  ## The ceiling is **larger** than the capture limit, because the
+  ## capture limit bounds the bytes that the controller **keeps** and the
+  ## ceiling bounds the bytes that the capture file **occupies** between
+  ## two cuts.
+  CaptureStorageCeiling* = 1 shl 30
+  # The limit of the file size of a process: RLIMIT_FSIZE.
+  RLIMIT_FSIZE = 1
+  # The signal that the kernel sends when the file size limit is
+  # reached. It is **ignored** in the child: the write fails with an
+  # error and the program continues, and the capture is not a signal
+  # that kills the program that it captures.
+  SIGXFSZ = 25
   # The size of **one** read of a capture. A capture is read in bounded
   # pieces and never whole: the file belongs to a program that nobody
   # controls, and its size is not known.
@@ -56,6 +78,24 @@ type
     truncated*: bool         ## the capture limit was reached and output was dropped
     capturedBytes*: int      ## the bytes that were captured, before the limit
     outputBytes*: int        ## the bytes that the command wrote in total
+    ## The **cumulative** number of bytes that the command wrote. The
+    ## high water mark of the capture file is not the production of the
+    ## command: the file is cut back to the limit, and the bytes that
+    ## the cut discards are bytes that the command really wrote. The
+    ## production is counted as the bytes that the capture observed,
+    ## plus the bytes that the cuts discarded.
+    producedBytes*: int
+    ## The **peak** size of the capture file, in bytes, as it was
+    ## observed. It is the size that the capture occupied at its
+    ## largest, and it is the measurement of the storage that the
+    ## capture needed.
+    peakBytes*: int
+    ## The **configured** storage ceiling of this capture, in bytes. It is
+    ## the ceiling that the kernel enforced on the writer of the capture,
+    ## and the witness compares the peak of the capture with it.
+    ceilingBytes*: int
+    ## The reason the capture could not be bounded, when it could not.
+    boundError*: string
 
 proc newCounter(): Counter =
   new(result)
@@ -127,7 +167,7 @@ proc captureFileSize*(path: string): int64 =
   except OSError:
     0'i64
 
-proc truncateCapture(path: string, size: int64) =
+proc truncateCapture(path: string, size: int64): bool =
   ## Cut a capture file down to a size.
   ##
   ## The capture limit is a limit of the **file** as well: a program that
@@ -135,14 +175,19 @@ proc truncateCapture(path: string, size: int64) =
   ## while the command runs. The file is cut back to the limit, and the
   ## bytes beyond the limit are dropped: they are the output that the
   ## limit discards.
+  ##
+  ## The cut is **checked**: a failure of the cut is not a cut, and the
+  ## predecessor discarded the status of the cut, so that a capture file
+  ## that could not be cut grew without any bound while the command ran.
+  ## A failed cut is reported to the caller.
   if size < 0:
-    return
+    return false
   var handle: File
   if not open(handle, path, fmReadWrite):
-    return
+    return false
   defer: handle.close()
   let fd = getFileHandle(handle)
-  discard posix.ftruncate(fd, int64(size))
+  posix.ftruncate(fd, int64(size)) == 0
 
 proc readCapture(path: string, offset: int, room: int): (string, int) =
   ## Read the part of a capture that has not been read yet.
@@ -202,7 +247,8 @@ proc exitStatusOf(status: cint): (bool, int, int) =
   (false, 0, int((status shr 8) and 0xff))
 
 proc execCapture*(argv: seq[string], timeoutMs: int,
-                  captureLimit: int = DefaultCaptureLimit): CommandResult =
+                  captureLimit: int = DefaultCaptureLimit,
+                  storageCeiling: int = CaptureStorageCeiling): CommandResult =
   ## Run a command, capture its output, and stop it at the deadline.
   ##
   ## The capture is made through a **file**, and never through a pipe:
@@ -221,6 +267,9 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
   if argv.len == 0:
     return CommandResult(rc: -1, spawnFailed: true, stderr: "empty command")
   let limit = if captureLimit > 0: captureLimit else: DefaultCaptureLimit
+  # The **configured** storage ceiling of this capture. A ceiling that is
+  # not positive is the constant: the capture is never unbounded.
+  let ceiling = if storageCeiling > 0: storageCeiling else: CaptureStorageCeiling
   let outPath = temporaryCapturePath()
   let errPath = temporaryCapturePath()
   if outPath.len == 0 or errPath.len == 0:
@@ -257,6 +306,24 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
     if errFd >= 0:
       discard posix.dup2(errFd, 2)
       discard posix.close(errFd)
+    # The **storage ceiling** of the capture is enforced by the kernel,
+    # with the limit of the file size of this process: the write that
+    # would take the capture beyond the ceiling fails, and the capture
+    # file never exceeds it. The ceiling is therefore independent of the
+    # throughput of the producer and of the latency of the controller.
+    #
+    # The signal of the limit is **ignored**: the write fails with an
+    # error and the program continues. A capture is not a signal that
+    # kills the program that it captures.
+    posix.signal(cint(SIGXFSZ), posix.SIG_IGN)
+    # The **configured** ceiling of this capture, and not a constant: the
+    # witness of the capture bound measures the ceiling that the caller
+    # asked for, and the limit of the file size of the child is that
+    # ceiling exactly.
+    var fileLimit = posix.RLimit()
+    fileLimit.rlim_cur = int64(ceiling)
+    fileLimit.rlim_max = int64(ceiling)
+    discard posix.setrlimit(RLIMIT_FSIZE, fileLimit)
     let arguments = allocCStringArray(argv)
     discard posix.execvp(arguments[0], arguments)
     quit(127)
@@ -274,6 +341,15 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
   # that the command really wrote, before the limit cut the files back.
   var outHigh = 0'i64
   var errHigh = 0'i64
+  # The **cumulative** production of the command: the bytes that the
+  # capture observed, plus the bytes that the cuts discarded. The high
+  # water mark of the file is not the production: the file is cut back
+  # to the limit, and the production of a fast producer is far larger
+  # than the peak of the file.
+  var outProduced = 0
+  var errProduced = 0
+  # The reason the capture could not be bounded, when it could not.
+  var boundError = ""
   # The status of the child, and the fact that it has been reaped.
   var status: cint = 0
   var reaped = false
@@ -307,12 +383,19 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
     if outSize > outHigh:
       outHigh = outSize
     if outSize > int64(limit):
-      truncateCapture(outPath, int64(limit))
+      # The bytes that the cut discards are bytes that the command
+      # really wrote: they are counted as **produced**.
+      outProduced += int(outSize - int64(limit))
+      if not truncateCapture(outPath, int64(limit)):
+        boundError = "the capture file of the standard output could not be cut back to the limit"
     let errSize = captureFileSize(errPath)
     if errSize > errHigh:
       errHigh = errSize
     if errSize > int64(limit):
-      truncateCapture(errPath, int64(limit))
+      errProduced += int(errSize - int64(limit))
+      if not truncateCapture(errPath, int64(limit)):
+        if boundError.len == 0:
+          boundError = "the capture file of the standard error could not be cut back to the limit"
     # The **only** wait that reaps the child.
     #
     # The wait is asked for with ``WNOHANG``: it returns the child only
@@ -356,7 +439,14 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
     # the cut happens at the next iteration. The pause is therefore
     # short: the capture file never exceeds the limit by more than the
     # production of one pause, whatever the writer produces.
-    sleepMilliseconds(2)
+    #
+    # The window is **closed** when the capture is already over the
+    # limit: the loop does not pause at all then, and the cut happens
+    # at once. The peak of the capture file is then the limit and the
+    # production of **one** write of the producer, and it does not
+    # depend on the throughput of the producer.
+    if outSize <= int64(limit) and errSize <= int64(limit):
+      sleepMilliseconds(2)
 
   if not reaped and timedOut:
     # The command is killed at the deadline, and it is reaped **once**.
@@ -390,6 +480,20 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
   # zero, and it is never a guess.
   let outBytes = max(outHigh, captureFileSize(outPath))
   let errBytes = max(errHigh, captureFileSize(errPath))
+  # The **peak** of the capture: the largest size that the capture file
+  # occupied while the command ran. It is the measurement of the
+  # storage that the capture needed, and it is the number that the
+  # storage ceiling is compared with.
+  let outPeak = max(outHigh, captureFileSize(outPath))
+  let errPeak = max(errHigh, captureFileSize(errPath))
+  # The capture files are **emptied before they are removed**: a
+  # descendant of the command may still hold the descriptor of the
+  # capture, and a removed file that is still open keeps its blocks
+  # allocated until the last holder closes it. The storage of the
+  # capture is therefore released at once, and the witness of the
+  # descriptors can establish that the retained capture is empty.
+  discard truncateCapture(outPath, 0)
+  discard truncateCapture(errPath, 0)
   discard posix.unlink(outPath.cstring)
   discard posix.unlink(errPath.cstring)
 
@@ -406,7 +510,12 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
                          signalled: signalled, signal: signalNumber, waitError: waitError,
                          truncated: outText.len >= limit or errText.len >= limit,
                          capturedBytes: outText.len + errText.len,
-                         outputBytes: int(outBytes) + int(errBytes))
+                         outputBytes: int(outBytes) + int(errBytes),
+                         producedBytes: outProduced + errProduced +
+                                        outText.len + errText.len,
+                         peakBytes: int(outPeak) + int(errPeak),
+                         ceilingBytes: ceiling,
+                         boundError: boundError)
 
 
 proc execDetached*(argv: seq[string], timeoutMs: int): CommandResult =

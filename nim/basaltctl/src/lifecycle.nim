@@ -40,9 +40,13 @@ proc newLifecycle*(config: Config, backend: Backend): Lifecycle =
   result.backend = backend
   result.store = newStore(config.stateDir)
 
-proc contractOf*(config: Config): RecoveryContract =
+proc contractOf*(config: Config, unitConfigDigest: string = ""): RecoveryContract =
   ## The incumbent's recovery contract: the exact commands that stop and
   ## restore the incumbent, with its complete effective configuration.
+  ##
+  ## The **effective configuration** of the persistent service is part of
+  ## the contract when it is known: the restoration may only execute the
+  ## unit whose effective configuration still carries that digest.
   result.profile = config.incumbentProfile
   result.status = @[config.incumbentPython, config.incumbentControl, "runtime",
                     "status", "--profile", config.incumbentProfile]
@@ -55,6 +59,7 @@ proc contractOf*(config: Config): RecoveryContract =
   # the restoration starts that unit, and the unit is what owns the
   # incumbent's processes.
   result.unit = config.incumbentUnit
+  result.unitConfigDigest = unitConfigDigest
   result.identity = contractIdentity(result)
 
 proc deploymentGate*(lifecycle: Lifecycle): (bool, string, JsonNode) =
@@ -190,6 +195,15 @@ proc releaseConfirmed(lifecycle: Lifecycle, engine: bool): tuple[ok: bool, messa
   (true, "")
 
 
+proc effectiveUnitConfigDigest(lifecycle: Lifecycle): string =
+  ## The digest of the **effective execution configuration** of the
+  ## persistent service of the incumbent, or an empty string when it
+  ## could not be established.
+  let effective = lifecycle.backend.incumbentUnitConfig(lifecycle.config.incumbentUnit)
+  if not effective.known:
+    return ""
+  effective.digest
+
 proc validate*(lifecycle: Lifecycle): JsonNode =
   ## The configuration and the installed artifact are validated before
   ## anything is started. Nothing here mutates the host.
@@ -225,7 +239,7 @@ proc validate*(lifecycle: Lifecycle): JsonNode =
     problems.add "the command budget is not positive"
   if config.lockWaitS <= 0:
     problems.add "the wait for the lifecycle lock is not positive"
-  if not contractComplete(contractOf(config)):
+  if not contractComplete(contractOf(config, effectiveUnitConfigDigest(lifecycle))):
     problems.add "the recovery contract is incomplete"
   let artifact = lifecycle.backend.artifactState()
   if not artifact.verified:
@@ -316,9 +330,10 @@ proc incumbentEstablished(lifecycle: Lifecycle,
   let unitState = lifecycle.backend.incumbentUnitState(contract.unit)
   if unitState != engActive:
     return (false, "the persistent service of the incumbent is not active")
-  let (owned, why) = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
-  if not owned:
-    return (false, "the incumbent is not owned by its own persistent service: " & why)
+  let ownership = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
+  if ownership.ownership != ovOwned:
+    return (false, "the incumbent is not owned by its own persistent service: " &
+            ownership.detail)
   (true, "")
 
 type
@@ -385,10 +400,10 @@ proc restorationDecision(lifecycle: Lifecycle,
     let unitState = lifecycle.backend.incumbentUnitState(contract.unit)
     if unitState != engActive:
       return (rdForbidden, "the persistent service of the incumbent is not active")
-    let (owned, why) = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
-    if not owned:
+    let ownership = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
+    if ownership.ownership != ovOwned:
       return (rdForbidden,
-              "the incumbent is not owned by its own persistent service: " & why)
+              "the incumbent is not owned by its own persistent service: " & ownership.detail)
     return (rdAlreadyRestored, "")
   if status == incStopped:
     if pids.pids.len > 0:
@@ -468,18 +483,37 @@ proc performRestore*(lifecycle: Lifecycle, reason: string): (bool, string) =
       # record reaches RESTORED only when the incumbent is running, when
       # its processes belong to its own unit, and when the record itself
       # is durable.
-      let error = lifecycle.backend.incumbentUnitStart(record.contract.unit)
-      if error.len == 0:
-        while monotonicSeconds() < deadline:
-          let ready = incumbentEstablished(lifecycle, record.contract)
-          if ready.ok:
-            record.phase = rpRestored
-            lifecycle.persist(record)
-            return (true, "")
-          sleepMilliseconds(config.pollS * 1000)
-        lastError = "the incumbent did not become ready within the restore budget"
+      #
+      # The **execution authority** is established **before** the
+      # command is executed: the effective configuration of the unit must
+      # still carry the digest that the verified contract persisted. A
+      # unit whose effective configuration drifted is not executed, and
+      # the obligation stays unresolved: the digest of the record alone
+      # does not authorise the execution of a target.
+      if record.contract.unitConfigDigest.len == 0:
+        lastError = "the recovery contract carries no effective configuration of the " &
+                    "persistent service, and the execution of the unit is not authorised"
       else:
-        lastError = error
+        let effective = lifecycle.backend.incumbentUnitConfig(record.contract.unit)
+        if not effective.known:
+          lastError = "the effective configuration of the persistent service could not be " &
+                      "established: " & effective.digest
+        elif effective.digest != record.contract.unitConfigDigest:
+          lastError = "the effective configuration of the persistent service " &
+                      record.contract.unit & " drifted, and the unit is not executed"
+        else:
+          let error = lifecycle.backend.incumbentUnitStart(record.contract.unit)
+          if error.len == 0:
+            while monotonicSeconds() < deadline:
+              let ready = incumbentEstablished(lifecycle, record.contract)
+              if ready.ok:
+                record.phase = rpRestored
+                lifecycle.persist(record)
+                return (true, "")
+              sleepMilliseconds(config.pollS * 1000)
+            lastError = "the incumbent did not become ready within the restore budget"
+          else:
+            lastError = error
 
     record.lastError = lastError
     lifecycle.persist(record)
@@ -573,6 +607,17 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
                             createdAt: wallClockSeconds(), updatedAt: wallClockSeconds(),
                             attempts: 0, reason: "the activation " & identity,
                             lastError: "")
+    # The contract binds the **effective execution configuration** of the
+    # persistent service of the incumbent: the digest of the configuration
+    # that the service manager really executes. The restoration may only
+    # start that unit while the effective configuration still carries this
+    # digest, and the contract's own identity covers it.
+    let effective = lifecycle.backend.incumbentUnitConfig(record.contract.unit)
+    if not effective.known:
+      fail("the effective configuration of the persistent service of the incumbent could not " &
+           "be established: " & effective.digest, ExitIncumbentUnknown)
+    record.contract.unitConfigDigest = effective.digest
+    record.contract.identity = contractIdentity(record.contract)
     # The obligation is persisted **before** the incumbent is interrupted,
     # and a persistence that cannot be established ends the operation
     # before anything on the host is mutated.
@@ -586,49 +631,50 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
         # The **adoption**: the incumbent must belong to its **own**
         # persistent service before it is interrupted. The restoration
         # restores it under that unit, and the unit is the ownership
-        # that survives the end of the controller's unit. An incumbent
-        # that runs outside its own unit is moved into it: the
-        # incumbent's own control program stops it, the unit starts it,
-        # and the ownership is established before the interruption.
+        # that survives the end of the controller's unit.
+        #
+        # The three ownership answers are kept apart. An **unknown**
+        # ownership authorises **no** mutation at all: the predecessor
+        # collapsed "the ownership could not be established" into "the
+        # incumbent is not owned by its own unit", and the adoption then
+        # interrupted an incumbent whose ownership nobody had
+        # established. A **positively external** ownership is an
+        # established fact -- the incumbent runs outside its own unit --
+        # and it is interrupted through the **persisted** command of the
+        # contract. The **owned** incumbent is interrupted through its
+        # own unit.
         let observed = lifecycle.backend.incumbentPidsCommand(record.contract.processMatch)
         var pids: seq[int] = @[]
         if observed.known:
           pids = observed.pids
-        let (owned, why) = lifecycle.backend.incumbentUnitOwns(record.contract.unit, pids)
-        if not owned:
+        let ownership = lifecycle.backend.incumbentUnitOwns(record.contract.unit, pids)
+        if ownership.ownership == ovUnknown:
+          fail("the ownership of the incumbent could not be established: " & ownership.detail,
+               ExitIncumbentUnknown)
+        if ownership.ownership == ovExternal:
+          # The incumbent runs outside its own unit, and that is
+          # established. It is stopped through the **persisted** command
+          # of the contract -- the verified command, and not the
+          # configuration of the moment -- and the independent
+          # persistent service of the incumbent is what restores it
+          # later.
+          #
+          # The predecessor stopped the incumbent, started the unit to
+          # establish the ownership, and stopped the unit again: three
+          # mutations where one is enough, and the middle one left the
+          # incumbent running under the very unit that was then stopped.
           let adoptStop = lifecycle.backend.incumbentStopCommand(record.contract.stop)
           if adoptStop.len > 0:
-            fail("the incumbent could not be adopted into its own persistent service: " &
-                 adoptStop, ExitIncumbentUnknown)
-          let adoptDeadline = monotonicSeconds() + float(config.stopTimeoutS)
-          var adopted = releaseConfirmed(lifecycle, false)
-          while not adopted.ok and monotonicSeconds() < adoptDeadline:
-            sleepMilliseconds(1000)
-            adopted = releaseConfirmed(lifecycle, false)
-          if not adopted.ok:
-            fail("the incumbent was not released for the adoption: " & adopted.message,
+            fail("the incumbent could not be interrupted: " & adoptStop,
                  ExitIncumbentUnknown)
-          let adoptStart = lifecycle.backend.incumbentUnitStart(record.contract.unit)
-          if adoptStart.len > 0:
-            fail("the incumbent could not be adopted into its own persistent service: " &
-                 adoptStart, ExitIncumbentUnknown)
-          var established = false
-          while monotonicSeconds() < adoptDeadline:
-            let ready = incumbentEstablished(lifecycle, record.contract)
-            if ready.ok:
-              established = true
-              break
-            sleepMilliseconds(config.pollS * 1000)
-          if not established:
-            fail("the incumbent is not owned by its own persistent service: " & why,
-                 ExitIncumbentUnknown)
-        # The incumbent is stopped through **its own unit**, so that the
-        # unit is inactive again and the restoration can start it. A
-        # stop of the engine alone would leave the unit active, and the
-        # restoration would then start nothing.
-        let stopError = lifecycle.backend.incumbentUnitStop(record.contract.unit)
-        if stopError.len > 0:
-          fail(stopError, ExitIncumbentUnknown)
+        else:
+          # The incumbent is stopped through **its own unit**, so that
+          # the unit is inactive again and the restoration can start it.
+          # A stop of the engine alone would leave the unit active, and
+          # the restoration would then start nothing.
+          let stopError = lifecycle.backend.incumbentUnitStop(record.contract.unit)
+          if stopError.len > 0:
+            fail(stopError, ExitIncumbentUnknown)
       let stopDeadline = monotonicSeconds() + float(config.stopTimeoutS)
       var released = releaseConfirmed(lifecycle, false)
       while not released.ok and monotonicSeconds() < stopDeadline:

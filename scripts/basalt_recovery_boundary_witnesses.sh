@@ -12,16 +12,18 @@
 #   W1  a failed activation after the shutdown of the incumbent restores
 #       the incumbent under **its own** persistent unit;
 #   W2  the activation's unit terminates and the restored incumbent
-#       remains operational;
+#       remains operational, and the observation is bound to the
+#       identity of the operation, of the invocation and of the process;
 #   W3  the termination of the reconciliation does not destroy the
 #       restored incumbent;
 #   W4  an unknown resource ownership prevents the start of the incumbent;
 #   W5  the adoption of an unmanaged incumbent cannot interrupt it before
-#       a valid durable recovery obligation exists;
-#   W6  the drift of the installed unit cannot override the verified
-#       persisted restoration target;
-#   W7  a controller whose identity differs from the qualified artifact
-#       cannot mutate the incumbent.
+#       a valid durable recovery obligation exists, and the persistence
+#       failure is established positively;
+#   W6  the drift of the **effective** configuration of the persistent
+#       service cannot authorise the execution of an unauthorised target;
+#   W7  an unqualified controller that runs while the configuration names
+#       the qualified artifact cannot mutate the incumbent.
 #
 # Usage: bash scripts/basalt_recovery_boundary_witnesses.sh
 set -u
@@ -37,6 +39,11 @@ RECONCILE_UNIT=basalt-qual-reconcile.service
 CONTROL=$ROOT/incumbent-control.sh
 LEDGER=/usr/local/bin/nvidia-smi
 RECEIPTS=$ROOT/boundary-receipts.txt
+CONTROL_LOG=/var/log/basalt-qual/control.log
+ACTIVATE_LOG=/var/log/basalt-qual/activate.log
+RECONCILE_LOG=/var/log/basalt-qual/reconcile.log
+UNAUTHORIZED=$ROOT/unauthorized-exec.marker
+UNAUTHORIZED_STOP=$ROOT/unauthorized-stop.marker
 
 failures=0
 receipt() { echo "$1: $2 ${3:-}" | tee -a "$RECEIPTS"; }
@@ -61,6 +68,14 @@ prepare() {
 # The disposable control program of the incumbent. It reports that the
 # incumbent is running, it starts a long-lived process whose command line
 # carries the pattern that the controller discovers, and it stops it.
+#
+# Every invocation is **logged**. The log is the evidence of the
+# mutations of the incumbent: a witness that claims that the incumbent
+# was not stopped or not started must show it, and a record phase alone
+# says nothing about the mutations that preceded it.
+LOG=/var/log/basalt-qual/control.log
+mkdir -p /var/log/basalt-qual
+printf '%s %s\n' "$(date +%s)" "${2:-none}" >> "$LOG"
 case "${2:-}" in
   status)
     # The program reports the **real** state of the incumbent: a program
@@ -151,6 +166,72 @@ incumbent_pid() { pgrep -f 'strata --serve' | head -1; }
 incumbent_group() { systemctl show "$INCUMBENT_UNIT" -p ControlGroup --value; }
 process_group() { cat /proc/$1/cgroup | sed -n 's/^0:://p'; }
 record_phase() { python3 -c "import json,sys;print(json.load(open('$STATE/recovery.json'))['phase'])" 2>/dev/null; }
+record_field() {
+  # One field of the durable recovery record. The record is the evidence
+  # of the obligation, and the fields of it are read from the file itself.
+  python3 -c "import json,sys;print(json.load(open('$STATE/recovery.json')).get('$1',''))" 2>/dev/null
+}
+effective_unit_digest() {
+  # The digest of the **effective** execution configuration of a unit: the
+  # very same observation that the controller makes. The witness computes
+  # it independently, so that the drift that the witness claims is a real
+  # drift of the effective configuration.
+  systemctl show "$1" -p ExecStart -p ExecStop -p FragmentPath -p DropInPaths 2>/dev/null \
+    | sha256sum | cut -d' ' -f1
+}
+control_mark() {
+  # The current length of the log of the incumbent's control program. It
+  # is the boundary of the observations that follow it.
+  local n
+  n=$(wc -l < "$CONTROL_LOG" 2>/dev/null | tr -d ' ')
+  [ -z "$n" ] && n=0
+  echo "$n"
+}
+control_since() {
+  # The invocations of the incumbent's control program after a mark.
+  local mark=$1 n
+  n=$(wc -l < "$CONTROL_LOG" 2>/dev/null | tr -d ' ')
+  [ -z "$n" ] && n=0
+  if [ "$n" -le "$mark" ]; then
+    return 0
+  fi
+  tail -n +$(( mark + 1 )) "$CONTROL_LOG"
+}
+wait_unit_terminated() {
+  # The wait of the **termination** of a unit. A witness that observes
+  # the state of the incumbent while its own operation is still running
+  # observes a race and not a lifecycle.
+  local unit=$1 budget=$2 deadline state
+  deadline=$(( $(date +%s) + budget ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    state=$(systemctl show "$unit" -p ActiveState --value 2>/dev/null)
+    case "$state" in
+      inactive|failed) return 0 ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
+unit_invocation() { systemctl show "$1" -p InvocationID --value 2>/dev/null; }
+unit_main_status() { systemctl show "$1" -p ExecMainStatus --value 2>/dev/null; }
+log_contains() {
+  # A phrase in the log of a unit. It is the evidence that a **specific**
+  # failure happened, and not merely the absence of a success.
+  local file=$1 phrase=$2
+  [ -f "$file" ] && grep -q -- "$phrase" "$file"
+}
+log_mark() {
+  # The size of a log, so that a witness reads only the lines that its
+  # own operation wrote.
+  local file=$1 n
+  n=$(wc -c < "$file" 2>/dev/null | tr -d ' ')
+  [ -z "$n" ] && n=0
+  echo "$n"
+}
+log_since() {
+  local file=$1 mark=$2
+  tail -c +$(( mark + 1 )) "$file" 2>/dev/null
+}
 
 prepare
 : > "$RECEIPTS"
@@ -162,6 +243,10 @@ write_config "$DIGEST"
 # The card's ledger is **unknown**: the discovery fails. The restoration
 # must not start the incumbent, because it cannot establish that the card
 # is free.
+#
+# The witness does not classify a record phase as the evidence: the
+# evidence is the **log of the incumbent's own control program**. The
+# start of the incumbent must never have been invoked.
 systemctl stop "$INCUMBENT_UNIT" >/dev/null 2>&1
 pkill -f 'strata --serve' >/dev/null 2>&1
 cat > /usr/local/bin/nvidia-smi <<'UNKNOWN_EOF'
@@ -169,13 +254,18 @@ cat > /usr/local/bin/nvidia-smi <<'UNKNOWN_EOF'
 exit 1
 UNKNOWN_EOF
 chmod +x /usr/local/bin/nvidia-smi
+MARK=$(control_mark)
 systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
-sleep 5
+wait_unit_terminated "$ACTIVATE_UNIT" 120
+sleep 2
 PHASE=$(record_phase)
-if [ "$PHASE" = "RESTORED" ]; then
-  fail W4 "the incumbent was started while the ownership of the card was unknown"
+INVOCATIONS=$(control_since "$MARK")
+if echo "$INVOCATIONS" | grep -q ' start$'; then
+  fail W4 "the start of the incumbent was invoked while the ownership of the card was unknown"
+elif [ "$PHASE" = "RESTORED" ]; then
+  fail W4 "the record is RESTORED although the ownership of the card was unknown"
 else
-  pass W4 "the record is $PHASE and the incumbent was not started"
+  pass W4 "the record is $PHASE and the start of the incumbent was never invoked"
 fi
 rm -f /usr/local/bin/nvidia-smi
 cat > /usr/local/bin/nvidia-smi <<'LEDGER_EOF'
@@ -206,92 +296,227 @@ rm -rf "$STATE"; mkdir -p "$STATE"
 write_config "$DIGEST"
 systemctl stop "$INCUMBENT_UNIT" >/dev/null 2>&1
 pkill -f 'strata --serve' >/dev/null 2>&1
+systemctl reset-failed "$ENGINE_UNIT" >/dev/null 2>&1
 systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
-sleep 8
-PHASE=$(record_phase)
-if [ "$PHASE" = "RESTORED" ]; then
-  pass W1 "the failed activation restored the incumbent and the record is RESTORED"
-else
-  fail W1 "the record is $PHASE after the failed activation"
+# The activation's unit is **over** before anything is observed: a
+# witness that observes the incumbent while the activation is still
+# running observes a race and not a lifecycle.
+TERMINATED=no
+if wait_unit_terminated "$ACTIVATE_UNIT" 300; then
+  TERMINATED=yes
 fi
-# The activation's unit is over, and the incumbent is alive under its own
-# unit.
+# The failure of the activation starts the **reconciliation**, and the
+# reconciliation restores the incumbent as well. The observation is made
+# after the restoration is over too: an observation that is made while a
+# restoration is running observes a race and not a lifecycle.
+RESTORED=no
+DEADLINE=$(( $(date +%s) + 300 ))
+while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+  if [ "$(record_phase)" = "RESTORED" ] && [ "$(systemctl is-active "$INCUMBENT_UNIT")" = "active" ]; then
+    RESTORED=yes
+    break
+  fi
+  sleep 2
+done
+# The settle: the reconciliation that the failure of the activation
+# started must be over before the incumbent is observed.
+if wait_unit_terminated "$RECONCILE_UNIT" 300; then
+  RECONCILED=yes
+else
+  RECONCILED=no
+fi
+sleep 3
+ACTIVATION_STATUS=$(unit_main_status "$ACTIVATE_UNIT")
+ACTIVATION_INVOCATION=$(unit_invocation "$ACTIVATE_UNIT")
+PHASE=$(record_phase)
+OPERATION=$(record_field operation_id)
+if [ "$PHASE" = "RESTORED" ] && [ -n "$OPERATION" ] && [ "$ACTIVATION_STATUS" != "0" ]; then
+  pass W1 "the failed activation (status $ACTIVATION_STATUS) restored the incumbent and the record is RESTORED for the operation $OPERATION"
+else
+  fail W1 "the record is $PHASE after the failed activation (status=$ACTIVATION_STATUS operation=$OPERATION)"
+fi
+# The observation is bound to the **completed** operation: the operation
+# identity of the durable record, the invocation of the activation's
+# unit, the identity of the process of the incumbent and the control
+# group that owns it.
 PID=$(incumbent_pid)
 GROUP=$(incumbent_group)
 PGROUP=$(process_group "$PID")
 ACTIVE=$(systemctl is-active "$INCUMBENT_UNIT")
-if [ -n "$PID" ] && [ "$ACTIVE" = "active" ] && [ "$GROUP" = "$PGROUP" ] && [ -n "$GROUP" ]; then
-  pass W2 "the incumbent (pid $PID) is alive in the control group $PGROUP of $INCUMBENT_UNIT"
+ALIVE=no
+[ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && ALIVE=yes
+if [ "$TERMINATED" = "yes" ] && [ "$RESTORED" = "yes" ] && [ "$RECONCILED" = "yes" ] \
+   && [ "$ALIVE" = "yes" ] && [ "$ACTIVE" = "active" ] \
+   && [ "$GROUP" = "$PGROUP" ] && [ -n "$GROUP" ] && [ -n "$OPERATION" ] && [ -n "$ACTIVATION_INVOCATION" ]; then
+  pass W2 "the operation $OPERATION (invocation $ACTIVATION_INVOCATION) is over and the incumbent (pid $PID) is alive in the control group $PGROUP of $INCUMBENT_UNIT"
 else
-  fail W2 "the incumbent is not alive in the control group of its own unit (pid=$PID group=$PGROUP unit=$GROUP active=$ACTIVE)"
+  fail W2 "the restored incumbent is not bound to the completed operation (terminated=$TERMINATED restored=$RESTORED reconciled=$RECONCILED alive=$ALIVE pid=$PID group=$PGROUP unit=$GROUP active=$ACTIVE operation=$OPERATION invocation=$ACTIVATION_INVOCATION)"
 fi
 
-# --- W6: the drift of the installed unit ------------------------------------
-# The persisted record names the unit of the restoration. The installed
-# configuration is changed to another unit, and the restoration must
-# still start the **persisted** target.
-write_config "$DIGEST" "basalt-qual-drifted.service"
-cat > /run/systemd/system/basalt-qual-drifted.service <<'DRIFTED_EOF'
-[Unit]
-Description=the drifted unit of the installed configuration
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/bin/true
-DRIFTED_EOF
+# --- W6: the persisted restoration authority --------------------------------
+# A **fresh** recovery obligation is established first: the activation
+# fails, the obligation is persisted with the effective configuration of
+# the persistent service, and the obligation stays unresolved.
+#
+# The **effective** execution configuration of the incumbent's own unit
+# is then changed to an unauthorised target, and the service manager is
+# reloaded so that the drift is real. The controller must never execute
+# the unauthorised target: it either restores the verified target or
+# refuses the execution while the obligation stays unresolved.
+rm -rf "$STATE"; mkdir -p "$STATE"
+write_config "$DIGEST"
+systemctl reset-failed "$ENGINE_UNIT" >/dev/null 2>&1
+systemctl start "$INCUMBENT_UNIT" >/dev/null 2>&1
+sleep 2
+# The discovery of the card fails, so that the restoration cannot start
+# the incumbent and the obligation stays **unresolved**.
+cat > "$LEDGER" <<'UNKNOWN_EOF'
+#!/bin/sh
+exit 1
+UNKNOWN_EOF
+chmod +x "$LEDGER"
+systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
+wait_unit_terminated "$ACTIVATE_UNIT" 300
+sleep 2
+PHASE=$(record_phase)
+OPERATION=$(record_field operation_id)
+BOUND=$(record_field unit_config_digest)
+# The drift of the **effective** configuration of the incumbent's unit.
+# The unauthorised target leaves a marker behind, and the marker is the
+# evidence that it was executed.
+cp /run/systemd/system/$INCUMBENT_UNIT "$ROOT/incumbent-unit.orig"
+sed -i "s|^ExecStart=.*|ExecStart=/bin/sh -c 'touch $UNAUTHORIZED'|" \
+  /run/systemd/system/$INCUMBENT_UNIT
+sed -i "s|^ExecStop=.*|ExecStop=/bin/sh -c 'touch $UNAUTHORIZED_STOP'|" \
+  /run/systemd/system/$INCUMBENT_UNIT
 systemctl daemon-reload
-systemctl stop "$INCUMBENT_UNIT" >/dev/null 2>&1
-pkill -f 'strata --serve' >/dev/null 2>&1
+rm -f "$UNAUTHORIZED" "$UNAUTHORIZED_STOP"
+DRIFTED_DIGEST=$(effective_unit_digest "$INCUMBENT_UNIT")
+MARK=$(control_mark)
 systemctl start "$RECONCILE_UNIT" >/dev/null 2>&1
-sleep 6
-PID=$(incumbent_pid)
-GROUP=$(incumbent_group)
-ACTIVE=$(systemctl is-active "$INCUMBENT_UNIT")
-if [ -n "$PID" ] && [ "$ACTIVE" = "active" ] && [ -n "$GROUP" ]; then
-  pass W6 "the drift of the installed unit did not override the persisted target ($INCUMBENT_UNIT)"
+wait_unit_terminated "$RECONCILE_UNIT" 300
+sleep 2
+AFTER_PHASE=$(record_phase)
+AFTER_ERROR=$(record_field last_error)
+INVOCATIONS=$(control_since "$MARK")
+if [ -f "$UNAUTHORIZED" ] || [ -f "$UNAUTHORIZED_STOP" ]; then
+  fail W6 "the unauthorised target of the drifted configuration was executed"
+elif [ -n "$BOUND" ] && [ "$DRIFTED_DIGEST" != "$BOUND" ] && [ "$AFTER_PHASE" != "RESTORED" ] \
+     && echo "$AFTER_ERROR" | grep -q 'drift'; then
+  pass W6 "the effective configuration drifted (bound $BOUND, effective $DRIFTED_DIGEST), the unauthorised target was not executed and the obligation $OPERATION stays $AFTER_PHASE"
 else
-  fail W6 "the restoration followed the drifted unit (pid=$PID active=$ACTIVE)"
+  fail W6 "the drift was not refused (bound=$BOUND effective=$DRIFTED_DIGEST phase=$AFTER_PHASE error=$AFTER_ERROR marker=$( [ -f "$UNAUTHORIZED" ] && echo present || echo absent ))"
 fi
-rm -f /run/systemd/system/basalt-qual-drifted.service
+# The unit of the incumbent is restored, and the ledger of the card is
+# restored as well.
+cp "$ROOT/incumbent-unit.orig" /run/systemd/system/$INCUMBENT_UNIT
 systemctl daemon-reload
+cat > "$LEDGER" <<'LEDGER_EOF'
+#!/bin/sh
+# The disposable discovery of the card: no process holds it.
+exit 0
+LEDGER_EOF
+chmod +x "$LEDGER"
 write_config "$DIGEST"
 
 # --- W5: the adoption cannot interrupt the incumbent before the obligation --
 # The incumbent runs **outside** its unit. The activation cannot persist
 # its recovery obligation, and it must not interrupt the incumbent.
+#
+# The fault is injected at the **durable record boundary**: the path of
+# the temporary file of the durable write is occupied by a directory, and
+# the write of the record fails with the error of the kernel. The fault
+# is deterministic and it is not a permission: the permission of a
+# directory does not restrain the root that runs the controller.
+rm -rf "$STATE"; mkdir -p "$STATE"
+rm -f "$STATE"/recovery.json*
+mkdir -p "$STATE/recovery.json.partial"
 pkill -f 'strata --serve' >/dev/null 2>&1
 setsid bash -c 'exec -a "strata --serve" sleep 100000' >/dev/null 2>&1 &
 sleep 1
 BEFORE=$(incumbent_pid)
-rm -rf /opt/basalt/unwritable
-mkdir -p /opt/basalt/unwritable
-chmod 500 /opt/basalt/unwritable
-write_config "$DIGEST" "$INCUMBENT_UNIT" "/opt/basalt/unwritable/state"
+systemctl reset-failed "$ENGINE_UNIT" >/dev/null 2>&1
+MARK=$(control_mark)
+LOGMARK=$(log_mark "$ACTIVATE_LOG")
 systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
-sleep 6
+wait_unit_terminated "$ACTIVATE_UNIT" 300
+sleep 2
 AFTER=$(incumbent_pid)
-if [ -n "$BEFORE" ] && [ "$BEFORE" = "$AFTER" ] && kill -0 "$AFTER" 2>/dev/null; then
-  pass W5 "the incumbent (pid $AFTER) was not interrupted before a durable obligation existed"
-else
-  fail W5 "the incumbent was interrupted before the recovery obligation was durable (before=$BEFORE after=$AFTER)"
+ENGINE_STATE=$(systemctl show "$ENGINE_UNIT" -p ActiveState --value 2>/dev/null)
+INVOCATIONS=$(control_since "$MARK")
+PERSISTED=no
+if log_since "$ACTIVATE_LOG" "$LOGMARK" | grep -q 'could not be persisted'; then
+  PERSISTED=yes
 fi
-chmod 700 /opt/basalt/unwritable
-rm -rf /opt/basalt/unwritable
+if [ "$PERSISTED" != "yes" ]; then
+  fail W5 "the injected persistence fault did not fail the persistence of the recovery obligation"
+elif [ -z "$BEFORE" ] || [ "$BEFORE" != "$AFTER" ] || ! kill -0 "$AFTER" 2>/dev/null; then
+  fail W5 "the incumbent was interrupted before the recovery obligation was durable (before=$BEFORE after=$AFTER)"
+elif echo "$INVOCATIONS" | grep -qE ' (start|stop)$'; then
+  fail W5 "the incumbent was mutated before the recovery obligation was durable ($(echo "$INVOCATIONS" | tr '\n' ' '))"
+elif [ "$ENGINE_STATE" != "inactive" ]; then
+  fail W5 "the engine was started before the recovery obligation was durable (engine=$ENGINE_STATE)"
+else
+  pass W5 "the persistence failed at the durable record boundary and the incumbent (pid $AFTER) and the engine were untouched"
+fi
+rm -rf "$STATE"; mkdir -p "$STATE"
+rm -f "$STATE"/recovery.json*
+pkill -f 'strata --serve' >/dev/null 2>&1
 write_config "$DIGEST"
 
 # --- W7: the identity of the controller --------------------------------------
-# The installed controller is not the qualified artifact: it may not
-# mutate the incumbent.
-write_config "0000000000000000000000000000000000000000000000000000000000000000"
-systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
-sleep 5
-PHASE=$(record_phase)
-PID=$(incumbent_pid)
-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && [ "$PHASE" != "RESTORED" ]; then
-  pass W7 "the controller with a different identity was refused and the incumbent is untouched"
+# The counterexample of the predecessor: an artifact that is **not** the
+# qualified one is executed, while the configuration names the qualified
+# artifact. The identity of the controller is the identity of the
+# **executing** artifact, and not the identity of the pathname that the
+# configuration happens to name.
+#
+# The exit code alone is insufficient: the incumbent must be untouched.
+rm -rf "$STATE"; mkdir -p "$STATE"
+write_config "$DIGEST"
+systemctl start "$INCUMBENT_UNIT" >/dev/null 2>&1
+sleep 2
+UNQUALIFIED=$ROOT/bin/basaltctl-unqualified
+cp "$CONTROLLER" "$UNQUALIFIED"
+printf 'the unqualified artifact of the witness\n' >> "$UNQUALIFIED"
+chmod +x "$UNQUALIFIED"
+UNQUALIFIED_DIGEST=$(sha256sum "$UNQUALIFIED" | cut -d' ' -f1)
+if [ "$UNQUALIFIED_DIGEST" = "$DIGEST" ]; then
+  fail W7 "the unqualified artifact is indistinguishable from the qualified one"
 else
-  fail W7 "the controller with a different identity was not refused (pid=$PID phase=$PHASE)"
+  # The configuration still names the **qualified** artifact, and the
+  # unit of the activation runs the unqualified one.
+  cp /run/systemd/system/$ACTIVATE_UNIT "$ROOT/activate-unit.orig"
+  sed -i "s|^ExecStart=.*|ExecStart=$UNQUALIFIED activate --config $CONFIG|" \
+    /run/systemd/system/$ACTIVATE_UNIT
+  systemctl daemon-reload
+  MARK=$(control_mark)
+  LOGMARK=$(log_mark "$ACTIVATE_LOG")
+  BEFORE=$(incumbent_pid)
+  systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
+  wait_unit_terminated "$ACTIVATE_UNIT" 300
+  sleep 2
+  AFTER=$(incumbent_pid)
+  STATUS=$(unit_main_status "$ACTIVATE_UNIT")
+  INVOCATIONS=$(control_since "$MARK")
+  REFUSED=no
+  if log_since "$ACTIVATE_LOG" "$LOGMARK" | grep -qE 'not the qualified artifact|is not the installed artifact'; then
+    REFUSED=yes
+  fi
+  if [ "$REFUSED" != "yes" ]; then
+    fail W7 "the unqualified controller was not refused with the expected identity failure (status=$STATUS)"
+  elif [ -z "$BEFORE" ] || [ "$BEFORE" != "$AFTER" ] || ! kill -0 "$AFTER" 2>/dev/null; then
+    fail W7 "the unqualified controller mutated the incumbent (before=$BEFORE after=$AFTER)"
+  elif echo "$INVOCATIONS" | grep -qE ' (start|stop)$'; then
+    fail W7 "the unqualified controller mutated the incumbent ($(echo "$INVOCATIONS" | tr '\n' ' '))"
+  elif [ "$STATUS" = "0" ]; then
+    fail W7 "the unqualified controller was not refused (status=$STATUS)"
+  else
+    pass W7 "the unqualified controller (digest $UNQUALIFIED_DIGEST) was refused with the identity failure (status $STATUS) and the incumbent (pid $AFTER) was untouched"
+  fi
+  cp "$ROOT/activate-unit.orig" /run/systemd/system/$ACTIVATE_UNIT
+  systemctl daemon-reload
+  rm -f "$UNQUALIFIED"
 fi
 write_config "$DIGEST"
 

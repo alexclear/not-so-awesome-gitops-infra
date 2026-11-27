@@ -1,0 +1,119 @@
+{
+ "act": "ACT-INFRA-BASALT-BASELINE-V2-CLOSURE-01-AMENDMENT-02",
+ "mode": "TERMINAL_CORRECTION_CONSERVATION",
+ "parent": "ACT-INFRA-BASALT-BASELINE-V2-CLOSURE-01-AMENDMENT-01",
+ "parent_head": "67f940af0694edbcf68bf8115b89a4a0daf13297",
+ "verdict": "PARTIAL_SOURCE_QUALIFICATION",
+ "incumbent": "Strata",
+ "authorisations": {
+  "another_live_activation": false,
+  "deployment_to_the_inference_host": false,
+  "access_to_192_168_50_111": false
+ },
+ "P0_identity_and_evidence": {
+  "the_reported_commit_reconciled": "67f940af0694edbcf68bf8115b89a4a0daf13297 is the commit that the predecessor reported as 3708b6d; it is the parent of this amendment and it is the verified predecessor HEAD",
+  "the_tested_source": "the working tree of this amendment on top of 67f940af0694edbcf68bf8115b89a4a0daf13297",
+  "the_evidence_reused": "the qualification artefacts of the predecessor, the Linux fixture, the production controller and witness harness and the frozen Leamas source were reused; no inference request, no baseline rerun and no lifecycle redesign",
+  "the_qualification_environment": {
+   "host": "macOS 14.7.4, arm64, Nim 2.2.4, Go 1.26.6",
+   "the_linux_runner_is_not_available": "no qemu, no container runtime and no disposable systemd host are available on this host, and the Homebrew prefix is not writable: the Linux amd64 rebuild and the disposable-systemd witnesses could not be executed here",
+   "the_effect": "the Linux execution qualification of P1 and the laboratory execution of the dogfood admissibility witnesses are NOT established by this amendment"
+  },
+  "the_exact_tested_source": {
+   "the_verified_predecessor_HEAD": "67f940af0694edbcf68bf8115b89a4a0daf13297",
+   "the_source_under_test": "the working tree whose production content is exactly the patch bundle/amendment-production.patch; the patch is identity-bound by its digest and it is the whole production difference between the verified predecessor and this amendment",
+   "the_amendment_patch_sha256": "35c390183dc465e4391fb122cd35188788d6ef96cfd87ddf8fcbc6ed944e84f1",
+   "the_amendment_patch_lines": 3322,
+   "the_amendment_patch_scope": "nim/basaltctl, ansible/roles/basalt, dogfood (the oracles, the solutions and the manifest), scripts (the two witness harnesses) and .gitattributes; the evidence tree is excluded",
+   "the_git_diff_whitespace": "clean: git diff --check reports nothing for the amendment"
+  }
+ },
+ "P1_recovery_boundary": {
+  "the_source_corrections": [
+   "the effective systemd execution configuration of the persistent service is bound to the verified recovery contract, and a drift of it refuses the execution of the unit (A1)",
+   "the ownership of the incumbent is tri-state: owned, positively external and unknown; an unknown ownership authorises no mutation (A2)",
+   "the identity of the controller is the identity of the executing artifact (/proc/self/exe) and not the identity of the configured pathname (A3)",
+   "the emergency restoration distinguishes a failed GPU discovery from an empty ledger and takes the controller's own fcntl lock before it starts anything (A4)"
+  ],
+  "the_corrected_witnesses": {
+   "W2": "the activation's unit is awaited to its termination, the observation is bound to the operation identity of the durable record, to the invocation of the unit, to the process of the incumbent and to its control group, and the reconciliation that the failure triggers is awaited as well",
+   "W4": "the evidence is the log of the incumbent's own control program: the start of the incumbent must never have been invoked; a record phase alone is not evidence",
+   "W5": "the fault is injected at the durable record boundary (the temporary file of the durable write is occupied by a directory, which the root cannot bypass); the failure of the persistence is established positively from the log, and the incumbent and the engine are proved untouched",
+   "W6": "a fresh obligation is established, the effective configuration of the incumbent's own unit is changed to an unauthorised target, the service manager is reloaded, the unauthorised target is proved not to have executed and the obligation is proved to stay unresolved",
+   "W7": "an unqualified executable is executed while the configuration names the qualified artifact; the identity failure is established from the log and the incumbent is proved untouched"
+  },
+  "the_execution": "NOT EXECUTED in this environment: the witnesses need a disposable systemd host with root, and none is available here",
+  "the_state_of_the_witnesses": "the harness is corrected and it passes its own syntax check; the witness outcomes are not established by this amendment",
+  "the_emergency_restoration": "the emergency path takes the controller's own lock with the same primitive (an fcntl lock) and refuses to start the incumbent while it is held; the refusal was executed: with the lock held the path reports RESTORE_EXHAUSTED and starts nothing, and without it the path proceeds to its own absence check"
+ },
+ "P2_capture_bound": {
+  "the_corrections": [
+   "the configured storage ceiling is the ceiling that the kernel enforces on the writer: the child's RLIMIT_FSIZE is the configured ceiling and not a constant",
+   "the configured ceiling is reported by the capture (ceilingBytes), and the witness compares the measured peak with the ceiling that it asked for",
+   "the truncation failure is reported (boundError) and the production of the command is cumulative"
+  ],
+  "the_fixture": "the focused fixture passes on the development host: 76 scenarios, 0 failures; the sustained-producer witness asserts the reported ceiling, the measured peak and an explicit configured ceiling",
+  "the_linux_execution": "NOT EXECUTED here: no Linux amd64 host is available; the sources type-check for linux/amd64 (nim check --os:linux --cpu:amd64)",
+  "the_emergency_probe": "raw/emergency-restoration-lock.log",
+  "the_development_host_fixture_sha256": "0bea682960e33f3d2e9c42fa30bafac559a3cb72cc6907af3b5f30271edb3201"
+ },
+ "P3_dogfood_artifact_staging": {
+  "the_runner": "scripts/basalt_dogfood_oracle_witnesses.sh takes an explicit artifact root, verifies every artifact against the frozen digest of dogfood/SHA256SUMS before it executes anything, verifies the frozen commit of the checkout, stops on a failed staging, uses anchored Go test selectors and classifies every outcome (assertion failure, missing test, compilation failure, infrastructure failure, skip, timeout)",
+  "the_receipts": "one structured receipt per witness; only an executed assertion failure is an admissible negative witness"
+ },
+ "P4_dogfood_admissibility": {
+  "the_frozen_commit": "e1b54b31ec9c2afb6917804fbab9512bd6f2d8bb",
+  "the_patches": "the reference and the defective patches of the three tasks were regenerated from the exact pristine frozen tree; every reference solution implements its own task alone and every defective solution violates one named requirement of that task",
+  "the_oracle_of_T3": "corrected: it exercises the existing command boundary (runWitnessClaimList with --table and --out) and it never names a function that the frozen commit does not have (A8)",
+  "the_executed_matrix": "T1, T2 and T3: the pristine checkout FAILS the oracle with an executed assertion, the reference patch applies and PASSES, the defective patch applies and FAILS with an executed assertion",
+  "the_environment": "the witnesses were executed with the Go toolchain of this host (Go 1.26.6, darwin/arm64); they were NOT executed in the model-comparison laboratory's execution environment, and the systemd qualification VM is not a substitute for it",
+  "the_regression_guard": "the guard of the frozen commit is red on this host for pre-existing reasons; the failures are measured on the pristine checkout and are classified separately from the task-specific witnesses",
+  "the_executed_receipts": {
+   "the_runner": "scripts/basalt_dogfood_oracle_witnesses.sh /tmp/frozen-leamas <artifact root>",
+   "the_staging": "every artifact is verified against dogfood/SHA256SUMS before the execution: 9 of 9 verified",
+   "the_frozen_commit": "the checkout is verified at e1b54b31ec9c2afb6917804fbab9512bd6f2d8bb",
+   "the_guard": "PASS with the scope [./cmd/leamas/]; the guard of the whole repository was measured on the pristine checkout and it is RED for pre-existing reasons (the predecessor measured the same on its runner); the measurement is in raw/guard-pristine-macos-arm64.log and the excluded names are in dogfood/known-failures.txt",
+   "T1": "the pristine oracle: EXECUTED ASSERTION FAILURE; the reference patch: applies, the oracle PASSES; the defective patch: applies, the oracle FAILS with an EXECUTED ASSERTION",
+   "T2": "the pristine oracle: EXECUTED ASSERTION FAILURE; the reference patch: applies, the oracle PASSES; the defective patch: applies, the oracle FAILS with an EXECUTED ASSERTION",
+   "T3": "the pristine oracle: EXECUTED ASSERTION FAILURE; the reference patch: applies, the oracle PASSES; the defective patch: applies, the oracle FAILS with an EXECUTED ASSERTION",
+   "the_witnesses_that_failed": 0,
+   "the_receipts": "raw/dogfood-oracle-receipts.txt and raw/dogfood-oracle-witnesses.log"
+  },
+  "the_limitations": [
+   "the witnesses were executed on the development host (macOS 14.7.4, arm64, Go 1.26.6), and NOT in the execution environment of the model-comparison laboratory; the systemd qualification VM is not a substitute for the laboratory environment",
+   "the regression guard of the whole repository does not complete inside the execution budget of this host, and it is red at the frozen commit for pre-existing reasons: the list of the excluded names is a measurement of the pristine checkout and it must be re-measured in the laboratory environment before the trial",
+   "the guard receipt of this run carries the scope [./cmd/leamas/]: a scoped guard is never presented as the guard of the campaign"
+  ]
+ },
+ "P5_closure": {
+  "the_commit": "the amendment is committed locally; there is no push and no merge",
+  "the_patch": "bundle/amendment-production.patch",
+  "the_evidence": "results/qualification.json and 02-exit-report.md; the historical raw evidence of the predecessor is preserved and is not duplicated",
+  "the_patch_sha256": "35c390183dc465e4391fb122cd35188788d6ef96cfd87ddf8fcbc6ed944e84f1"
+ },
+ "the_hard_exclusions": {
+  "access_to_192_168_50_111": false,
+  "engine_activation": false,
+  "inference_requests": false,
+  "model_operations": false,
+  "baseline_recomputation": false,
+  "full_test_suite_rerun": false,
+  "push_or_merge": false
+ },
+ "the_identities": {
+  "dogfood/oracles/T1_acceptance_test.go": "7dfb71c72090cb21e13975ff8062665b97c5fa2b4e4d991e76bfb17db3643914",
+  "dogfood/oracles/T2_acceptance_test.go": "736551ac7dcb3b73285ab6baa14e31f1a43b1c78e16fa2682b1e6bcde8a903bc",
+  "dogfood/oracles/T3_acceptance_test.go": "5c1ef88bdf8915dbd1d635bfb68cfcd861e5a1a283d576bd0220d291a8179c8c",
+  "dogfood/reference/T1.patch": "1df861d790c15ebf44504abbc9fde4e9c38eacea6701d55fdf9ab772e90b0d7d",
+  "dogfood/reference/T2.patch": "b6b5b905e5c9c7bb1701f4fb8f3170e004999c9dc1ff9bdc6b3a642491f23920",
+  "dogfood/reference/T3.patch": "b21581452173c5e3a6d39e6d5ce2e87c1b98ce98723e2c94137c177c3d9b0b1e",
+  "dogfood/defective/T1.patch": "ad4cb1ac6000e14b51a0fdd458711e55dc9312cf7a8d26d40b211ef108e2e3ff",
+  "dogfood/defective/T2.patch": "92a4365c7b49284e3b5953f873d3332514f940b39539e7f5c4b91e9b216b4a0f",
+  "dogfood/defective/T3.patch": "f57bc47d2c2a929492097cf3cdaa9449f4e349cbbb9449effbd3ce116a5e5760",
+  "dogfood/SHA256SUMS": "bb33e8de31308a9336a907188c6fbc53d54b00aaf71ed4e214fbe5626bee0923",
+  "scripts/basalt_dogfood_oracle_witnesses.sh": "43bd7ba0ffdfeb203cf9a2072ce424502b2130ed5d7c5e2f4084e0e393a11cc7",
+  "scripts/basalt_recovery_boundary_witnesses.sh": "a223d7820577f0cb7fa11d1309dd13eaebda79a6b0d317012325a7d15b93bdfc",
+  "ansible/roles/basalt/files/restore-incumbent.sh": "e38c5fda2dc9940c07fcbc4e53b8bbcc7b6d4d2ee6292106f4ed26c1c6b683dc",
+  "dogfood/known-failures.txt": "18a68a429804395a08eca92c6bf948bb19f7b163b4059ba81a54d870969588ca"
+ }
+}

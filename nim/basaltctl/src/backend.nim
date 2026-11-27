@@ -30,7 +30,18 @@ type
     incumbentUnitState*: proc(unit: string): EngineUnitState
     ## Whether the unit owns the given processes: the control group of
     ## the unit must be the control group of every one of them.
-    incumbentUnitOwns*: proc(unit: string, pids: seq[int]): (bool, string)
+    ##
+    ## The three answers are distinguished: an **owned** unit, a
+    ## **positively external** ownership (the processes belong to another
+    ## control group, and that is established), and an **unknown**
+    ## ownership (the control group could not be read). An unknown
+    ## ownership authorises no mutation at all.
+    incumbentUnitOwns*: proc(unit: string, pids: seq[int]): OwnershipResult
+    ## The digest of the **effective execution configuration** of a unit:
+    ## the command that the unit really starts and the command that it
+    ## really stops. The restoration may only execute a unit whose
+    ## effective configuration still carries the digest of the contract.
+    incumbentUnitConfig*: proc(unit: string): UnitConfig
     ## The identity of the **installed controller**: the digest of the
     ## executable that is running, and the reason when it could not be
     ## established.
@@ -1115,6 +1126,49 @@ proc processControlGroup(pid: int): string =
       return parts[2].strip()
   ""
 
+proc controllerIdentityOf*(config: Config): (bool, string, string) =
+  ## The identity of the **executing** controller.
+  ##
+  ## The identity that authorises a mutation is the identity of the
+  ## artifact that is **running**, and not the identity of a pathname
+  ## that the configuration happens to name. The predecessor hashed the
+  ## configured pathname: a controller that was not the qualified
+  ## artifact could therefore be launched from any other path, and it
+  ## still hashed the qualified artifact and passed the gate.
+  ##
+  ## On Linux the executing artifact is established through
+  ## ``/proc/self/exe``, which the kernel resolves to the very file that
+  ## is running. The **installed** artifact is established separately,
+  ## through the configured pathname, and the two must be the **same**
+  ## artifact: a configured pathname that names another file is a
+  ## distribution identity that does not describe the running controller,
+  ## and the gate refuses it.
+  var executing = ""
+  when defined(linux):
+    executing = readLinkFile("/proc/self/exe")
+  if executing.len == 0:
+    # The host does not establish the executing artifact: the identity
+    # of the controller is then the identity of the configured
+    # pathname, and it is the **only** authority that is left.
+    if config.controllerPath.len == 0:
+      return (false, "", "the executing controller could not be established")
+    executing = config.controllerPath
+  if not fileExists(executing):
+    return (false, "", "the executing controller " & executing & " is not readable")
+  let digest = sha256FileHex(executing)
+  if digest.len == 0:
+    return (false, "", "the identity of the executing controller could not be established")
+  if config.controllerPath.len > 0 and config.controllerPath != executing:
+    let installed = sha256FileHex(config.controllerPath)
+    if installed.len == 0:
+      return (false, "",
+              "the installed controller " & config.controllerPath & " is not readable")
+    if installed != digest:
+      return (false, "",
+              "the executing controller " & executing & " is not the installed artifact " &
+              config.controllerPath)
+  (true, digest, "")
+
 proc newHostBackend*(config: Config): Backend =
   ## The real host: the service manager, the incumbent's own control
   ## program, the card and the engine's own surface.
@@ -1213,40 +1267,113 @@ proc newHostBackend*(config: Config): Backend =
       return engUnknown
     parseEngineUnitState(answer.stdout)
 
-  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): (bool, string) =
+  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): OwnershipResult =
     ## Whether the unit owns the processes. The control group of the
     ## unit must be the control group of every one of the processes:
     ## a process that belongs to the controller's own group is **not**
     ## owned by the unit of the incumbent.
+    ##
+    ## The three answers are kept apart. A process that belongs to
+    ## **another** control group is a **positively external** ownership:
+    ## the incumbent runs outside its own unit, and that is established.
+    ## A process whose control group could not be read is **unknown**,
+    ## and an unknown ownership authorises no mutation.
     if unit.len == 0:
-      return (false, "no unit names the incumbent")
+      return OwnershipResult(ownership: ovUnknown,
+                              detail: "no unit names the incumbent")
     if pids.len == 0:
-      return (false, "the incumbent's processes are not observed")
+      return OwnershipResult(ownership: ovUnknown,
+                              detail: "the incumbent's processes are not observed")
     let group = unitControlGroup(config, unit)
     if group.len == 0:
-      return (false, "the control group of the unit " & unit & " is not established")
+      return OwnershipResult(ownership: ovUnknown,
+                              detail: "the control group of the unit " & unit &
+                                      " is not established")
     for pid in pids:
       let processGroup = processControlGroup(pid)
       if processGroup.len == 0:
-        return (false, "the control group of the process " & $pid & " is not established")
+        return OwnershipResult(ownership: ovUnknown,
+                                detail: "the control group of the process " & $pid &
+                                        " is not established")
       if processGroup != group:
-        return (false, "the process " & $pid & " belongs to the control group " &
-                 processGroup & " and not to the control group " & group &
-                 " of the unit " & unit)
-    (true, group)
+        return OwnershipResult(ownership: ovExternal,
+                                detail: "the process " & $pid & " belongs to the control group " &
+                                        processGroup & " and not to the control group " & group &
+                                        " of the unit " & unit)
+    OwnershipResult(ownership: ovOwned, detail: group)
+
+  result.incumbentUnitConfig = proc(unit: string): UnitConfig =
+    ## The digest of the **effective** execution configuration of the
+    ## unit: the command that the service manager really starts and the
+    ## command that it really stops.
+    ##
+    ## The configuration that is *installed* is not the configuration
+    ## that is *effective*: a drop-in file that the service manager
+    ## loaded changes the command that the unit really runs. The
+    ## restoration may only execute the unit that the verified contract
+    ## names, and the effective configuration is the part of the unit
+    ## that decides what is executed.
+    if unit.len == 0:
+      return UnitConfig(known: false, digest: "no unit names the incumbent")
+    let answer = systemctl(config, @["show", unit, "-p", "ExecStart", "-p", "ExecStop",
+                                     "-p", "FragmentPath", "-p", "DropInPaths"])
+    if answer.spawnFailed:
+      return UnitConfig(known: false, digest: "the service manager could not be started")
+    if answer.timedOut:
+      return UnitConfig(known: false,
+                         digest: "the effective configuration of the unit did not arrive within its budget")
+    if answer.rc != 0:
+      return UnitConfig(known: false,
+                         digest: "the effective configuration of the unit could not be read: " &
+                                 answer.stderr.strip())
+    let digest = sha256HexOfText(answer.stdout.strip())
+    if digest.len == 0:
+      return UnitConfig(known: false,
+                         digest: "the effective configuration of the unit could not be digested")
+    UnitConfig(known: true, digest: digest)
 
   result.controllerIdentity = proc(): (bool, string, string) =
-    ## The identity of the **installed** controller. The gate of the
-    ## deployment compares it with the identity of the qualified
-    ## artifact: a controller that is not the qualified one may not
-    ## authorise the mutation of the incumbent.
-    let path = if config.controllerPath.len > 0: config.controllerPath else: "/proc/self/exe"
-    if not fileExists(path):
-      return (false, "", "the installed controller " & path & " is not readable")
-    let digest = sha256FileHex(path)
+    ## The identity of the **executing** controller.
+    ##
+    ## The identity that authorises a mutation is the identity of the
+    ## artifact that is **running**, and not the identity of a pathname
+    ## that the configuration happens to name. The predecessor hashed the
+    ## configured pathname: a controller that was not the qualified
+    ## artifact could therefore be launched from any other path, and it
+    ## still hashed the qualified artifact and passed the gate.
+    ##
+    ## On Linux the executing artifact is established through
+    ## ``/proc/self/exe``, which the kernel resolves to the very file that
+    ## is running. The **installed** artifact is established separately,
+    ## through the configured pathname, and the two must be the **same**
+    ## artifact: a configured pathname that names another file is a
+    ## distribution identity that does not describe the running
+    ## controller, and the gate refuses it.
+    var executing = ""
+    when defined(linux):
+      executing = readLinkFile("/proc/self/exe")
+    if executing.len == 0:
+      # The host does not establish the executing artifact: the identity
+      # of the controller is then the identity of the configured
+      # pathname, and it is the **only** authority that is left.
+      if config.controllerPath.len == 0:
+        return (false, "", "the executing controller could not be established")
+      executing = config.controllerPath
+    if not fileExists(executing):
+      return (false, "", "the executing controller " & executing & " is not readable")
+    let digest = sha256FileHex(executing)
     if digest.len == 0:
-      return (false, "", "the identity of the installed controller could not be established")
-    (true, digest, "")
+      return (false, "", "the identity of the executing controller could not be established")
+    if config.controllerPath.len > 0 and config.controllerPath != executing:
+      let installed = sha256FileHex(config.controllerPath)
+      if installed.len == 0:
+        return (false, "",
+                "the installed controller " & config.controllerPath & " is not readable")
+      if installed != digest:
+        return (false, "",
+                "the executing controller " & executing & " is not the installed artifact " &
+                config.controllerPath)
+    return (true, digest, "")
 
   result.incumbentStatusCommand = proc(argv: seq[string]): IncumbentState =
     ## The incumbent's own control program, with the command vector of

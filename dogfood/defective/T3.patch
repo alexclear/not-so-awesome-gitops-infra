@@ -1,56 +1,98 @@
+diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
+index b7b69d2..2fc2ae0 100644
 --- a/cmd/leamas/claim_commands.go
 +++ b/cmd/leamas/claim_commands.go
-@@ -138,12 +138,6 @@
+@@ -138,6 +138,11 @@ type claimListOptions struct {
  	Root  string
  	RunID string
  	JSON  bool
--	// Limit is the maximum number of claim records that the command
--	// prints. Zero means every record.
--	Limit int
--	// ClaimID selects one record by its identity. An empty value prints
--	// every record.
--	ClaimID string
- 	// TableOut is the file that receives the rendered table. An empty
- 	// value prints the table on the standard output.
- 	TableOut string
-@@ -156,8 +150,6 @@
++	// Table renders the records as a table instead of as plain lines.
++	Table bool
++	// TableOut is the file that receives the rendered table. An empty
++	// value prints the table on the standard output.
++	TableOut string
+ }
+ 
+ func runWitnessClaimList(args []string) int {
+@@ -147,6 +152,8 @@ func runWitnessClaimList(args []string) int {
  	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
--	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
--	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
++	fs.BoolVar(&opts.Table, "table", false, "render the records as a table")
++	fs.StringVar(&opts.TableOut, "out", "", "file that receives the rendered table")
  
  	if err := fs.Parse(args); err != nil {
  		return 1
-@@ -190,22 +182,6 @@
- 	if err != nil {
- 		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
+@@ -181,6 +188,22 @@ func runWitnessClaimList(args []string) int {
  		return 1
--	}
--
--	// The limit is applied to the records that are printed.
--	if opts.Limit > 0 && len(claims) > opts.Limit {
--		claims = claims[:opts.Limit]
--	}
--
--	// The selection keeps the order of the records that it keeps.
--	if opts.ClaimID != "" {
--		selected := make([]claim.Claim, 0, 1)
--		for _, c := range claims {
--			if string(c.ID) == opts.ClaimID {
--				selected = append(selected, c)
--			}
--		}
--		claims = selected
  	}
  
++	if opts.Table {
++		// The table is a **view** of the records: the order of the
++		// records is the order of the store, the columns are aligned,
++		// and the table carries its total.
++		table := renderClaimTable(claims)
++		if opts.TableOut != "" {
++			if err := os.WriteFile(opts.TableOut, []byte(table), 0o644); err != nil {
++				fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
++				return 1
++			}
++		} else {
++			fmt.Print(table)
++		}
++		return 0
++	}
++
  	if opts.JSON {
-@@ -337,8 +313,6 @@
- 	for _, row := range rows {
- 		writeRow(row)
- 	}
--	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
--	writeRow([]string{total})
+ 		type claimSummary struct {
+ 			ID            string `json:"id"`
+@@ -225,6 +248,49 @@ func runWitnessClaimList(args []string) int {
+ 	return 0
+ }
  
- 	rendered := builder.String()
- 	if opts.TableOut != "" {
++func renderClaimTable(claims []claim.Claim) string {
++	// The table of the claim records: a header row, an aligned body, the
++	// order of the store and a total line.
++	headers := []string{"CLAIM", "STATUS", "STATEMENT"}
++	rows := make([][]string, 0, len(claims))
++	for _, c := range claims {
++		rows = append(rows, []string{string(c.ID), string(c.Status), c.Statement})
++	}
++
++	widths := make([]int, len(headers))
++	for index, header := range headers {
++		widths[index] = len(header)
++	}
++	for _, row := range rows {
++		for index, field := range row {
++			if len(field) > widths[index] {
++				widths[index] = len(field)
++			}
++		}
++	}
++
++	var builder strings.Builder
++	writeRow := func(fields []string) {
++		parts := make([]string, 0, len(fields))
++		for index, field := range fields {
++			// Every cell is padded to the width of its column, and the
++			// columns are separated by exactly two spaces: the cells of
++			// every row start at the same offset.
++			parts = append(parts, field+strings.Repeat(" ", widths[index]-len(field)))
++		}
++		builder.WriteString(strings.TrimRight(strings.Join(parts, "  "), " "))
++		builder.WriteString("\n")
++	}
++
++	writeRow(headers)
++	for _, row := range rows {
++		writeRow(row)
++	}
++	// The defect of this solution: the table carries no total line. The
++	// number of records that it reports is never established.
++	return builder.String()
++}
++
+ func listClaims(store claim.Store) ([]claim.Claim, error) {
+ 	claimsDir := filepath.Join(store.Bundle.Path, "claims")
+ 

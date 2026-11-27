@@ -1,0 +1,930 @@
+--- FAIL: TestBoundedSubprocessV2_TimeoutWithPartialBoundedOutput (0.50s)
+    bounded_subprocess_v2_truncation_test.go:255: partial stdout must be captured before timeout
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimCreateRequiresRunID3600136175/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimCreateRequiresID273584070/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimCreateRequiresStatement1441743823/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimCreateCreatesClaim936880753/001/run-test-20260101T000000Z-create01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimCreateJSONOutput3858440588/001/run-test-20260101T000000Z-json01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimCreateRejectsInvalidClaimID683336575/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceIsIdempotent3237813775/001/run-test-20260101T000000Z-attach05
+created claim: claim-test-idempotent
+run bundle: run-test-20260101T000000Z-attach05
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceIsIdempotent3237813775/001/run-test-20260101T000000Z-attach05/claims/claim-test-idempotent.json
+created evidence: evidence-test-idempotent
+run bundle: run-test-20260101T000000Z-attach05
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceIsIdempotent3237813775/001/run-test-20260101T000000Z-attach05/evidence/evidence-test-idempotent.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceJSONIdempotentOutput1914319740/001/run-test-20260101T000000Z-attach09
+created claim: claim-test-json2
+run bundle: run-test-20260101T000000Z-attach09
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceJSONIdempotentOutput1914319740/001/run-test-20260101T000000Z-attach09/claims/claim-test-json2.json
+created evidence: evidence-test-json2
+run bundle: run-test-20260101T000000Z-attach09
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceJSONIdempotentOutput1914319740/001/run-test-20260101T000000Z-attach09/evidence/evidence-test-json2.json
+attached evidence evidence-test-json2 to claim claim-test-json2
+run bundle: run-test-20260101T000000Z-attach09
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRequiresRunID1126291504/001/run-test-20260101T000000Z-attach01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRequiresClaimID3110386706/001/run-test-20260101T000000Z-attach02
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRequiresEvidenceID3531978936/001/run-test-20260101T000000Z-attach03
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceLinksEvidence3829469309/001/run-test-20260101T000000Z-attach04
+created claim: claim-test-attach
+run bundle: run-test-20260101T000000Z-attach04
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceLinksEvidence3829469309/001/run-test-20260101T000000Z-attach04/claims/claim-test-attach.json
+created evidence: evidence-test-attach
+run bundle: run-test-20260101T000000Z-attach04
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceLinksEvidence3829469309/001/run-test-20260101T000000Z-attach04/evidence/evidence-test-attach.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsMissingClaim2052470711/001/run-test-20260101T000000Z-attach06
+created evidence: evidence-missing-claim
+run bundle: run-test-20260101T000000Z-attach06
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsMissingClaim2052470711/001/run-test-20260101T000000Z-attach06/evidence/evidence-missing-claim.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsMissingEvidence3127681806/001/run-test-20260101T000000Z-attach07
+created claim: claim-missing-evidence
+run bundle: run-test-20260101T000000Z-attach07
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsMissingEvidence3127681806/001/run-test-20260101T000000Z-attach07/claims/claim-missing-evidence.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceJSONOutput3048807944/001/run-test-20260101T000000Z-attach08
+created claim: claim-test-json
+run bundle: run-test-20260101T000000Z-attach08
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceJSONOutput3048807944/001/run-test-20260101T000000Z-attach08/claims/claim-test-json.json
+created evidence: evidence-test-json
+run bundle: run-test-20260101T000000Z-attach08
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceJSONOutput3048807944/001/run-test-20260101T000000Z-attach08/evidence/evidence-test-json.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsInvalidClaimID3266807132/001/run-test-20260101T000000Z-attach10
+created evidence: evidence-invalid-claim
+run bundle: run-test-20260101T000000Z-attach10
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsInvalidClaimID3266807132/001/run-test-20260101T000000Z-attach10/evidence/evidence-invalid-claim.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsInvalidEvidenceID660244260/001/run-test-20260101T000000Z-attach11
+created claim: claim-invalid-evidence
+run bundle: run-test-20260101T000000Z-attach11
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessClaimAttachEvidenceRejectsInvalidEvidenceID660244260/001/run-test-20260101T000000Z-attach11/claims/claim-invalid-evidence.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRequiresRunID646828500/001/run-test-20260101T000000Z-ev01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRequiresID574311154/001/run-test-20260101T000000Z-ev02
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRequiresKind1392635154/001/run-test-20260101T000000Z-ev03
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRequiresRole3975348969/001/run-test-20260101T000000Z-ev04
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRequiresTitle1877716809/001/run-test-20260101T000000Z-ev05
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRejectsBadKind2094028337/001/run-test-20260101T000000Z-ev06
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRejectsBadRole2310680103/001/run-test-20260101T000000Z-ev07
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateRejectsUnsafeRelativePath4013424157/001/run-test-20260101T000000Z-ev08
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateCreatesEvidence2316442592/001/run-test-20260101T000000Z-ev09
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestWitnessEvidenceCreateJSONOutput1454049098/001/run-test-20260101T000000Z-ev10
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info882525990.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info280674697.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info812970276.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info759914575.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info897738195.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info951445256.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info677886891.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info856365965.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info86619686.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info58668174.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info719496539.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info714124129.tmp: operation not permitted
+go: writing stat cache: open /Volumes/UserData/Users/chistyakov/go/pkg/mod/cache/download/github.com/s1onique/leamas/@v/v0.1.1-0.20260812184459-e1b54b31ec9c.info596741583.tmp: operation not permitted
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_ValidationRejectsPathSeparator2075306484/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_NotFoundTranslation3490745762/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_NonNotFoundError2484618654/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_SpecPolicyInvoked2597390180/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_NoBundleMutation1208619209/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_Text_Success2234652878/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_JSON_Success1677716933/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunRecordShow_DeterministicOutput1338564961/001/run-test-20260101T000000Z-minrec01
+ERROR: claim create requires --run-id
+Usage of create:
+  -id string
+    	claim ID (required)
+  -json
+    	output JSON
+  -notes string
+    	claim notes
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -statement string
+    	claim statement (required)
+ERROR: claim list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: claim show requires <claim-id>
+Usage of claim show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: attach-evidence requires --run-id
+Usage of attach-evidence:
+  -claim-id string
+    	claim ID (required)
+  -evidence-id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: unknown
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: Create
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: LIST
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: unknown
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+ERROR: claim list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: invalid run ID: run ID must start with "run-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessClaimList_AcceptsJSON1070468611/001/run-test-20260101T000000Z-list01
+{
+  "ok": true,
+  "root": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessClaimList_AcceptsJSON1070468611/001",
+  "run_id": "run-test-20260101T000000Z-list01",
+  "claims": []
+}
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessClaimShow_RequiresClaimID2105244693/001/run-test-20260101T000000Z-show01
+ERROR: claim show requires <claim-id>
+Usage of claim show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: claim show requires --run-id
+Usage of claim show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence create requires --run-id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+ERROR: evidence list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence show requires <evidence-id>
+Usage of evidence show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: unknown
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: Create
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: LIST
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: unknown
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+ERROR: evidence list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: invalid run ID: run ID must start with "run-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceList_AcceptsJSON4008248413/001/run-test-20260101T000000Z-evlist01
+{
+  "ok": true,
+  "root": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceList_AcceptsJSON4008248413/001",
+  "run_id": "run-test-20260101T000000Z-evlist01",
+  "evidence": []
+}
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceShow_RequiresEvidenceID2109276761/001/run-test-20260101T000000Z-evshow01
+ERROR: evidence show requires <evidence-id>
+Usage of evidence show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence show requires --run-id
+Usage of evidence show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence create requires --run-id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_RequiresID3280485482/001/run-test-20260101T000000Z-evcreate01
+ERROR: evidence create requires --id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_RequiresKind2921723170/001/run-test-20260101T000000Z-evcreate02
+ERROR: evidence create requires --kind
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_RequiresRole1554094889/001/run-test-20260101T000000Z-evcreate03
+ERROR: evidence create requires --role
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_RequiresTitle759343407/001/run-test-20260101T000000Z-evcreate04
+ERROR: evidence create requires --title
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_RejectsInvalidEvidenceID218666683/001/run-test-20260101T000000Z-evcreate05
+ERROR: evidence create requires --id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+ERROR: invalid evidence ID: evidence ID must start with "evidence-"
+ERROR: invalid evidence ID: ID must be a local filename (no path separators)
+ERROR: invalid evidence ID: ID must be a local filename (no path separators)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_RejectsInvalidKind837270397/001/run-test-20260101T000000Z-evcreate06
+ERROR: invalid evidence ID: evidence ID must start with "evidence-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_RejectsInvalidRole246695140/001/run-test-20260101T000000Z-evcreate07
+ERROR: invalid evidence ID: evidence ID must start with "evidence-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_Success1410632625/001/run-test-20260101T000000Z-evcreate08
+created evidence: evidence-gate-passed
+run bundle: run-test-20260101T000000Z-evcreate08
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_Success1410632625/001/run-test-20260101T000000Z-evcreate08/evidence/evidence-gate-passed.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_JSONOutput2585899629/001/run-test-20260101T000000Z-evcreate09
+{
+  "ok": true,
+  "run_id": "run-test-20260101T000000Z-evcreate09",
+  "evidence_id": "evidence-test-json",
+  "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestRunWitnessEvidenceCreate_JSONOutput2585899629/001/run-test-20260101T000000Z-evcreate09/evidence/evidence-test-json.json"
+}
+FAIL
+FAIL	github.com/s1onique/leamas/cmd/leamas	52.085s
+--- FAIL: TestValidateRetainedPipeTopology (0.00s)
+    --- FAIL: TestValidateRetainedPipeTopology/regular_file_target (0.00s)
+        retained_pipe_evidence_contract_test.go:100: error=<nil>, want substring "not a Linux pipe"
+    --- FAIL: TestValidateRetainedPipeTopology/target_fstat_mismatch (0.00s)
+        retained_pipe_evidence_contract_test.go:100: error=<nil>, want substring "fstat inode"
+FAIL
+FAIL	github.com/s1onique/leamas/internal/execution	33.236s
+ok  	github.com/s1onique/leamas/internal/execution/adapters	0.982s
+ok  	github.com/s1onique/leamas/internal/execution/exectest	1.776s
+ok  	github.com/s1onique/leamas/internal/factory/agentcontext	0.875s
+ok  	github.com/s1onique/leamas/internal/factory/authority	22.413s
+ok  	github.com/s1onique/leamas/internal/factory/boundary	0.447s
+ok  	github.com/s1onique/leamas/internal/factory/checks	1.147s
+--- FAIL: TestCloseRunRefusesPartialPublicationSet (0.00s)
+    close_run_output_test.go:39: baseline full publication: closure publication requires Linux same-filesystem transaction support
+--- FAIL: TestClosureWorktreeInventoryHashCanonical (0.00s)
+    closure_evidence_publication_authority_r5_test.go:61: non-empty worktree hash = "0861008d6c75900932c22ef9d1990553b4ed0827719ce1bc6ee8bd215197334c", want "5f1dfee83c522437c9850b9903d4c5195a237c65bb89be609f04fb244582aa38"
+--- FAIL: TestClosurePlanAuthorityRejectsUnknownProfile (0.00s)
+    plan_authority_test.go:16: error = <nil>
+--- FAIL: TestClosurePlanAuthorityRejectsDisabledProfile (0.00s)
+    plan_authority_test.go:24: error = <nil>
+--- FAIL: TestClosurePlanAuthorityEnforcesAllLeamasChecks (0.00s)
+    plan_authority_test.go:32: error = <nil>
+--- FAIL: TestClosurePlanAuthorityRejectsTrailingArgvMutation (0.00s)
+    plan_authority_test.go:45: error = <nil>
+--- FAIL: TestClosurePlanAuthorityRejectsShortMutation (0.00s)
+    plan_authority_test.go:57: error = <nil>
+--- FAIL: TestClosurePlanAuthorityRejectsExtraPackageMutation (0.00s)
+    plan_authority_test.go:69: error = <nil>
+--- FAIL: TestClosurePlanAuthorityRejectsGateFastTargetMutation (0.00s)
+    plan_authority_test.go:81: error = <nil>
+--- FAIL: TestClosurePlanAuthorityRejectsCountZero (0.00s)
+    plan_authority_test.go:93: error = <nil>
+--- FAIL: TestClosurePlanAuthorityRejectsDryRun (0.00s)
+    plan_authority_test.go:105: error = <nil>
+--- FAIL: TestContractAllMissingPolicyFieldsNamed (0.00s)
+    plan_contract_correction_backcompat_test.go:68: error = *closure.PlanSemanticError, want *PlanPolicyRequiredError
+--- FAIL: TestSourceStructureNoLongLines (0.03s)
+    plan_contract_source_structure_test.go:49: plan_contract_parity_r7_fixtures_part2_test.go line 125: 480 chars (max 240): 		bytes:   []byte(`{"contract_version":1,"act_id":"ACT-R7-PARITY-01","baseline":...
+--- FAIL: TestClosurePlanExecutionModeSchemaRuntimeParity (0.01s)
+    --- FAIL: TestClosurePlanExecutionModeSchemaRuntimeParity/execution-mode-unknown (0.00s)
+        plan_execution_mode_regression_test.go:66: runtime diagnostic "execution.mode \"parallel\" is not in the closed enum (only serial_fail_fast)" missing substring "not a supported execution mode"
+    --- FAIL: TestClosurePlanExecutionModeSchemaRuntimeParity/execution-mode-uppercase (0.00s)
+        plan_execution_mode_regression_test.go:56: runtime accepted rejected fixture "execution-mode-uppercase"
+    --- FAIL: TestClosurePlanExecutionModeSchemaRuntimeParity/execution-mode-trailing-space (0.00s)
+        plan_execution_mode_regression_test.go:56: runtime accepted rejected fixture "execution-mode-trailing-space"
+--- FAIL: TestValidatePlanReportsMissingExecutionModeDistinctly (0.00s)
+    --- FAIL: TestValidatePlanReportsMissingExecutionModeDistinctly/execution-omitted (0.00s)
+        plan_execution_mode_regression_test.go:171: error execution.mode is required is not *ExecutionModeError
+    --- FAIL: TestValidatePlanReportsMissingExecutionModeDistinctly/execution-mode-omitted (0.00s)
+        plan_execution_mode_regression_test.go:171: error execution.mode is required is not *ExecutionModeError
+    --- FAIL: TestValidatePlanReportsMissingExecutionModeDistinctly/execution-mode-empty-string (0.00s)
+        plan_execution_mode_regression_test.go:171: error execution.mode is empty or whitespace is not *ExecutionModeError
+    --- FAIL: TestValidatePlanReportsMissingExecutionModeDistinctly/execution-mode-whitespace (0.00s)
+        plan_execution_mode_regression_test.go:171: error execution.mode is empty or whitespace is not *ExecutionModeError
+    --- FAIL: TestValidatePlanReportsMissingExecutionModeDistinctly/execution-mode-unknown (0.00s)
+        plan_execution_mode_regression_test.go:171: error execution.mode "parallel" is not in the closed enum (only serial_fail_fast) is not *ExecutionModeError
+--- FAIL: TestDifferentialWorkingDirectoryMatrix (0.01s)
+    --- FAIL: TestDifferentialWorkingDirectoryMatrix/backslash_foo (0.00s)
+        plan_run_execution_fields_differential_test.go:172: instance: {"act_id":"ACT-LEAMAS-DIFF-RUN-PARITY","artifacts":[],"baseline":{"commit_oid":"1111111111111111111111111111111111111111","tree_oid":"2222222222222222222222222222222222222222"},"checks":[{"argv":["true"],"environment":{},"id":"noop","mode":"run","timeout_seconds":60,"working_directory":"foo\\bar"}],"contract_version":1,"execution":{"mode":"serial_fail_fast"},"policy":{"forbid_tracked_full_digests":true,"require_clean_after":true,"require_clean_before":true,"require_diff_check":true}}
+        plan_run_execution_fields_differential_test.go:174: backslash_foo: extension_aware=false runtime=true issues=[]
+    --- FAIL: TestDifferentialWorkingDirectoryMatrix/backslash_dotdot (0.00s)
+        plan_run_execution_fields_differential_test.go:172: instance: {"act_id":"ACT-LEAMAS-DIFF-RUN-PARITY","artifacts":[],"baseline":{"commit_oid":"1111111111111111111111111111111111111111","tree_oid":"2222222222222222222222222222222222222222"},"checks":[{"argv":["true"],"environment":{},"id":"noop","mode":"run","timeout_seconds":60,"working_directory":"..\\escape"}],"contract_version":1,"execution":{"mode":"serial_fail_fast"},"policy":{"forbid_tracked_full_digests":true,"require_clean_after":true,"require_clean_before":true,"require_diff_check":true}}
+        plan_run_execution_fields_differential_test.go:174: backslash_dotdot: extension_aware=false runtime=true issues=[]
+    --- FAIL: TestDifferentialWorkingDirectoryMatrix/windows_volume_backslash (0.00s)
+        plan_run_execution_fields_differential_test.go:172: instance: {"act_id":"ACT-LEAMAS-DIFF-RUN-PARITY","artifacts":[],"baseline":{"commit_oid":"1111111111111111111111111111111111111111","tree_oid":"2222222222222222222222222222222222222222"},"checks":[{"argv":["true"],"environment":{},"id":"noop","mode":"run","timeout_seconds":60,"working_directory":"C:\\escape"}],"contract_version":1,"execution":{"mode":"serial_fail_fast"},"policy":{"forbid_tracked_full_digests":true,"require_clean_after":true,"require_clean_before":true,"require_diff_check":true}}
+        plan_run_execution_fields_differential_test.go:174: windows_volume_backslash: extension_aware=false runtime=true issues=[]
+    --- FAIL: TestDifferentialWorkingDirectoryMatrix/windows_volume_forward (0.00s)
+        plan_run_execution_fields_differential_test.go:172: instance: {"act_id":"ACT-LEAMAS-DIFF-RUN-PARITY","artifacts":[],"baseline":{"commit_oid":"1111111111111111111111111111111111111111","tree_oid":"2222222222222222222222222222222222222222"},"checks":[{"argv":["true"],"environment":{},"id":"noop","mode":"run","timeout_seconds":60,"working_directory":"C:/escape"}],"contract_version":1,"execution":{"mode":"serial_fail_fast"},"policy":{"forbid_tracked_full_digests":true,"require_clean_after":true,"require_clean_before":true,"require_diff_check":true}}
+        plan_run_execution_fields_differential_test.go:174: windows_volume_forward: extension_aware=false runtime=true issues=[]
+    --- FAIL: TestDifferentialWorkingDirectoryMatrix/unc_backslash (0.00s)
+        plan_run_execution_fields_differential_test.go:172: instance: {"act_id":"ACT-LEAMAS-DIFF-RUN-PARITY","artifacts":[],"baseline":{"commit_oid":"1111111111111111111111111111111111111111","tree_oid":"2222222222222222222222222222222222222222"},"checks":[{"argv":["true"],"environment":{},"id":"noop","mode":"run","timeout_seconds":60,"working_directory":"\\\\server\\share"}],"contract_version":1,"execution":{"mode":"serial_fail_fast"},"policy":{"forbid_tracked_full_digests":true,"require_clean_after":true,"require_clean_before":true,"require_diff_check":true}}
+        plan_run_execution_fields_differential_test.go:174: unc_backslash: extension_aware=false runtime=true issues=[]
+    --- FAIL: TestDifferentialWorkingDirectoryMatrix/newline (0.00s)
+        plan_run_execution_fields_differential_test.go:172: instance: {"act_id":"ACT-LEAMAS-DIFF-RUN-PARITY","artifacts":[],"baseline":{"commit_oid":"1111111111111111111111111111111111111111","tree_oid":"2222222222222222222222222222222222222222"},"checks":[{"argv":["true"],"environment":{},"id":"noop","mode":"run","timeout_seconds":60,"working_directory":"foo\nbar"}],"contract_version":1,"execution":{"mode":"serial_fail_fast"},"policy":{"forbid_tracked_full_digests":true,"require_clean_after":true,"require_clean_before":true,"require_diff_check":true}}
+        plan_run_execution_fields_differential_test.go:174: newline: extension_aware=false runtime=true issues=[]
+--- FAIL: TestEnvironmentSemanticDeterminism (0.00s)
+    --- FAIL: TestEnvironmentSemanticDeterminism/invalid_key_starts_with_digit_-_forward_order (0.00s)
+        plan_semantic_environment_test.go:157: Message = "checks[0].environment key \"1INVALID\" is invalid", want to contain "contains invalid entry \"1INVALID\""
+    --- FAIL: TestEnvironmentSemanticDeterminism/invalid_key_contains_dash_-_forward_order (0.00s)
+        plan_semantic_environment_test.go:157: Message = "checks[0].environment key \"INVALID-KEY\" is invalid", want to contain "contains invalid entry \"INVALID-KEY\""
+    --- FAIL: TestEnvironmentSemanticDeterminism/key_with_slash_-_RFC_6901_encoded (0.00s)
+        plan_semantic_environment_test.go:148: InstancePath = "/checks/0/environment/PATH/TO", want "/checks/0/environment/PATH~1TO"
+        plan_semantic_environment_test.go:157: Message = "checks[0].environment key \"PATH/TO\" is invalid", want to contain "contains invalid entry \"PATH/TO\""
+    --- FAIL: TestEnvironmentSemanticDeterminism/key_with_tilde_-_RFC_6901_encoded (0.00s)
+        plan_semantic_environment_test.go:148: InstancePath = "/checks/0/environment/USER~NAME", want "/checks/0/environment/USER~0NAME"
+        plan_semantic_environment_test.go:157: Message = "checks[0].environment key \"USER~NAME\" is invalid", want to contain "contains invalid entry \"USER~NAME\""
+    --- FAIL: TestEnvironmentSemanticDeterminism/key_with_both_slash_and_tilde_-_RFC_6901_encoded (0.00s)
+        plan_semantic_environment_test.go:148: InstancePath = "/checks/0/environment/PATH/~HOME", want "/checks/0/environment/PATH~1~0HOME"
+        plan_semantic_environment_test.go:157: Message = "checks[0].environment key \"PATH/~HOME\" is invalid", want to contain "contains invalid entry \"PATH/~HOME\""
+    --- FAIL: TestEnvironmentSemanticDeterminism/multiple_invalid_keys_-_different_insertion_orders_produce_same_first_error (0.00s)
+        plan_semantic_environment_test.go:157: Message = "checks[0].environment key \"FIRST-KEY\" is invalid", want to contain "contains invalid entry \"FIRST-KEY\""
+--- FAIL: TestEnvironmentKeyWithSlashAndTilde (0.00s)
+    plan_semantic_environment_test.go:194: InstancePath = "/checks/0/environment/DATA/~PATH/FILE", want "/checks/0/environment/DATA~1~0PATH~1FILE" (RFC 6901 encoded)
+    plan_semantic_environment_test.go:210: Message = "checks[0].environment key \"DATA/~PATH/FILE\" is invalid", want "checks[0].environment contains invalid entry \"DATA/~PATH/FILE\""
+--- FAIL: TestEnvironmentValidationOrderIndependent (0.00s)
+    plan_semantic_environment_test.go:291: InstancePath = "/checks/0/environment/BAD~TILDE", want "/checks/0/environment/BAD~0TILDE"
+    plan_semantic_environment_test.go:297: Message = "checks[0].environment key \"BAD~TILDE\" is invalid", want "checks[0].environment contains invalid entry \"BAD~TILDE\""
+--- FAIL: TestValidatePlanSemanticMatrixChecks (0.00s)
+    --- FAIL: TestValidatePlanSemanticMatrixChecks/checks_0_mode_missing (0.00s)
+        plan_semantic_matrix_checks_test.go:66: Keyword = "type", want "enum"
+--- FAIL: TestValidatePlanSemanticMatrixFull_Part1 (0.00s)
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/act_id/placeholder_todo (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "act_id \"TODO\" is invalid", want substring "invalid act_id" for act_id/placeholder_todo
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/act_id/placeholder_tbd (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "act_id \"TBD\" is invalid", want substring "invalid act_id" for act_id/placeholder_tbd
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/act_id/placeholder_unknown (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "act_id \"UNKNOWN\" is invalid", want substring "invalid act_id" for act_id/placeholder_unknown
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/act_id/empty (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "act_id \"\" is invalid", want substring "invalid act_id" for act_id/empty
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/act_id/lowercase_prefix (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "act_id \"act-lowercase\" is invalid", want substring "invalid act_id" for act_id/lowercase_prefix
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/act_id/too_short (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "act_id \"ACT-A\" is invalid", want substring "invalid act_id" for act_id/too_short
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/act_id/invalid_chars (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "act_id \"ACT_LOWERCASE\" is invalid", want substring "invalid act_id" for act_id/invalid_chars
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/baseline_commit_oid/short (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "baseline.commit_oid \"abc123\" is not a valid 40- or 64-character hex OID", want substring "must be a full lowercase Git OID" for baseline_commit_oid/short
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/baseline_commit_oid/invalid_chars (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "baseline.commit_oid \"g1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2\" is not a valid 40- or 64-character hex OID", want substring "must be a full lowercase Git OID" for baseline_commit_oid/invalid_chars
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/baseline_commit_oid/uppercase (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "baseline.commit_oid \"ABCDEF0123456789ABCDEF0123456789ABCDEF01\" is not a valid 40- or 64-character hex OID", want substring "must be a full lowercase Git OID" for baseline_commit_oid/uppercase
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part1/baseline_tree_oid/short (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "baseline.tree_oid \"abc123\" is not a valid 40- or 64-character hex OID", want substring "must be a full lowercase Git OID" for baseline_tree_oid/short
+--- FAIL: TestValidatePlanSemanticMatrixFull_Part2 (0.03s)
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/execution_mode/missing (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for execution_mode/missing
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want enum for execution_mode/missing
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "execution.mode is required", want substring "is required and must be one of" for execution_mode/missing
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/execution_mode/empty (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for execution_mode/empty
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/execution_mode/whitespace (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for execution_mode/whitespace
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "execution.mode is empty or whitespace", want substring "is whitespace-only" for execution_mode/whitespace
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/execution_mode/unknown (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for execution_mode/unknown
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "execution.mode \"unknown_mode\" is not in the closed enum (only serial_fail_fast)", want substring "is not a supported execution mode" for execution_mode/unknown
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/execution_mode/invalid_value (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for execution_mode/invalid_value
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "execution.mode \"parallel\" is not in the closed enum (only serial_fail_fast)", want substring "is not a supported execution mode" for execution_mode/invalid_value
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks/empty (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = invalid_type, want semantic_constraint_failed for checks/empty
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want minItems for checks/empty
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks is not an array", want substring "must be between 1 and" for checks/empty
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks/zero_length (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for checks/zero_length
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want minItems for checks/zero_length
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks must be non-empty", want substring "must be between 1 and" for checks/zero_length
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks/exceeds_max (0.03s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want minItems for checks/exceeds_max
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks count 4097 exceeds 4096", want substring "must be between 1 and" for checks/exceeds_max
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_id/empty (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for checks_0_id/empty
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want type for checks_0_id/empty
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].id is required", want substring "is invalid" for checks_0_id/empty
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_mode/missing (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for checks_0_mode/missing
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].mode \"\" is not run|exclude", want substring "has unknown mode" for checks_0_mode/missing
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_mode/invalid (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for checks_0_mode/invalid
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].mode \"unknown_mode\" is not run|exclude", want substring "has unknown mode" for checks_0_mode/invalid
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_argv/empty (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for checks_0_argv/empty
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want minItems for checks_0_argv/empty
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].argv is required", want substring "must be between 1 and" for checks_0_argv/empty
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_argv/zero_length (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for checks_0_argv/zero_length
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want minItems for checks_0_argv/zero_length
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].argv is required", want substring "must be between 1 and" for checks_0_argv/zero_length
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_argv/placeholder_element (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].argv[0] \"TODO\" is invalid", want substring "is invalid or contains a placeholder" for checks_0_argv/placeholder_element
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_argv/empty_element (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].argv[0] \"\" is invalid", want substring "is invalid or contains a placeholder" for checks_0_argv/empty_element
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_argv/null_byte (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].argv[0] \"go\\x00build\" is invalid", want substring "is invalid or contains a placeholder" for checks_0_argv/null_byte
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_working_directory/empty (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want path_policy_violation for checks_0_working_directory/empty
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want x-leamas-path-policy for checks_0_working_directory/empty
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].working_directory is required", want substring "must be a non-empty path" for checks_0_working_directory/empty
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_working_directory/absolute (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = semantic_constraint_failed, want path_policy_violation for checks_0_working_directory/absolute
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want x-leamas-path-policy for checks_0_working_directory/absolute
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].working_directory \"/absolute/path\" is invalid: plancontract: invalid_repo_path: must be a non-empty repository-relative path", want substring "must not be an absolute path (no leading separator)" for checks_0_working_directory/absolute
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_working_directory/parent_escape (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = semantic_constraint_failed, want path_policy_violation for checks_0_working_directory/parent_escape
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want x-leamas-path-policy for checks_0_working_directory/parent_escape
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].working_directory \"../escape\" is invalid: plancontract: invalid_repo_path: must not escape the repository", want substring "must not contain a parent-traversal segment" for checks_0_working_directory/parent_escape
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part2/checks_0_working_directory/placeholder (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = semantic_constraint_failed, want path_policy_violation for checks_0_working_directory/placeholder
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want x-leamas-path-policy for checks_0_working_directory/placeholder
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].working_directory \"TODO\" is invalid: plancontract: invalid_repo_path: must be a non-empty repository-relative path", want substring "must not contain a closure placeholder" for checks_0_working_directory/placeholder
+--- FAIL: TestValidatePlanSemanticMatrixFull_Part3 (0.00s)
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_0_timeout_seconds/zero (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for checks_0_timeout_seconds/zero
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want type for checks_0_timeout_seconds/zero
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].timeout_seconds is required", want substring "must be between 1 and" for checks_0_timeout_seconds/zero
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_0_timeout_seconds/negative (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].timeout_seconds -1 is not in [1, 600]", want substring "must be between 1 and" for checks_0_timeout_seconds/negative
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_0_timeout_seconds/exceeds_max (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].timeout_seconds 601 is not in [1, 600]", want substring "must be between 1 and" for checks_0_timeout_seconds/exceeds_max
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_0_environment/nil (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = invalid_type, want semantic_constraint_failed for checks_0_environment/nil
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].environment is not an object", want substring "must be an object with at most" for checks_0_environment/nil
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_0_environment/invalid_key_starts_with_digit (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].environment key \"1INVALID\" is invalid", want substring "contains invalid entry" for checks_0_environment/invalid_key_starts_with_digit
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_0_environment/invalid_key_special_chars (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].environment key \"INVALID-KEY\" is invalid", want substring "contains invalid entry" for checks_0_environment/invalid_key_special_chars
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/reason_missing (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for checks_exclusion/reason_missing
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want type for checks_exclusion/reason_missing
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].reason is required for exclude mode", want substring "is required and must be compact final prose" for checks_exclusion/reason_missing
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/reason_placeholder (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].reason \"TODO\" is invalid", want substring "is required and must be compact final prose" for checks_exclusion/reason_placeholder
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/reason_with_newline (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].reason \"Reason with\\nnewline\" is invalid", want substring "is required and must be compact final prose" for checks_exclusion/reason_with_newline
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/reason_with_carriage_return (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].reason \"Reason with\\rreturn\" is invalid", want substring "is required and must be compact final prose" for checks_exclusion/reason_with_carriage_return
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/reason_too_long (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0].reason \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" is invalid", want substring "is required and must be compact final prose" for checks_exclusion/reason_too_long
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/with_argv (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0] is exclude-mode but carries argv", want substring "contains forbidden field" for checks_exclusion/with_argv
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/with_working_directory (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0] is exclude-mode but carries working_directory", want substring "contains forbidden field" for checks_exclusion/with_working_directory
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/with_timeout (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0] is exclude-mode but carries timeout_seconds", want substring "contains forbidden field" for checks_exclusion/with_timeout
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_exclusion/with_environment (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0] is exclude-mode but carries environment", want substring "contains forbidden field" for checks_exclusion/with_environment
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part3/checks_run/with_reason (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = forbidden_presence, want semantic_constraint_failed for checks_run/with_reason
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "checks[0] is run-mode but carries a reason", want substring "runnable check contains exclusion reason" for checks_run/with_reason
+--- FAIL: TestValidatePlanSemanticMatrixFull_Part4 (0.03s)
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/artifacts_0_id/empty (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = required_property_missing, want semantic_constraint_failed for artifacts_0_id/empty
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = required, want type for artifacts_0_id/empty
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "artifacts[0].id is required", want substring "is invalid" for artifacts_0_id/empty
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/artifacts_0_path/parent_escape (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "artifacts[0].path \"../escape\" is invalid: plancontract: invalid_repo_path: must not escape the repository", want substring "must be a non-empty repository-relative path" for artifacts_0_path/parent_escape
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/artifacts_0_required/missing (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = invalid_type, want semantic_constraint_failed for artifacts_0_required/missing
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want required for artifacts_0_required/missing
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "artifacts[0].required must be a boolean", want substring "is missing" for artifacts_0_required/missing
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/artifacts_0_max_bytes/zero (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "artifacts[0].max_bytes 0 is not a positive integer", want substring "must be positive" for artifacts_0_max_bytes/zero
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/artifacts_0_max_bytes/negative (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "artifacts[0].max_bytes -1 is not a positive integer", want substring "must be positive" for artifacts_0_max_bytes/negative
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/artifacts_0_role/invalid (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:56: InstancePath = "/policy/forbid_tracked_full_digests", want "/artifacts/0/role" for artifacts_0_role/invalid
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for artifacts_0_role/invalid
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "policy.forbid_tracked_full_digests must be true", want substring "is invalid" for artifacts_0_role/invalid
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/artifacts/exceeds_max (0.02s)
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want minItems for artifacts/exceeds_max
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "artifacts count 4097 exceeds 4096", want substring "artifacts count exceeds" for artifacts/exceeds_max
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/policy_require_clean_before/missing (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = semantic_constraint_failed, want required_property_missing for policy_require_clean_before/missing
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want required for policy_require_clean_before/missing
+        plan_semantic_matrix_full_helpers_test.go:65: PropertyName = "", want "require_clean_before" for policy_require_clean_before/missing
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "policy.require_clean_before must be a boolean", want substring "missing required policy field" for policy_require_clean_before/missing
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/policy_require_clean_after/missing (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:59: Code = semantic_constraint_failed, want required_property_missing for policy_require_clean_after/missing
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want required for policy_require_clean_after/missing
+        plan_semantic_matrix_full_helpers_test.go:65: PropertyName = "", want "require_clean_after" for policy_require_clean_after/missing
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "policy.require_clean_after must be a boolean", want substring "missing required policy field" for policy_require_clean_after/missing
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/policy_require_diff_check/missing (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:56: InstancePath = "/policy/forbid_tracked_full_digests", want "/policy/require_diff_check" for policy_require_diff_check/missing
+        plan_semantic_matrix_full_helpers_test.go:59: Code = semantic_constraint_failed, want required_property_missing for policy_require_diff_check/missing
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want required for policy_require_diff_check/missing
+        plan_semantic_matrix_full_helpers_test.go:65: PropertyName = "", want "require_diff_check" for policy_require_diff_check/missing
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "policy.forbid_tracked_full_digests must be true", want substring "missing required policy field" for policy_require_diff_check/missing
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/policy_profile/unknown (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:56: InstancePath = "/policy/forbid_tracked_full_digests", want "/policy_profile" for policy_profile/unknown
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for policy_profile/unknown
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "policy.forbid_tracked_full_digests must be true", want substring "is unknown" for policy_profile/unknown
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/policy_profile/not_implemented (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:56: InstancePath = "/policy/forbid_tracked_full_digests", want "/policy_profile" for policy_profile/not_implemented
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want enum for policy_profile/not_implemented
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "policy.forbid_tracked_full_digests must be true", want substring "not yet implemented" for policy_profile/not_implemented
+    --- FAIL: TestValidatePlanSemanticMatrixFull_Part4/policy_profile/missing_check (0.00s)
+        plan_semantic_matrix_full_helpers_test.go:56: InstancePath = "/policy/forbid_tracked_full_digests", want "/checks" for policy_profile/missing_check
+        plan_semantic_matrix_full_helpers_test.go:62: Keyword = type, want minItems for policy_profile/missing_check
+        plan_semantic_matrix_full_helpers_test.go:65: PropertyName = "", want "focused-count-1" for policy_profile/missing_check
+        plan_semantic_matrix_full_helpers_test.go:68: Message = "policy.forbid_tracked_full_digests must be true", want substring "missing or non-matching check" for policy_profile/missing_check
+--- FAIL: TestValidatePlanSemanticMatrixPolicy (0.00s)
+    --- FAIL: TestValidatePlanSemanticMatrixPolicy/policy_require_clean_before_missing (0.00s)
+        plan_semantic_matrix_policy_test.go:61: Code = semantic_constraint_failed, want required_property_missing
+        plan_semantic_matrix_policy_test.go:64: Keyword = "type", want "required"
+    --- FAIL: TestValidatePlanSemanticMatrixPolicy/policy_require_diff_check_missing (0.00s)
+        plan_semantic_matrix_policy_test.go:58: InstancePath = "/policy/forbid_tracked_full_digests", want "/policy/require_diff_check"
+        plan_semantic_matrix_policy_test.go:61: Code = semantic_constraint_failed, want required_property_missing
+        plan_semantic_matrix_policy_test.go:64: Keyword = "type", want "required"
+    --- FAIL: TestValidatePlanSemanticMatrixPolicy/policy_require_clean_after_missing (0.00s)
+        plan_semantic_matrix_policy_test.go:61: Code = semantic_constraint_failed, want required_property_missing
+        plan_semantic_matrix_policy_test.go:64: Keyword = "type", want "required"
+--- FAIL: TestValidatePlanSemanticMatrixRoot (0.00s)
+    --- FAIL: TestValidatePlanSemanticMatrixRoot/execution_mode_missing (0.00s)
+        plan_semantic_matrix_root_test.go:75: Code = required_property_missing, want semantic_constraint_failed
+        plan_semantic_matrix_root_test.go:78: Keyword = "required", want "enum"
+    --- FAIL: TestValidatePlanSemanticMatrixRoot/execution_mode_empty (0.00s)
+        plan_semantic_matrix_root_test.go:78: Keyword = "type", want "enum"
+    --- FAIL: TestValidatePlanSemanticMatrixRoot/execution_mode_unknown (0.00s)
+        plan_semantic_matrix_root_test.go:78: Keyword = "type", want "enum"
+    --- FAIL: TestValidatePlanSemanticMatrixRoot/checks_empty (0.00s)
+        plan_semantic_matrix_root_test.go:75: Code = invalid_type, want semantic_constraint_failed
+        plan_semantic_matrix_root_test.go:78: Keyword = "type", want "minItems"
+--- FAIL: TestPlanPolicyRequiredErrorPlanDiagnosticsMixedFields (0.00s)
+    plan_semantic_policy_test.go:156: unknown diag PropertyName = "unknown_field,another_unknown", want "another_unknown,unknown_field"
+    plan_semantic_policy_test.go:160: unknown diag Message = "unknown policy field(s): unknown_field, another_unknown", want "unknown policy field(s): another_unknown, unknown_field"
+--- FAIL: TestRunnerAuthorityToolReleaseExactWithoutToolRejected (0.00s)
+    plan_semantic_runner_authority_composed_test.go:67: Code = "required_property_missing", want "semantic_constraint_failed"
+--- FAIL: TestSemanticTaxonomyValidatePlanIntegration (0.00s)
+    --- FAIL: TestSemanticTaxonomyValidatePlanIntegration/MissingPolicyFieldProducesDocumentedDiagnostic (0.00s)
+        plan_semantic_taxonomy_parity_part2_test.go:211: /policy/require_diff_check not found in diagnostics
+--- FAIL: TestCloseRunPublishesCompleteArtifactSet (0.00s)
+    publication_test.go:40: PublishArtifactSet: closure publication requires Linux same-filesystem transaction support
+--- FAIL: TestCloseRunExistingIdenticalSetIsIdempotent (0.00s)
+    publication_test.go:83: closure publication requires Linux same-filesystem transaction support
+--- FAIL: TestCloseRunExistingConflictingSetFailsClosed (0.00s)
+    publication_test.go:94: closure publication requires Linux same-filesystem transaction support
+--- FAIL: TestCloseRunRecoversInterruptedPublication (0.00s)
+    publication_test.go:112: interrupted publication did not leave recovery marker: stat /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-PJjf9x/TestCloseRunRecoversInterruptedPublication1452264435/001/.leamas-close-publication.json: no such file or directory
+--- FAIL: TestRunClosureV2RejectsAuthoritativeContractViolationAtStep7 (0.24s)
+    run_v2_authority_test.go:353: expected precise Step 7 ValidatePlan error, got parse candidate plan: plan rejected by canonical validator: plancontract: invalid_baseline_oid at baseline.commit_oid: baseline.commit_oid "TO_BE_FILLED" is not a valid 40- or 64-character hex OID
+--- FAIL: TestValidateRunnerAuthority_SubjectExact (0.00s)
+    runner_authority_test.go:23: ValidateRunnerAuthority(subject_exact with empty tool) = runner_authority.: runner_authority.subject_exact must not carry a tool block, want nil
+--- FAIL: TestValidateToolBlock_InvalidRevision (0.00s)
+    --- FAIL: TestValidateToolBlock_InvalidRevision/too_short (0.00s)
+        runner_authority_test.go:103: ValidateRunnerAuthority() with revision="abc123" error = runner_authority.: runner_authority.tool.revision is not a valid 40- or 64-character lowercase hex OID, want containing "must be 40 characters"
+    --- FAIL: TestValidateToolBlock_InvalidRevision/too_long (0.00s)
+        runner_authority_test.go:103: ValidateRunnerAuthority() with revision="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" error = runner_authority.: runner_authority.tool.revision is not a valid 40- or 64-character lowercase hex OID, want containing "must be 40 characters"
+--- FAIL: TestValidateToolBlock_InvalidBinarySHA256 (0.00s)
+    --- FAIL: TestValidateToolBlock_InvalidBinarySHA256/too_short (0.00s)
+        runner_authority_test.go:127: ValidateRunnerAuthority() with binary_sha256="abc123" error = runner_authority.: runner_authority.tool.binary_sha256 is not a 64-character lowercase hexadecimal string, want containing "must be 64 characters"
+    --- FAIL: TestValidateToolBlock_InvalidBinarySHA256/too_long (0.00s)
+        runner_authority_test.go:127: ValidateRunnerAuthority() with binary_sha256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" error = runner_authority.: runner_authority.tool.binary_sha256 is not a 64-character lowercase hexadecimal string, want containing "must be 64 characters"
+--- FAIL: TestInvalidPlanMatrix_MissingContractVersion (0.00s)
+    v2_invalid_plan_matrix_test.go:150: expected nested instance_path=/contract_version, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: missing_field at contract_version: contract_version is required /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_MissingBaseline (0.00s)
+    v2_invalid_plan_matrix_test.go:182: expected nested instance_path=/baseline, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: missing_field at baseline: baseline is required /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_MalformedBaselineCommit (0.00s)
+    v2_invalid_plan_matrix_test.go:199: expected nested code=semantic_validation_failed in detail, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: invalid_baseline_oid at baseline.commit_oid: baseline.commit_oid "not-a-valid-oid" is not a valid 40- or 64-character hex OID /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_MalformedBaselineTree (0.00s)
+    v2_invalid_plan_matrix_test.go:216: expected nested code=semantic_validation_failed in detail, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: invalid_baseline_oid at baseline.tree_oid: baseline.tree_oid "NOT-HEX" is not a valid 40- or 64-character hex OID /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_EmptyChecks (0.00s)
+    v2_invalid_plan_matrix_test.go:232: expected nested instance_path=/checks, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: missing_field at checks: checks must be non-empty /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_DuplicateCheckID (0.00s)
+    v2_invalid_plan_matrix_test.go:251: expected nested code=semantic_validation_failed in detail, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: duplicate_check_id at checks[1].id: duplicate check id "dup" at checks[1] /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_UnknownCheckMode (0.00s)
+    v2_invalid_plan_matrix_test.go:267: expected nested instance_path=/checks/0/mode, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: invalid_mode at checks[0].mode: checks[0].mode "spaceship" is not run|exclude /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_RunCheckMissingWorkingDirectory (0.00s)
+    v2_invalid_plan_matrix_test.go:284: expected nested instance_path=/checks/0/working_directory, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: missing_field at checks[0].working_directory: checks[0].working_directory is required /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_RunCheckMissingTimeoutSeconds (0.00s)
+    v2_invalid_plan_matrix_test.go:301: expected nested instance_path=/checks/0/timeout_seconds, got [{frozen_plan_invalid plan validation [plan_parse_failed] /plan: plan rejected by canonical validator: plancontract: missing_field at checks[0].timeout_seconds: checks[0].timeout_seconds is required /plan code=plan_parse_failed keyword=parse schema=/plan}]
+--- FAIL: TestInvalidPlanMatrix_FullRunnerEndToEnd (0.50s)
+    v2_invalid_plan_matrix_test.go:383: expected frozen_plan_invalid, got frozen_plan_not_blob: parse frozen plan: plan rejected by canonical validator: plancontract: invalid_act_id at act_id: act_id "X" is invalid
+FAIL
+FAIL	github.com/s1onique/leamas/internal/factory/closure	248.254s
+ok  	github.com/s1onique/leamas/internal/factory/closure/evaltest	2.250s
+--- FAIL: TestGateOsRunnerStartWaitContract (0.27s)
+    --- FAIL: TestGateOsRunnerStartWaitContract/success (0.00s)
+        gate_runner_lifecycle_test.go:141: StartErr = fork/exec /bin/true: no such file or directory, want nil
+    --- FAIL: TestGateOsRunnerStartWaitContract/nonzero_exit (0.00s)
+        gate_runner_lifecycle_test.go:165: StartErr = fork/exec /bin/false: no such file or directory, want nil
+FAIL
+FAIL	github.com/s1onique/leamas/internal/factory/closure/evidence	5.714s
+ok  	github.com/s1onique/leamas/internal/factory/closure/plancontract	2.777s
+?   	github.com/s1onique/leamas/internal/factory/closure/schema	[no test files]
+ok  	github.com/s1onique/leamas/internal/factory/coverage	1.216s
+ok  	github.com/s1onique/leamas/internal/factory/digest	43.247s
+ok  	github.com/s1onique/leamas/internal/factory/docs	2.829s
+ok  	github.com/s1onique/leamas/internal/factory/doctrine	1.508s
+ok  	github.com/s1onique/leamas/internal/factory/doctrinecompiler	12.996s

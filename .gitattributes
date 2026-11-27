@@ -1,0 +1,7 @@
+# The patches of the repository are **artefacts**: they carry the verbatim
+# context of a foreign tree, and the whitespace of that context is not the
+# whitespace of this repository. The whitespace check of the diff is not
+# applied to them.
+*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+.factory/evidence/**/*.log whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+.factory/evidence/**/*.txt whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

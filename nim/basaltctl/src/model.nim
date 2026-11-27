@@ -91,11 +91,32 @@ type
     rpCommitted           ## the activation is committed; the obligation is resolved
     rpFailed              ## the restoration failed; the obligation is unresolved
 
+  Ownership* = enum
+    ovOwned       ## the processes belong to the control group of the unit
+    ovExternal    ## the processes belong to **another** control group: the
+                  ## external ownership is positively established
+    ovUnknown     ## the ownership could not be established: an unknown
+                  ## ownership authorises **no** mutation
+
+  OwnershipResult* = object
+    ownership*: Ownership
+    detail*: string
+
+  UnitConfig* = object
+    known*: bool        ## false: the effective configuration could not be read
+    digest*: string     ## the digest of the effective execution configuration
+
   RecoveryContract* = object
     profile*: string
     status*: seq[string]
     stop*: seq[string]
     start*: seq[string]
+    ## The digest of the **effective execution configuration** of the
+    ## persistent service of the incumbent, as it was when the contract
+    ## was persisted. The restoration may only execute the unit whose
+    ## effective configuration still carries this digest: a digest of
+    ## the record alone does not establish the authority to execute.
+    unitConfigDigest*: string
     ## The **persistent service** that owns the incumbent. The
     ## restoration starts this unit and not a program of the controller:
     ## a program that the controller starts belongs to the controller's
@@ -324,6 +345,12 @@ proc canonicalBytesOf(contract: RecoveryContract): seq[byte] =
     canonical.add "\n" & command
   canonical.add "\n--unit--\n" & contract.unit
   canonical.add "\n--process--\n" & contract.processMatch
+  if contract.unitConfigDigest.len > 0:
+    # The effective execution configuration of the persistent service is
+    # part of the content of the contract **only** when it is known.
+    # A historical contract that does not carry it keeps its historical
+    # identity, and such a contract authorises no execution of the unit.
+    canonical.add "\n--unit-config--\n" & contract.unitConfigDigest
   var bytes = newSeq[byte](canonical.len)
   for index, character in canonical:
     bytes[index] = byte(ord(character))
@@ -380,12 +407,18 @@ proc contractIdentityVerified*(contract: RecoveryContract): bool =
 proc contractComplete*(contract: RecoveryContract): bool =
   ## A recovery contract is complete when it names the profile, the three
   ## commands of the incumbent's own control program, the **persistent
-  ## service** that owns the incumbent and the pattern of its processes:
-  ## the restoration uses all of them, and they must all come from the
+  ## service** that owns the incumbent, the pattern of its processes and
+  ## the **effective execution configuration** of that service: the
+  ## restoration uses all of them, and they must all come from the
   ## persisted contract.
+  ##
+  ## The effective configuration is required: a contract that does not
+  ## bind it authorises no execution of the unit, and a restoration
+  ## without it would execute whatever the unit happens to execute now.
   contract.profile.len > 0 and contract.status.len > 0 and
     contract.stop.len > 0 and contract.start.len > 0 and
-    contract.unit.len > 0 and contract.processMatch.len > 0
+    contract.unit.len > 0 and contract.processMatch.len > 0 and
+    contract.unitConfigDigest.len > 0
 
 # --- the configuration -------------------------------------------------------
 
@@ -495,6 +528,7 @@ proc contractToJson(contract: RecoveryContract): JsonNode =
   result["start"] = %contract.start
   result["unit"] = %contract.unit
   result["process_match"] = %contract.processMatch
+  result["unit_config_digest"] = %contract.unitConfigDigest
   result["identity"] = %contract.identity
 
 proc contractOfJson*(node: JsonNode): RecoveryContract =
@@ -504,6 +538,7 @@ proc contractOfJson*(node: JsonNode): RecoveryContract =
   result.start = stringListOf(node, "start")
   result.unit = stringOf(node, "unit", "")
   result.processMatch = stringOf(node, "process_match", "")
+  result.unitConfigDigest = stringOf(node, "unit_config_digest", "")
   result.identity = stringOf(node, "identity", "")
 
 proc recordToJson*(record: RecoveryRecord): JsonNode =

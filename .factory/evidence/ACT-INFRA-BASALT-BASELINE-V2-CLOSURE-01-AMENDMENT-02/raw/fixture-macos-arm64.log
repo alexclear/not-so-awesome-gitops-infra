@@ -1,0 +1,82 @@
+
+[Suite] the lifecycle of the Basalt engine
+  [OK] the capture of a command does not kill the program it started
+  [OK] the capture of a command carries its exact bytes
+  [OK] the exit status of a command is preserved by the single wait
+  [OK] a command that exits normally is reported as a success
+  [OK] a command that is terminated by a signal is distinguished from an exit
+  [OK] a command that exceeds its deadline is killed and is reported as a timeout
+  [OK] the capture of a command is bounded by the capture limit
+  [OK] a persistent descendant writes to a managed log and not to the capture
+  [OK] the capture of a command is created exclusively and privately
+  [OK] the incumbent's vocabulary is matched exactly
+  [OK] a failed GPU discovery is not an empty ledger
+  [OK] a successful asynchronous activation commits the operation
+  [OK] an interruption after the incumbent's shutdown is reconciled
+  [OK] an interruption during the loading of the engine restores the incumbent
+  [OK] a recovery while the engine is active releases the engine first
+  [OK] a failed GPU discovery keeps the restoration unresolved
+  [OK] an unresolved restoration forbids the next activation
+  [OK] a concurrent entry point is refused
+  [OK] an invalid incumbent status authorises nothing
+  [OK] a mismatched model pack halts the activation
+  [OK] the death of the controller after the incumbent's shutdown is recovered
+  [OK] the failure of the engine after a committed activation restores the incumbent
+  [OK] a persistence that cannot be established forbids the mutation of the incumbent
+  [OK] an unknown or unreadable recovery record blocks the activation
+  [OK] a configuration drift cannot change the target of the restoration
+  [OK] the restoration attempts remain bounded
+  [OK] a failed discovery does not authorise the release of the resource
+  [OK] the SSD-backed generation does not qualify as RAM residency
+  [OK] a RAM-backed generation qualifies
+  [OK] the file mapping with a zero fallback counter qualifies
+  [OK] a nonresident fallback fails the policy
+  [OK] the start-up statement of the file tier qualifies
+  [OK] a nonzero file tier at start-up is a fallback
+  [OK] the offset is the boundary of the invocation's evidence
+  [OK] a log without a header establishes no boundary
+  [OK] the generations of the engine's log are not combined
+  [OK] an absent start-up log establishes no residency
+  [OK] a historical positive residency followed by an unrelated invocation does not qualify
+  [OK] the engine's own log is named by the running invocation's announcement
+  [OK] an empty or malformed recovery record blocks the activation
+  [OK] a contract whose digest does not match its content blocks the activation
+  [OK] an unreadable recovery record blocks the activation
+  [OK] an unexpected object at the record path blocks the activation
+  [OK] the reconciliation waits for the lock of the activation
+  [OK] a healthy incumbent that owns the GPU allocations is already restored
+  [OK] an allocation that does not belong to the incumbent is not a restoration
+  [OK] the extraction, the merger and the readiness gate speak one policy
+  [OK] a RAM-backed generation passes the complete readiness gate
+  [OK] an unknown discovery forbids the start of the incumbent
+  [OK] a residual allocation forbids the start of the incumbent
+  [OK] a malformed expert fallback counter fails closed
+  [OK] a malformed fallback counter is not read as an absence
+  [OK] a partial RAM complement is never a full residency
+  [OK] contradictory residency observations fail closed
+  [OK] an operation identity is printable hexadecimal
+  [OK] a legacy operation identity is accepted for compatibility
+  [OK] the boundary of the invocation is established before the start
+  [OK] the log of the model is found in the nested directory of the cache
+  [OK] the digest is printable hexadecimal and it is the correct digest
+  [OK] a legacy recovery record requires an explicit migration
+  [OK] a historical contract identity is verified exactly or refused
+  [OK] a current identity is verified strictly
+  [OK] the validation reports the problems of the configuration
+  [OK] the deployment gate refuses a controller that is not the qualified artifact
+  [OK] the controller of the qualified artifact is allowed to mutate the incumbent
+  [OK] an unknown ownership authorises no mutation of the incumbent
+  [OK] a positively external ownership is interrupted by the persisted command
+  [OK] a drifted effective configuration refuses the execution of the unit
+  [OK] the restoration executes the unit whose effective configuration is bound
+  [OK] the identity of the controller is the identity of the executing artifact
+  [OK] the restored incumbent must belong to its own persistent service
+  [OK] the restored incumbent is owned by its own persistent service
+    [SKIPPED] the witness of the recovery lifecycle needs Linux
+    [SKIPPED] the witness of the recovery lifecycle is not applicable here
+  [OK] the restored incumbent survives the end of the activation's unit
+  [OK] the capture of a command is bounded against a sustained producer
+    [SKIPPED] the witness of the capture descriptors needs Linux
+  [OK] a persistent descendant retains no temporary capture descriptor
+  [OK] a persistent launcher does not inherit the temporary capture
+EXIT=0

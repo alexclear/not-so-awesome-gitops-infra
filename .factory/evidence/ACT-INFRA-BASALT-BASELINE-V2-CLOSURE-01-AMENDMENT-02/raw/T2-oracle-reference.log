@@ -1,0 +1,14 @@
+=== RUN   TestDogfoodT2ClaimListSelection
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-OwkmN4/TestDogfoodT2ClaimListSelection2908278503/001/run-test-20260101T000000Z-dogfood02
+created claim: claim-alpha
+run bundle: run-test-20260101T000000Z-dogfood02
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-OwkmN4/TestDogfoodT2ClaimListSelection2908278503/001/run-test-20260101T000000Z-dogfood02/claims/claim-alpha.json
+created claim: claim-beta
+run bundle: run-test-20260101T000000Z-dogfood02
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-OwkmN4/TestDogfoodT2ClaimListSelection2908278503/001/run-test-20260101T000000Z-dogfood02/claims/claim-beta.json
+created claim: claim-gamma
+run bundle: run-test-20260101T000000Z-dogfood02
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-OwkmN4/TestDogfoodT2ClaimListSelection2908278503/001/run-test-20260101T000000Z-dogfood02/claims/claim-gamma.json
+--- PASS: TestDogfoodT2ClaimListSelection (0.00s)
+PASS
+ok  	github.com/s1onique/leamas/cmd/leamas	0.261s

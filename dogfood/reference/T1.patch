@@ -1,159 +1,36 @@
+diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
+index b7b69d2..5916d30 100644
 --- a/cmd/leamas/claim_commands.go
 +++ b/cmd/leamas/claim_commands.go
-@@ -141,12 +141,6 @@
- 	// Limit is the maximum number of claim records that the command
- 	// prints. Zero means every record.
- 	Limit int
--	// ClaimID selects one record by its identity. An empty value prints
--	// every record.
--	ClaimID string
--	// TableOut is the file that receives the rendered table. An empty
--	// value prints the table on the standard output.
--	TableOut string
+@@ -138,6 +138,9 @@ type claimListOptions struct {
+ 	Root  string
+ 	RunID string
+ 	JSON  bool
++	// Limit is the maximum number of claim records that the command
++	// prints. Zero means every record.
++	Limit int
  }
  
  func runWitnessClaimList(args []string) int {
-@@ -157,7 +151,6 @@
+@@ -147,6 +150,7 @@ func runWitnessClaimList(args []string) int {
+ 	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
- 	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
--	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
++	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
  
  	if err := fs.Parse(args); err != nil {
  		return 1
-@@ -197,17 +190,6 @@
- 		claims = claims[:opts.Limit]
+@@ -181,6 +185,13 @@ func runWitnessClaimList(args []string) int {
+ 		return 1
  	}
  
--	// The selection keeps the order of the records that it keeps.
--	if opts.ClaimID != "" {
--		selected := make([]claim.Claim, 0, 1)
--		for _, c := range claims {
--			if string(c.ID) == opts.ClaimID {
--				selected = append(selected, c)
--			}
--		}
--		claims = selected
--	}
--
++	// The limit bounds the number of records that the command prints. A
++	// limit that is absent, or that is not positive, prints every
++	// record: the existing behaviour is not changed.
++	if opts.Limit > 0 && len(claims) > opts.Limit {
++		claims = claims[:opts.Limit]
++	}
++
  	if opts.JSON {
  		type claimSummary struct {
  			ID            string `json:"id"`
-@@ -251,106 +233,7 @@
- 
- 	return 0
- }
--
--// runWitnessClaimTable renders the claim records of a run bundle as a
--// table: a header row, an aligned body, a stable order and a total line.
--//
--// The order of the rows is the order of the records of the bundle, and it
--// does not depend on the order of the filesystem.
--func runWitnessClaimTable(args []string) int {
--	var opts claimListOptions
--	fs := flag.NewFlagSet("table", flag.ContinueOnError)
--	fs.SetOutput(os.Stderr)
--	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
--	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
--	fs.StringVar(&opts.TableOut, "out", "", "file that receives the table (optional)")
- 
--	if err := fs.Parse(args); err != nil {
--		return 1
--	}
--	if opts.RunID == "" {
--		fmt.Fprintln(os.Stderr, "ERROR: claim table requires --run-id")
--		return 1
--	}
--	if opts.Root == "" {
--		fmt.Fprintln(os.Stderr, "ERROR: run bundle root must be non-empty")
--		return 1
--	}
--
--	runID := runbundle.RunID(opts.RunID)
--	if err := runbundle.ValidateRunID(runID); err != nil {
--		fmt.Fprintf(os.Stderr, "ERROR: invalid run ID: %v\n", err)
--		return 1
--	}
--
--	bundle, _, err := runbundle.Open(opts.Root, runID)
--	if err != nil {
--		printRunBundleError(opts.Root, runID, err)
--		return 1
--	}
--
--	store := claim.NewStore(bundle)
--	claims, err := listClaims(store)
--	if err != nil {
--		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
--		return 1
--	}
--
--	headers := []string{"CLAIM", "STATUS", "VERDICT", "SUMMARY"}
--	widths := make([]int, len(headers))
--	for index, header := range headers {
--		widths[index] = len(header)
--	}
--	for _, c := range claims {
--		cells := []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement}
--		for index, cell := range cells {
--			if len(cell) > widths[index] {
--				widths[index] = len(cell)
--			}
--		}
--	}
--
--	rows := make([][]string, 0, len(claims))
--	for _, c := range claims {
--		rows = append(rows, []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement})
--	}
--
--	var builder strings.Builder
--	writeRow := func(cells []string) {
--		for index, cell := range cells {
--			if index > 0 {
--				builder.WriteString("  ")
--			}
--			if index == len(cells)-1 {
--				builder.WriteString(cell)
--				continue
--			}
--			builder.WriteString(cell)
--			for pad := len(cell); pad < widths[index]; pad++ {
--				builder.WriteString(" ")
--			}
--		}
--		builder.WriteString("\n")
--	}
--
--	writeRow(headers)
--	for _, row := range rows {
--		writeRow(row)
--	}
--	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
--	writeRow([]string{total})
--
--	rendered := builder.String()
--	if opts.TableOut != "" {
--		if err := os.WriteFile(opts.TableOut, []byte(rendered), 0o644); err != nil {
--			fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
--			return 1
--		}
--	}
--	fmt.Print(rendered)
--	return 0
--}
--
- func listClaims(store claim.Store) ([]claim.Claim, error) {
- 	claimsDir := filepath.Join(store.Bundle.Path, "claims")
- 
---- a/cmd/leamas/witness.go
-+++ b/cmd/leamas/witness.go
-@@ -107,8 +107,6 @@
- 	switch args[0] {
- 	case "create":
- 		return runWitnessClaimCreate(args[1:])
--	case "table":
--		return runWitnessClaimTable(args[1:])
- 	case "list":
- 		if deps.ListClaims != nil {
- 			var opts claimListOptions

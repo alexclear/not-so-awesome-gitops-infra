@@ -1,0 +1,18 @@
+/tmp/emtest/restore.sh: line 48: systemctl: command not found
+unit state: 
+attempt 1: the engine was not positively absent; the incumbent was not started
+/tmp/emtest/restore.sh: line 48: systemctl: command not found
+unit state: 
+attempt 2: the engine was not positively absent; the incumbent was not started
+/tmp/emtest/restore.sh: line 48: systemctl: command not found
+unit state: 
+attempt 3: the engine was not positively absent; the incumbent was not started
+/tmp/emtest/restore.sh: line 48: systemctl: command not found
+unit state: 
+attempt 4: the engine was not positively absent; the incumbent was not started
+/tmp/emtest/restore.sh: line 48: systemctl: command not found
+unit state: 
+attempt 5: the engine was not positively absent; the incumbent was not started
+/tmp/emtest/restore.sh: line 48: systemctl: command not found
+unit state: 
+attempt 6: the engine was not positively absent; the incumbent was not started

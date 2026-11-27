@@ -1,0 +1,27 @@
+receipt id=staging-oracles/T1_acceptance_test.go | result=PASS | class=IDENTITY | detail=the frozen digest 7dfb71c72090cb21e13975ff8062665b97c5fa2b4e4d991e76bfb17db3643914 is verified
+receipt id=staging-oracles/T2_acceptance_test.go | result=PASS | class=IDENTITY | detail=the frozen digest 736551ac7dcb3b73285ab6baa14e31f1a43b1c78e16fa2682b1e6bcde8a903bc is verified
+receipt id=staging-oracles/T3_acceptance_test.go | result=PASS | class=IDENTITY | detail=the frozen digest 5c1ef88bdf8915dbd1d635bfb68cfcd861e5a1a283d576bd0220d291a8179c8c is verified
+receipt id=staging-reference/T1.patch | result=PASS | class=IDENTITY | detail=the frozen digest 1df861d790c15ebf44504abbc9fde4e9c38eacea6701d55fdf9ab772e90b0d7d is verified
+receipt id=staging-reference/T2.patch | result=PASS | class=IDENTITY | detail=the frozen digest b6b5b905e5c9c7bb1701f4fb8f3170e004999c9dc1ff9bdc6b3a642491f23920 is verified
+receipt id=staging-reference/T3.patch | result=PASS | class=IDENTITY | detail=the frozen digest b21581452173c5e3a6d39e6d5ce2e87c1b98ce98723e2c94137c177c3d9b0b1e is verified
+receipt id=staging-defective/T1.patch | result=PASS | class=IDENTITY | detail=the frozen digest ad4cb1ac6000e14b51a0fdd458711e55dc9312cf7a8d26d40b211ef108e2e3ff is verified
+receipt id=staging-defective/T2.patch | result=PASS | class=IDENTITY | detail=the frozen digest 92a4365c7b49284e3b5953f873d3332514f940b39539e7f5c4b91e9b216b4a0f is verified
+receipt id=staging-defective/T3.patch | result=PASS | class=IDENTITY | detail=the frozen digest f57bc47d2c2a929492097cf3cdaa9449f4e349cbbb9449effbd3ce116a5e5760 is verified
+receipt id=frozen-commit | result=PASS | class=IDENTITY | detail=the checkout is at the frozen commit e1b54b31ec9c2afb6917804fbab9512bd6f2d8bb
+receipt id=guard | result=PASS | class=PASSED | detail=the regression guard passes against the pristine checkout with the scope [./cmd/leamas/] (see /tmp/dgw3/guard.log)
+=== the task T1 ===
+receipt id=T1-guard | result=PASS | class=PASSED | detail=the regression guard of the task passes against the pristine checkout
+receipt id=T1-oracle-pristine | result=PASS | class=ASSERTION_FAILURE | detail=the task oracle executed and failed against the pristine checkout, as it must
+receipt id=T1-oracle-reference | result=PASS | class=PASSED | detail=the task oracle executed and passes against the known-good reference solution
+receipt id=T1-oracle-defective | result=PASS | class=ASSERTION_FAILURE | detail=the task oracle executed and failed against the deliberately defective solution, as it must
+=== the task T2 ===
+receipt id=T2-guard | result=PASS | class=PASSED | detail=the regression guard of the task passes against the pristine checkout
+receipt id=T2-oracle-pristine | result=PASS | class=ASSERTION_FAILURE | detail=the task oracle executed and failed against the pristine checkout, as it must
+receipt id=T2-oracle-reference | result=PASS | class=PASSED | detail=the task oracle executed and passes against the known-good reference solution
+receipt id=T2-oracle-defective | result=PASS | class=ASSERTION_FAILURE | detail=the task oracle executed and failed against the deliberately defective solution, as it must
+=== the task T3 ===
+receipt id=T3-guard | result=PASS | class=PASSED | detail=the regression guard of the task passes against the pristine checkout
+receipt id=T3-oracle-pristine | result=PASS | class=ASSERTION_FAILURE | detail=the task oracle executed and failed against the pristine checkout, as it must
+receipt id=T3-oracle-reference | result=PASS | class=PASSED | detail=the task oracle executed and passes against the known-good reference solution
+receipt id=T3-oracle-defective | result=PASS | class=ASSERTION_FAILURE | detail=the task oracle executed and failed against the deliberately defective solution, as it must
+the witnesses that failed: 0

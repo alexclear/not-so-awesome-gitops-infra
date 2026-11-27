@@ -115,6 +115,19 @@ proc readFileFrom*(path: string, offset: int64): (bool, string) =
     raise newException(IOError,
       "the file " & path & " exists but could not be read: " & error.msg)
 
+proc readLinkFile*(path: string): string =
+  ## The target of a symbolic link, or an empty string when the link
+  ## cannot be read.
+  ##
+  ## On Linux ``/proc/self/exe`` is the very file that the running
+  ## process executes, and it is the only authority for the identity of
+  ## the running artifact.
+  var buffer = newString(4096)
+  let length = posix.readlink(path.cstring, buffer.cstring, buffer.len)
+  if length <= 0:
+    return ""
+  buffer[0 ..< length]
+
 proc tokenizeWords*(text: string): seq[string] =
   ## Split a text into its words. The punctuation is a separator, so that
   ## ``not-ready`` and ``"not ready"`` are the same two words.

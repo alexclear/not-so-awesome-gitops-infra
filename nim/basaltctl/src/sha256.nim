@@ -167,6 +167,17 @@ proc sha256Hex*(data: openArray[byte]): string =
   state.update(data)
   toHex(state.finish())
 
+proc sha256HexOfText*(text: string): string =
+  ## The digest of a **text**, as printable lowercase hexadecimal.
+  ##
+  ## The digest of a text and the digest of the same text as bytes are
+  ## the same digest: the bytes of the text are the bytes of its UTF-8
+  ## encoding, and the encoding is the one of the platform.
+  var bytes = newSeq[byte](text.len)
+  for index, character in text:
+    bytes[index] = byte(ord(character))
+  sha256Hex(bytes)
+
 proc finishLegacy(state: Sha256State): string =
   ## The digest in the **legacy** encoding: sixty-four bytes, eight per
   ## word, from the most significant byte of the word down.

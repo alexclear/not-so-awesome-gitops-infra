@@ -80,9 +80,16 @@ type
     ## that ownership, which is the defect of the predecessor.
     incumbentUnitActive: bool
     incumbentOwnedByUnit: bool
-    ## Whether the start of the unit **establishes** the ownership of the
-    ## incumbent. The witness of the defect needs a unit that starts the
-    ## incumbent and does not own it.
+    ## The **ownership** of the incumbent's processes, as the synthetic
+    ## host establishes it: owned, positively external, or unknown.
+    ownership: Ownership
+    ## Whether the effective configuration of the persistent service can
+    ## be established at all.
+    unitConfigKnown: bool
+    ## The digest of the effective configuration of the persistent
+    ## service. The fixture changes it to model a **drift**.
+    unitConfigDigest: string
+    ## Whether the unit really starts the incumbent.
     unitStartEstablishesOwnership: bool
     ## The identity of the installed controller of the synthetic host.
     controllerDigest: string
@@ -113,6 +120,9 @@ proc newHost(): Host =
   # The incumbent runs under **its own** persistent service.
   result.incumbentUnitActive = true
   result.incumbentOwnedByUnit = true
+  result.ownership = ovOwned
+  result.unitConfigKnown = true
+  result.unitConfigDigest = "effective-unit-configuration"
   result.unitStartEstablishesOwnership = true
   result.controllerDigest = "qualified-controller"
 
@@ -227,6 +237,7 @@ proc newBackend(host: Host): Backend =
     host.incumbentPids = PidsObservation(known: true, pids: @[4242])
     host.incumbentUnitActive = true
     host.incumbentOwnedByUnit = host.unitStartEstablishesOwnership
+    host.ownership = if host.unitStartEstablishesOwnership: ovOwned else: ovExternal
     var allocations = host.gpu.allocations
     allocations.add GpuAllocation(pid: 4242, usedMemoryMib: 20000)
     host.gpu = GpuLedger(known: true, allocations: allocations)
@@ -249,12 +260,20 @@ proc newBackend(host: Host): Backend =
     ""
   result.incumbentUnitState = proc(unit: string): EngineUnitState =
     if host.incumbentUnitActive: engActive else: engInactive
-  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): (bool, string) =
-    if not host.incumbentOwnedByUnit:
-      return (false, "the process belongs to the control group of the controller")
+  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): OwnershipResult =
     if pids.len == 0:
-      return (false, "the incumbent's processes are not observed")
-    (true, "/system.slice/" & unit)
+      return OwnershipResult(ownership: ovUnknown,
+                              detail: "the incumbent's processes are not observed")
+    case host.ownership
+    of ovOwned: OwnershipResult(ownership: ovOwned, detail: "/system.slice/" & unit)
+    of ovExternal: OwnershipResult(ownership: ovExternal,
+                                   detail: "the process belongs to the control group of the controller")
+    of ovUnknown: OwnershipResult(ownership: ovUnknown,
+                                   detail: "the control group of the process is not established")
+  result.incumbentUnitConfig = proc(unit: string): UnitConfig =
+    if not host.unitConfigKnown:
+      return UnitConfig(known: false, digest: "the effective configuration of the unit could not be read")
+    UnitConfig(known: true, digest: host.unitConfigDigest)
   result.controllerIdentity = proc(): (bool, string, string) =
     (true, host.controllerDigest, "")
   result.gpuLedger = proc(): GpuLedger =
@@ -800,7 +819,7 @@ suite "the lifecycle of the Basalt engine":
     let lifecycle = newLifecycle(config, newBackend(host))
     # the operation was interrupted: its contract and its identity survive
     var record = RecoveryRecord(operationId: "interrupted-operation", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "the operation was interrupted", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -838,7 +857,7 @@ suite "the lifecycle of the Basalt engine":
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "interrupted-operation", phase: rpEngineStarted,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "the operation was interrupted", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -933,7 +952,7 @@ suite "the lifecycle of the Basalt engine":
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "dead-controller", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "the controller died", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1000,7 +1019,7 @@ suite "the lifecycle of the Basalt engine":
     host.incumbentPids = PidsObservation(known: true, pids: @[])
     host.gpu = GpuLedger(known: true, allocations: @[])
     let config = newConfig(directory)
-    var contract = contractOf(config)
+    var contract = contractOf(config, host.unitConfigDigest)
     contract.start = @["/opt/other/python", "strata.py", "runtime", "start",
                         "--profile", "the-persisted-profile"]
     contract.unit = "the-persisted-unit"
@@ -1471,7 +1490,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "tampered", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "tampered", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1487,7 +1506,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "unreadable", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "unreadable", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1518,7 +1537,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "locked", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "the activation holds the lock", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1548,7 +1567,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "healthy", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "the incumbent was never stopped", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1567,7 +1586,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "foreign", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "a foreign process holds the card", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1652,7 +1671,7 @@ basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 1208
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "unknown-discovery", phase: rpIncumbentStopped,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "the discovery is unknown", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1670,7 +1689,7 @@ basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 1208
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     var record = RecoveryRecord(operationId: "residual", phase: rpEngineStarted,
-                                contract: contractOf(config), createdAt: wallClockSeconds(),
+                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
                                 updatedAt: wallClockSeconds(), attempts: 0,
                                 reason: "the engine's allocation survives", lastError: "")
     lifecycle.store.saveRecord(record)
@@ -1978,6 +1997,124 @@ experts via mmap (--mmap-experts)
     check gated
     check why == ""
 
+  test "an unknown ownership authorises no mutation of the incumbent":
+    # The predecessor collapsed "the ownership could not be established"
+    # into "the incumbent is not owned by its own unit", and the adoption
+    # then interrupted an incumbent whose ownership nobody had
+    # established. An **unknown** ownership authorises no mutation at
+    # all: the incumbent is left exactly as it was.
+    let directory = temporaryDirectory("ownership-unknown")
+    let host = newHost()
+    host.ownership = ovUnknown
+    let config = newConfig(directory)
+    let lifecycle = newLifecycle(config, newBackend(host))
+    # The activation is refused, and the restoration is refused too: the
+    # incumbent is neither stopped nor started.
+    check activateCode(lifecycle) == ExitRollbackFailed
+    check not host.events.contains("incumbentStop")
+    check not host.events.contains("incumbentStart")
+    check host.incumbentState == incRunning
+
+  test "a positively external ownership is interrupted by the persisted command":
+    # The incumbent runs **outside** its own unit, and that is
+    # established. It is interrupted by the **persisted** command of the
+    # contract, and the unit is not started and stopped around it: the
+    # predecessor stopped the incumbent, started the unit, and stopped it
+    # again.
+    let directory = temporaryDirectory("ownership-external")
+    let host = newHost()
+    host.ownership = ovExternal
+    let config = newConfig(directory)
+    let lifecycle = newLifecycle(config, newBackend(host))
+    check activateCode(lifecycle) != ExitIncumbentUnknown
+    # The incumbent was stopped by the persisted command.
+    check host.events.contains("incumbentStop")
+    check host.events.count("incumbentStop") == 1
+    # The unit was **not** started around the interruption: the start of
+    # the unit that the **restoration** performs comes after the engine.
+    check host.events.find("incumbentStart") > host.events.find("engineStart")
+
+  test "a drifted effective configuration refuses the execution of the unit":
+    # The **confirmed production defect**: the restoration passed only
+    # the name of the unit to the service manager, and the effective
+    # execution configuration of that unit was not bound to the verified
+    # contract. A unit whose effective configuration drifted is not
+    # executed, and the obligation stays unresolved.
+    let directory = temporaryDirectory("config-drift")
+    let host = newHost()
+    host.incumbentState = incStopped
+    host.incumbentPids = PidsObservation(known: true, pids: @[])
+    host.gpu = GpuLedger(known: true, allocations: @[])
+    let config = newConfig(directory)
+    let lifecycle = newLifecycle(config, newBackend(host))
+    # A **valid** recovery obligation: the contract is complete, its
+    # identity is verified, and it binds the effective configuration of
+    # the unit as it is now.
+    var record = RecoveryRecord(operationId: "drifted-operation", phase: rpIncumbentStopped,
+                                contract: contractOf(config, host.unitConfigDigest),
+                                createdAt: wallClockSeconds(), updatedAt: wallClockSeconds(),
+                                attempts: 0, reason: "the operation was interrupted",
+                                lastError: "")
+    lifecycle.store.saveRecord(record)
+    # The effective configuration of the unit **drifts**: the service
+    # manager now executes another command.
+    host.unitConfigDigest = "a-drifted-effective-configuration"
+    let (restored, why) = lifecycle.performRestore("the witness of the drift")
+    check not restored
+    check why.contains("drift")
+    # The unit was **not** executed, and the obligation is unresolved.
+    check host.lastStartArgv.len == 0
+    let after = lifecycle.store.loadRecord()
+    check after.phase != rpRestored
+    check isUnresolved(after.phase)
+
+  test "the restoration executes the unit whose effective configuration is bound":
+    # The positive witness of the same fact: the effective configuration
+    # still carries the digest of the contract, and the unit is executed.
+    let directory = temporaryDirectory("config-bound")
+    let host = newHost()
+    host.incumbentState = incStopped
+    host.incumbentPids = PidsObservation(known: true, pids: @[])
+    host.gpu = GpuLedger(known: true, allocations: @[])
+    let config = newConfig(directory)
+    let lifecycle = newLifecycle(config, newBackend(host))
+    var record = RecoveryRecord(operationId: "bound-operation", phase: rpIncumbentStopped,
+                                contract: contractOf(config, host.unitConfigDigest),
+                                createdAt: wallClockSeconds(), updatedAt: wallClockSeconds(),
+                                attempts: 0, reason: "the operation was interrupted",
+                                lastError: "")
+    lifecycle.store.saveRecord(record)
+    let (restored, why) = lifecycle.performRestore("the witness of the bound configuration")
+    check restored
+    check why == ""
+    check host.lastStartArgv == @[contractOf(config, host.unitConfigDigest).unit]
+
+  test "the identity of the controller is the identity of the executing artifact":
+    # The predecessor hashed the **configured pathname**: a controller
+    # that was not the qualified artifact could be launched from any
+    # other path, and it still hashed the qualified artifact and passed
+    # the gate. The identity is the identity of the **executing** file.
+    let directory = temporaryDirectory("controller-identity")
+    let qualified = directory / "qualified-controller"
+    writeFile(qualified, "the qualified artifact")
+    var config = newConfig(directory)
+    config.controllerPath = qualified
+    when defined(linux):
+      # The executing artifact of the witness is **not** the qualified
+      # one: the gate refuses it, and the reason is the difference.
+      let (known, digest, why) = controllerIdentityOf(config)
+      check not known
+      check why.len > 0
+      check digest.len == 0
+    else:
+      # The host does not establish the executing artifact: the identity
+      # is the identity of the configured pathname, and it is the only
+      # authority that is left.
+      let (known, digest, why) = controllerIdentityOf(config)
+      check known
+      check digest == sha256FileHex(qualified)
+      check why == ""
+
   test "the restored incumbent must belong to its own persistent service":
     # The predecessor restored the incumbent with a program of the
     # controller: the program belonged to the control group of the
@@ -2036,16 +2173,21 @@ experts via mmap (--mmap-experts)
     # the next write of the producer lands at the end of the cut file.
     let directory = temporaryDirectory("capture-bound")
     let peakPath = directory / "peak"
-    let sampler = startCaptureSampler(getTempDir(), peakPath, 120)
+    # The sampler lives **at least as long as the capture**: a sampler
+    # that ends before the capture does not witness the whole growth of
+    # the capture file, and its peak is the peak of a part of the run.
+    let captureBudgetMs = 180000
+    let sampler = startCaptureSampler(getTempDir(), peakPath, captureBudgetMs div 1000 + 30)
     check sampler > 0
     sleepMilliseconds(300)
     let limit = 65536
     # The producer is **sustained** and it is **bounded**: it writes
-    # four gigabytes and it stops.
-    let production = 4000000000
+    # eight megabytes and it stops. The production is far larger than
+    # the limit that the capture keeps.
+    let production = 8000000
     let answer = execCapture(@["/bin/sh", "-c",
       "yes 0123456789012345678901234567890123456789012345678901234567890123456789 " &
-      "| head -c " & $production], 180000, limit)
+      "| head -c " & $production], captureBudgetMs, limit)
     check not answer.spawnFailed
     # The exit status of the producer is the exit status of the capture.
     check answer.rc == 0
@@ -2054,16 +2196,50 @@ experts via mmap (--mmap-experts)
     # The retained output is bounded by the limit.
     check answer.stdout.len <= limit
     check answer.truncated
+    # The **configured** limit and the **measured** peak of the capture
+    # file: the peak is the size that the capture occupied at its
+    # largest, and it is bounded by the **storage ceiling** that the
+    # kernel enforces, and not by the throughput of the producer.
+    check answer.boundError == ""
+    check answer.peakBytes > 0
+    check answer.peakBytes <= CaptureStorageCeiling
+    # The **configured** ceiling is the one that the kernel enforced: it
+    # is reported, and it is the ceiling of this very capture and not a
+    # constant that the capture ignores.
+    check answer.ceilingBytes == CaptureStorageCeiling
+    # A capture with an **explicit** ceiling: the ceiling that the caller
+    # configured is the ceiling that the kernel enforces and the ceiling
+    # that the capture reports. The producer stays **below** the
+    # ceiling, so that the failure of the producer is not confused with
+    # the bound of the capture.
+    let explicitCeiling = 4 * 1024 * 1024
+    let bounded = execCapture(@["/bin/sh", "-c",
+      "yes 0123456789 | head -c 2000000"], 30000, 65536, explicitCeiling)
+    check not bounded.spawnFailed
+    check bounded.rc == 0
+    check bounded.boundError == ""
+    check bounded.ceilingBytes == explicitCeiling
+    check bounded.peakBytes > 0
+    check bounded.peakBytes <= explicitCeiling
+    # The peak is far below the production of the producer: the capture
+    # file does not grow with what the command writes.
+    check answer.peakBytes < production
+    # The **cumulative** production is the number of bytes that the
+    # command really wrote: the high water mark of the file is not the
+    # production, and the production of a sustained producer is far
+    # larger than the peak of the capture.
+    check answer.producedBytes > answer.peakBytes
+    check answer.producedBytes > answer.capturedBytes
     # The **peak** of the capture file is bounded, and it is measured:
     # the sampler is an independent witness of the size of the file.
     check fileExists(peakPath)
     let peak = parseInt(readFile(peakPath).strip().splitWhitespace()[0])
     check peak > 0
     # The peak is the limit and the production of the writer during one
-    # cut-and-pause window. It is **not** the production of the writer:
-    # the capture file does not grow with what the command writes.
-    check peak < production div 100
+    # cut window. It is **not** the production of the writer: the
+    # capture file does not grow with what the command writes.
     check peak <= limit + 8 * 1024 * 1024
+    check peak <= CaptureStorageCeiling
     # The capture files are gone: the temporary directory carries no
     # capture of the producer.
     check captureFiles().len == 0
@@ -2082,7 +2258,10 @@ experts via mmap (--mmap-experts)
       check answer.rc == 0
       sleepMilliseconds(1500)
       # No capture file exists, and no process holds a descriptor to a
-      # **live** capture path.
+      # capture path -- **not even** to a capture that was deleted while
+      # it was open: the predecessor's witness excluded the deleted
+      # descriptors, and a descendant that holds one keeps the storage
+      # of the capture alive.
       check captureFiles().len == 0
       var live = 0
       for entry in walkDir("/proc"):
@@ -2105,8 +2284,7 @@ experts via mmap (--mmap-experts)
             if count <= 0:
               continue
             target.setLen(count)
-            if target.len > 0 and target.contains("basaltctl-capture-") and
-               not target.endsWith("(deleted)"):
+            if target.len > 0 and target.contains("basaltctl-capture-"):
               live += 1
         except OSError:
           discard

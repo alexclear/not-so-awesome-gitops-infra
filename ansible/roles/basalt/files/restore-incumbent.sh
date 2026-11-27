@@ -21,6 +21,12 @@ PROFILE=launch-iq3_s-128k
 # the script's unit ended. That is the defect of the predecessor, and it
 # is closed here as well.
 UNIT=basalt-incumbent
+# The **lock** of the lifecycle controller. The emergency restoration is
+# out of band, but it is **not** a second lifecycle authority: it must
+# not run while the controller is mutating the incumbent. The lock is
+# the controller's own exclusive ownership, and the emergency path
+# refuses to start the incumbent while it is held.
+LOCK=/opt/basalt/state/lifecycle.lock
 
 # The **positive** establishment of the absence of Basalt.
 #
@@ -49,7 +55,17 @@ absent() {
     echo "the engine still has a process" >>"$LOG"
     return 1
   fi
+  # The **discovery** of the card is **checked**: a failed discovery is
+  # **not** an empty ledger. The predecessor ignored the exit status of
+  # nvidia-smi, and a discovery that failed looked exactly like a card
+  # that nobody held: the emergency restoration then started the
+  # incumbent while the engine still held the card.
   allocations=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>>"$LOG")
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "the discovery of the card failed with the status $status" >>"$LOG"
+    return 1
+  fi
   if [ -n "$allocations" ]; then
     echo "the card is still held by: $allocations" >>"$LOG"
     return 1
@@ -57,6 +73,47 @@ absent() {
   echo "the engine is positively absent" >>"$LOG"
   return 0
 }
+
+# The **concurrent lifecycle mutation** is excluded: the controller's
+# own lock is taken for the duration of the emergency restoration, and
+# the restoration is refused while the controller holds it.
+#
+# The lock is the **same lock** that the controller takes, and it is
+# taken with the **same primitive**: the controller holds an advisory
+# whole-file lock with ``lockf`` (an fcntl lock), and this path holds it
+# with an fcntl lock as well. The shell's ``flock`` is a **different**
+# lock on Linux -- a flock(2) lock does not exclude an fcntl lock -- and
+# it is therefore not used here: a lock that does not exclude the
+# controller's lock is not an exclusion.
+#
+# The lock belongs to the process that holds it, and it survives an
+# ``exec``. The helper therefore takes the lock and **execs** this
+# script: the restoration runs under the lock of the controller, and it
+# is refused while that lock is held.
+SCRIPT=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+mkdir -p "$(dirname "$LOCK")" 2>>"$LOG" || true
+if [ "${1:-}" != "--locked" ]; then
+  "$PY" - "$LOCK" "$SCRIPT" "$@" <<'PYTHON_EOF' 2>>"$LOG"
+import fcntl, os, sys
+
+lock, script = sys.argv[1], sys.argv[2]
+descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+try:
+    fcntl.lockf(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    # The lifecycle controller holds the lock: the emergency
+    # restoration is refused, and it starts nothing.
+    sys.exit(75)
+os.execv(script, [script] + sys.argv[3:] + ["--locked"])
+PYTHON_EOF
+  status=$?
+  if [ "$status" -eq 75 ]; then
+    echo "the lifecycle controller holds the lock; the emergency restoration is refused" >>"$LOG"
+    echo RESTORE_EXHAUSTED
+    exit 1
+  fi
+  exit $status
+fi
 
 for i in 1 2 3 4 5 6; do
   if absent; then

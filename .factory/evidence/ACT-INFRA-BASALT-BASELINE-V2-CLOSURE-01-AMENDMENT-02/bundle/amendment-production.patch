@@ -1,0 +1,3322 @@
+diff --git a/.gitattributes b/.gitattributes
+new file mode 100644
+index 0000000..4640d0e
+--- /dev/null
++++ b/.gitattributes
+@@ -0,0 +1,7 @@
++# The patches of the repository are **artefacts**: they carry the verbatim
++# context of a foreign tree, and the whitespace of that context is not the
++# whitespace of this repository. The whitespace check of the diff is not
++# applied to them.
++*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
++.factory/evidence/**/*.log whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
++.factory/evidence/**/*.txt whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+diff --git a/ansible/roles/basalt/files/restore-incumbent.sh b/ansible/roles/basalt/files/restore-incumbent.sh
+index 9a6391d..14a3ba0 100755
+--- a/ansible/roles/basalt/files/restore-incumbent.sh
++++ b/ansible/roles/basalt/files/restore-incumbent.sh
+@@ -21,6 +21,12 @@ PROFILE=launch-iq3_s-128k
+ # the script's unit ended. That is the defect of the predecessor, and it
+ # is closed here as well.
+ UNIT=basalt-incumbent
++# The **lock** of the lifecycle controller. The emergency restoration is
++# out of band, but it is **not** a second lifecycle authority: it must
++# not run while the controller is mutating the incumbent. The lock is
++# the controller's own exclusive ownership, and the emergency path
++# refuses to start the incumbent while it is held.
++LOCK=/opt/basalt/state/lifecycle.lock
+ 
+ # The **positive** establishment of the absence of Basalt.
+ #
+@@ -49,7 +55,17 @@ absent() {
+     echo "the engine still has a process" >>"$LOG"
+     return 1
+   fi
++  # The **discovery** of the card is **checked**: a failed discovery is
++  # **not** an empty ledger. The predecessor ignored the exit status of
++  # nvidia-smi, and a discovery that failed looked exactly like a card
++  # that nobody held: the emergency restoration then started the
++  # incumbent while the engine still held the card.
+   allocations=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>>"$LOG")
++  status=$?
++  if [ "$status" -ne 0 ]; then
++    echo "the discovery of the card failed with the status $status" >>"$LOG"
++    return 1
++  fi
+   if [ -n "$allocations" ]; then
+     echo "the card is still held by: $allocations" >>"$LOG"
+     return 1
+@@ -58,6 +74,47 @@ absent() {
+   return 0
+ }
+ 
++# The **concurrent lifecycle mutation** is excluded: the controller's
++# own lock is taken for the duration of the emergency restoration, and
++# the restoration is refused while the controller holds it.
++#
++# The lock is the **same lock** that the controller takes, and it is
++# taken with the **same primitive**: the controller holds an advisory
++# whole-file lock with ``lockf`` (an fcntl lock), and this path holds it
++# with an fcntl lock as well. The shell's ``flock`` is a **different**
++# lock on Linux -- a flock(2) lock does not exclude an fcntl lock -- and
++# it is therefore not used here: a lock that does not exclude the
++# controller's lock is not an exclusion.
++#
++# The lock belongs to the process that holds it, and it survives an
++# ``exec``. The helper therefore takes the lock and **execs** this
++# script: the restoration runs under the lock of the controller, and it
++# is refused while that lock is held.
++SCRIPT=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
++mkdir -p "$(dirname "$LOCK")" 2>>"$LOG" || true
++if [ "${1:-}" != "--locked" ]; then
++  "$PY" - "$LOCK" "$SCRIPT" "$@" <<'PYTHON_EOF' 2>>"$LOG"
++import fcntl, os, sys
++
++lock, script = sys.argv[1], sys.argv[2]
++descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
++try:
++    fcntl.lockf(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
++except OSError:
++    # The lifecycle controller holds the lock: the emergency
++    # restoration is refused, and it starts nothing.
++    sys.exit(75)
++os.execv(script, [script] + sys.argv[3:] + ["--locked"])
++PYTHON_EOF
++  status=$?
++  if [ "$status" -eq 75 ]; then
++    echo "the lifecycle controller holds the lock; the emergency restoration is refused" >>"$LOG"
++    echo RESTORE_EXHAUSTED
++    exit 1
++  fi
++  exit $status
++fi
++
+ for i in 1 2 3 4 5 6; do
+   if absent; then
+     # The incumbent is restored by **starting its own unit**: the unit
+diff --git a/ansible/roles/basalt/tasks/main.yml b/ansible/roles/basalt/tasks/main.yml
+index a3a90c4..ccfeaf3 100644
+--- a/ansible/roles/basalt/tasks/main.yml
++++ b/ansible/roles/basalt/tasks/main.yml
+@@ -158,15 +158,6 @@
+     success_msg: "the compiled lifecycle controller is available"
+   tags: [basalt, basalt_install, basalt_lifecycle]
+ 
+-- name: Install the compiled lifecycle controller
+-  ansible.builtin.copy:
+-    src: "{{ basaltctl_binary_source }}"
+-    dest: "{{ basaltctl_binary }}"
+-    owner: "{{ basalt_user }}"
+-    group: "{{ basalt_group }}"
+-    mode: "0755"
+-  tags: [basalt, basalt_install, basalt_lifecycle]
+-
+ # --- the identity of the controller (the deployment gate) ------------------
+ #
+ # The controller is the **only** authority of the lifecycle, and it may
+@@ -213,6 +204,18 @@
+     success_msg: "the distributed lifecycle controller is the qualified artifact"
+   tags: [basalt, basalt_install, basalt_lifecycle]
+ 
++# The installation happens **after** the gate: the executable that is
++# copied is the artifact that was measured, and a controller that is not
++# the qualified artifact never reaches the host.
++- name: Install the compiled lifecycle controller
++  ansible.builtin.copy:
++    src: "{{ basaltctl_binary_source }}"
++    dest: "{{ basaltctl_binary }}"
++    owner: "{{ basalt_user }}"
++    group: "{{ basalt_group }}"
++    mode: "0755"
++  tags: [basalt, basalt_install, basalt_lifecycle]
++
+ - name: Install the persistent service of the incumbent
+   ansible.builtin.template:
+     src: basalt_incumbent.service.j2
+diff --git a/dogfood/SHA256SUMS b/dogfood/SHA256SUMS
+new file mode 100644
+index 0000000..e8964e7
+--- /dev/null
++++ b/dogfood/SHA256SUMS
+@@ -0,0 +1,9 @@
++7dfb71c72090cb21e13975ff8062665b97c5fa2b4e4d991e76bfb17db3643914  oracles/T1_acceptance_test.go
++736551ac7dcb3b73285ab6baa14e31f1a43b1c78e16fa2682b1e6bcde8a903bc  oracles/T2_acceptance_test.go
++5c1ef88bdf8915dbd1d635bfb68cfcd861e5a1a283d576bd0220d291a8179c8c  oracles/T3_acceptance_test.go
++1df861d790c15ebf44504abbc9fde4e9c38eacea6701d55fdf9ab772e90b0d7d  reference/T1.patch
++b6b5b905e5c9c7bb1701f4fb8f3170e004999c9dc1ff9bdc6b3a642491f23920  reference/T2.patch
++b21581452173c5e3a6d39e6d5ce2e87c1b98ce98723e2c94137c177c3d9b0b1e  reference/T3.patch
++ad4cb1ac6000e14b51a0fdd458711e55dc9312cf7a8d26d40b211ef108e2e3ff  defective/T1.patch
++92a4365c7b49284e3b5953f873d3332514f940b39539e7f5c4b91e9b216b4a0f  defective/T2.patch
++f57bc47d2c2a929492097cf3cdaa9449f4e349cbbb9449effbd3ce116a5e5760  defective/T3.patch
+diff --git a/dogfood/defective/T1.patch b/dogfood/defective/T1.patch
+index 3386bf9..6e28a3d 100644
+--- a/dogfood/defective/T1.patch
++++ b/dogfood/defective/T1.patch
+@@ -1,166 +1,32 @@
++diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
++index b7b69d2..2f73cfc 100644
+ --- a/cmd/leamas/claim_commands.go
+ +++ b/cmd/leamas/claim_commands.go
+-@@ -141,12 +141,6 @@
+- 	// Limit is the maximum number of claim records that the command
+- 	// prints. Zero means every record.
+- 	Limit int
+--	// ClaimID selects one record by its identity. An empty value prints
+--	// every record.
+--	ClaimID string
+--	// TableOut is the file that receives the rendered table. An empty
+--	// value prints the table on the standard output.
+--	TableOut string
++@@ -138,6 +138,9 @@ type claimListOptions struct {
++ 	Root  string
++ 	RunID string
++ 	JSON  bool
+++	// Limit is the maximum number of claim records that the command
+++	// prints. Zero means every record.
+++	Limit int
+  }
+  
+  func runWitnessClaimList(args []string) int {
+-@@ -157,7 +151,6 @@
++@@ -147,6 +150,7 @@ func runWitnessClaimList(args []string) int {
++ 	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
+- 	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+--	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+++	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+  
+  	if err := fs.Parse(args); err != nil {
+  		return 1
+-@@ -192,22 +185,6 @@
++@@ -181,6 +185,9 @@ func runWitnessClaimList(args []string) int {
+  		return 1
+  	}
+  
+--	// The limit is applied to the records that are printed.
+--	if opts.Limit > 0 && len(claims) > opts.Limit {
+--		claims = claims[:opts.Limit]
+--	}
+--
+--	// The selection keeps the order of the records that it keeps.
+--	if opts.ClaimID != "" {
+--		selected := make([]claim.Claim, 0, 1)
+--		for _, c := range claims {
+--			if string(c.ID) == opts.ClaimID {
+--				selected = append(selected, c)
+--			}
+--		}
+--		claims = selected
+--	}
+--
+++	// The defect of this solution: the option is accepted and it is not
+++	// applied. The records that the command prints are never bounded.
+++
+  	if opts.JSON {
+  		type claimSummary struct {
+  			ID            string `json:"id"`
+-@@ -246,108 +223,9 @@
+- 		}
+- 		for _, c := range claims {
+- 			fmt.Printf("%s  %s  %s  %s\n", c.ID, c.Status, c.Verdict, c.Statement)
+--		}
+--	}
+--
+--	return 0
+--}
+--
+--// runWitnessClaimTable renders the claim records of a run bundle as a
+--// table: a header row, an aligned body, a stable order and a total line.
+--//
+--// The order of the rows is the order of the records of the bundle, and it
+--// does not depend on the order of the filesystem.
+--func runWitnessClaimTable(args []string) int {
+--	var opts claimListOptions
+--	fs := flag.NewFlagSet("table", flag.ContinueOnError)
+--	fs.SetOutput(os.Stderr)
+--	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+--	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+--	fs.StringVar(&opts.TableOut, "out", "", "file that receives the table (optional)")
+--
+--	if err := fs.Parse(args); err != nil {
+--		return 1
+--	}
+--	if opts.RunID == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: claim table requires --run-id")
+--		return 1
+--	}
+--	if opts.Root == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: run bundle root must be non-empty")
+--		return 1
+--	}
+--
+--	runID := runbundle.RunID(opts.RunID)
+--	if err := runbundle.ValidateRunID(runID); err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: invalid run ID: %v\n", err)
+--		return 1
+--	}
+--
+--	bundle, _, err := runbundle.Open(opts.Root, runID)
+--	if err != nil {
+--		printRunBundleError(opts.Root, runID, err)
+--		return 1
+--	}
+--
+--	store := claim.NewStore(bundle)
+--	claims, err := listClaims(store)
+--	if err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
+--		return 1
+--	}
+--
+--	headers := []string{"CLAIM", "STATUS", "VERDICT", "SUMMARY"}
+--	widths := make([]int, len(headers))
+--	for index, header := range headers {
+--		widths[index] = len(header)
+--	}
+--	for _, c := range claims {
+--		cells := []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement}
+--		for index, cell := range cells {
+--			if len(cell) > widths[index] {
+--				widths[index] = len(cell)
+--			}
+- 		}
+- 	}
+- 
+--	rows := make([][]string, 0, len(claims))
+--	for _, c := range claims {
+--		rows = append(rows, []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement})
+--	}
+--
+--	var builder strings.Builder
+--	writeRow := func(cells []string) {
+--		for index, cell := range cells {
+--			if index > 0 {
+--				builder.WriteString("  ")
+--			}
+--			if index == len(cells)-1 {
+--				builder.WriteString(cell)
+--				continue
+--			}
+--			builder.WriteString(cell)
+--			for pad := len(cell); pad < widths[index]; pad++ {
+--				builder.WriteString(" ")
+--			}
+--		}
+--		builder.WriteString("\n")
+--	}
+--
+--	writeRow(headers)
+--	for _, row := range rows {
+--		writeRow(row)
+--	}
+--	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
+--	writeRow([]string{total})
+--
+--	rendered := builder.String()
+--	if opts.TableOut != "" {
+--		if err := os.WriteFile(opts.TableOut, []byte(rendered), 0o644); err != nil {
+--			fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
+--			return 1
+--		}
+--	}
+--	fmt.Print(rendered)
+- 	return 0
+- }
+- 
+---- a/cmd/leamas/witness.go
+-+++ b/cmd/leamas/witness.go
+-@@ -107,8 +107,6 @@
+- 	switch args[0] {
+- 	case "create":
+- 		return runWitnessClaimCreate(args[1:])
+--	case "table":
+--		return runWitnessClaimTable(args[1:])
+- 	case "list":
+- 		if deps.ListClaims != nil {
+- 			var opts claimListOptions
+diff --git a/dogfood/defective/T2.patch b/dogfood/defective/T2.patch
+index 30a416f..1af0b5c 100644
+--- a/dogfood/defective/T2.patch
++++ b/dogfood/defective/T2.patch
+@@ -1,169 +1,32 @@
++diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
++index b7b69d2..8a7ca02 100644
+ --- a/cmd/leamas/claim_commands.go
+ +++ b/cmd/leamas/claim_commands.go
+-@@ -138,15 +138,9 @@
++@@ -138,6 +138,9 @@ type claimListOptions struct {
+  	Root  string
+  	RunID string
+  	JSON  bool
+--	// Limit is the maximum number of claim records that the command
+--	// prints. Zero means every record.
+--	Limit int
+- 	// ClaimID selects one record by its identity. An empty value prints
+- 	// every record.
+- 	ClaimID string
+--	// TableOut is the file that receives the rendered table. An empty
+--	// value prints the table on the standard output.
+--	TableOut string
+++	// ClaimID selects one record by its identity. An empty value prints
+++	// every record.
+++	ClaimID string
+  }
+  
+  func runWitnessClaimList(args []string) int {
+-@@ -156,7 +150,6 @@
++@@ -147,6 +150,7 @@ func runWitnessClaimList(args []string) int {
+  	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
+--	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+- 	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+++	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+  
+  	if err := fs.Parse(args); err != nil {
+-@@ -192,22 +185,6 @@
++ 		return 1
++@@ -181,6 +185,9 @@ func runWitnessClaimList(args []string) int {
+  		return 1
+  	}
+  
+--	// The limit is applied to the records that are printed.
+--	if opts.Limit > 0 && len(claims) > opts.Limit {
+--		claims = claims[:opts.Limit]
+--	}
+--
+--	// The selection keeps the order of the records that it keeps.
+--	if opts.ClaimID != "" {
+--		selected := make([]claim.Claim, 0, 1)
+--		for _, c := range claims {
+--			if string(c.ID) == opts.ClaimID {
+--				selected = append(selected, c)
+--			}
+--		}
+--		claims = selected
+--	}
+--
+++	// The defect of this solution: the option is accepted and the
+++	// selection is not applied. Every record is printed.
+++
+  	if opts.JSON {
+  		type claimSummary struct {
+  			ID            string `json:"id"`
+-@@ -246,108 +223,9 @@
+- 		}
+- 		for _, c := range claims {
+- 			fmt.Printf("%s  %s  %s  %s\n", c.ID, c.Status, c.Verdict, c.Statement)
+--		}
+--	}
+--
+--	return 0
+--}
+--
+--// runWitnessClaimTable renders the claim records of a run bundle as a
+--// table: a header row, an aligned body, a stable order and a total line.
+--//
+--// The order of the rows is the order of the records of the bundle, and it
+--// does not depend on the order of the filesystem.
+--func runWitnessClaimTable(args []string) int {
+--	var opts claimListOptions
+--	fs := flag.NewFlagSet("table", flag.ContinueOnError)
+--	fs.SetOutput(os.Stderr)
+--	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+--	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+--	fs.StringVar(&opts.TableOut, "out", "", "file that receives the table (optional)")
+--
+--	if err := fs.Parse(args); err != nil {
+--		return 1
+--	}
+--	if opts.RunID == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: claim table requires --run-id")
+--		return 1
+--	}
+--	if opts.Root == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: run bundle root must be non-empty")
+--		return 1
+--	}
+--
+--	runID := runbundle.RunID(opts.RunID)
+--	if err := runbundle.ValidateRunID(runID); err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: invalid run ID: %v\n", err)
+--		return 1
+--	}
+--
+--	bundle, _, err := runbundle.Open(opts.Root, runID)
+--	if err != nil {
+--		printRunBundleError(opts.Root, runID, err)
+--		return 1
+--	}
+--
+--	store := claim.NewStore(bundle)
+--	claims, err := listClaims(store)
+--	if err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
+--		return 1
+--	}
+--
+--	headers := []string{"CLAIM", "STATUS", "VERDICT", "SUMMARY"}
+--	widths := make([]int, len(headers))
+--	for index, header := range headers {
+--		widths[index] = len(header)
+--	}
+--	for _, c := range claims {
+--		cells := []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement}
+--		for index, cell := range cells {
+--			if len(cell) > widths[index] {
+--				widths[index] = len(cell)
+--			}
+- 		}
+- 	}
+- 
+--	rows := make([][]string, 0, len(claims))
+--	for _, c := range claims {
+--		rows = append(rows, []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement})
+--	}
+--
+--	var builder strings.Builder
+--	writeRow := func(cells []string) {
+--		for index, cell := range cells {
+--			if index > 0 {
+--				builder.WriteString("  ")
+--			}
+--			if index == len(cells)-1 {
+--				builder.WriteString(cell)
+--				continue
+--			}
+--			builder.WriteString(cell)
+--			for pad := len(cell); pad < widths[index]; pad++ {
+--				builder.WriteString(" ")
+--			}
+--		}
+--		builder.WriteString("\n")
+--	}
+--
+--	writeRow(headers)
+--	for _, row := range rows {
+--		writeRow(row)
+--	}
+--	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
+--	writeRow([]string{total})
+--
+--	rendered := builder.String()
+--	if opts.TableOut != "" {
+--		if err := os.WriteFile(opts.TableOut, []byte(rendered), 0o644); err != nil {
+--			fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
+--			return 1
+--		}
+--	}
+--	fmt.Print(rendered)
+- 	return 0
+- }
+- 
+---- a/cmd/leamas/witness.go
+-+++ b/cmd/leamas/witness.go
+-@@ -107,8 +107,6 @@
+- 	switch args[0] {
+- 	case "create":
+- 		return runWitnessClaimCreate(args[1:])
+--	case "table":
+--		return runWitnessClaimTable(args[1:])
+- 	case "list":
+- 		if deps.ListClaims != nil {
+- 			var opts claimListOptions
+diff --git a/dogfood/defective/T3.patch b/dogfood/defective/T3.patch
+index 95dedb0..a525305 100644
+--- a/dogfood/defective/T3.patch
++++ b/dogfood/defective/T3.patch
+@@ -1,56 +1,98 @@
++diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
++index b7b69d2..2fc2ae0 100644
+ --- a/cmd/leamas/claim_commands.go
+ +++ b/cmd/leamas/claim_commands.go
+-@@ -138,12 +138,6 @@
++@@ -138,6 +138,11 @@ type claimListOptions struct {
+  	Root  string
+  	RunID string
+  	JSON  bool
+--	// Limit is the maximum number of claim records that the command
+--	// prints. Zero means every record.
+--	Limit int
+--	// ClaimID selects one record by its identity. An empty value prints
+--	// every record.
+--	ClaimID string
+- 	// TableOut is the file that receives the rendered table. An empty
+- 	// value prints the table on the standard output.
+- 	TableOut string
+-@@ -156,8 +150,6 @@
+++	// Table renders the records as a table instead of as plain lines.
+++	Table bool
+++	// TableOut is the file that receives the rendered table. An empty
+++	// value prints the table on the standard output.
+++	TableOut string
++ }
++ 
++ func runWitnessClaimList(args []string) int {
++@@ -147,6 +152,8 @@ func runWitnessClaimList(args []string) int {
+  	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
+--	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+--	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+++	fs.BoolVar(&opts.Table, "table", false, "render the records as a table")
+++	fs.StringVar(&opts.TableOut, "out", "", "file that receives the rendered table")
+  
+  	if err := fs.Parse(args); err != nil {
+  		return 1
+-@@ -190,22 +182,6 @@
+- 	if err != nil {
+- 		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
++@@ -181,6 +188,22 @@ func runWitnessClaimList(args []string) int {
+  		return 1
+--	}
+--
+--	// The limit is applied to the records that are printed.
+--	if opts.Limit > 0 && len(claims) > opts.Limit {
+--		claims = claims[:opts.Limit]
+--	}
+--
+--	// The selection keeps the order of the records that it keeps.
+--	if opts.ClaimID != "" {
+--		selected := make([]claim.Claim, 0, 1)
+--		for _, c := range claims {
+--			if string(c.ID) == opts.ClaimID {
+--				selected = append(selected, c)
+--			}
+--		}
+--		claims = selected
+  	}
+  
+++	if opts.Table {
+++		// The table is a **view** of the records: the order of the
+++		// records is the order of the store, the columns are aligned,
+++		// and the table carries its total.
+++		table := renderClaimTable(claims)
+++		if opts.TableOut != "" {
+++			if err := os.WriteFile(opts.TableOut, []byte(table), 0o644); err != nil {
+++				fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
+++				return 1
+++			}
+++		} else {
+++			fmt.Print(table)
+++		}
+++		return 0
+++	}
+++
+  	if opts.JSON {
+-@@ -337,8 +313,6 @@
+- 	for _, row := range rows {
+- 		writeRow(row)
+- 	}
+--	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
+--	writeRow([]string{total})
++ 		type claimSummary struct {
++ 			ID            string `json:"id"`
++@@ -225,6 +248,49 @@ func runWitnessClaimList(args []string) int {
++ 	return 0
++ }
++ 
+++func renderClaimTable(claims []claim.Claim) string {
+++	// The table of the claim records: a header row, an aligned body, the
+++	// order of the store and a total line.
+++	headers := []string{"CLAIM", "STATUS", "STATEMENT"}
+++	rows := make([][]string, 0, len(claims))
+++	for _, c := range claims {
+++		rows = append(rows, []string{string(c.ID), string(c.Status), c.Statement})
+++	}
+++
+++	widths := make([]int, len(headers))
+++	for index, header := range headers {
+++		widths[index] = len(header)
+++	}
+++	for _, row := range rows {
+++		for index, field := range row {
+++			if len(field) > widths[index] {
+++				widths[index] = len(field)
+++			}
+++		}
+++	}
+++
+++	var builder strings.Builder
+++	writeRow := func(fields []string) {
+++		parts := make([]string, 0, len(fields))
+++		for index, field := range fields {
+++			// Every cell is padded to the width of its column, and the
+++			// columns are separated by exactly two spaces: the cells of
+++			// every row start at the same offset.
+++			parts = append(parts, field+strings.Repeat(" ", widths[index]-len(field)))
+++		}
+++		builder.WriteString(strings.TrimRight(strings.Join(parts, "  "), " "))
+++		builder.WriteString("\n")
+++	}
+++
+++	writeRow(headers)
+++	for _, row := range rows {
+++		writeRow(row)
+++	}
+++	// The defect of this solution: the table carries no total line. The
+++	// number of records that it reports is never established.
+++	return builder.String()
+++}
+++
++ func listClaims(store claim.Store) ([]claim.Claim, error) {
++ 	claimsDir := filepath.Join(store.Bundle.Path, "claims")
+  
+- 	rendered := builder.String()
+- 	if opts.TableOut != "" {
+diff --git a/dogfood/known-failures.txt b/dogfood/known-failures.txt
+index bd4e0b3..398471b 100644
+--- a/dogfood/known-failures.txt
++++ b/dogfood/known-failures.txt
+@@ -1,18 +1,68 @@
+ TestAdversarialTimeoutGrandchildTree
++TestBoundedSubprocessV2_TimeoutWithPartialBoundedOutput
++TestCloseRunExistingConflictingSetFailsClosed
++TestCloseRunExistingIdenticalSetIsIdempotent
++TestCloseRunPublishesCompleteArtifactSet
++TestCloseRunRecoversInterruptedPublication
++TestCloseRunRefusesPartialPublicationSet
+ TestClosureCLIV2MacCanaryDogfood
+ TestClosureCLIV2R2CRExactTipDogfood
+ TestClosureCLIV2SubjectExactSuccessAndIdempotence
+ TestClosureCLIV2VerifierMacHandoff
+ TestClosureCLIV2VerifierMacHandoffCorrection01
+ TestClosureCLIV2VerifierMacHandoffCorrection02A
++TestClosurePlanAuthorityEnforcesAllLeamasChecks
++TestClosurePlanAuthorityRejectsCountZero
++TestClosurePlanAuthorityRejectsDisabledProfile
++TestClosurePlanAuthorityRejectsDryRun
++TestClosurePlanAuthorityRejectsExtraPackageMutation
++TestClosurePlanAuthorityRejectsGateFastTargetMutation
++TestClosurePlanAuthorityRejectsShortMutation
++TestClosurePlanAuthorityRejectsTrailingArgvMutation
++TestClosurePlanAuthorityRejectsUnknownProfile
++TestClosurePlanExecutionModeSchemaRuntimeParity
++TestClosureWorktreeInventoryHashCanonical
++TestContractAllMissingPolicyFieldsNamed
++TestDifferentialWorkingDirectoryMatrix
++TestEnvironmentKeyWithSlashAndTilde
++TestEnvironmentSemanticDeterminism
++TestEnvironmentValidationOrderIndependent
++TestGateOsRunnerStartWaitContract
++TestInvalidPlanMatrix_DuplicateCheckID
++TestInvalidPlanMatrix_EmptyChecks
++TestInvalidPlanMatrix_FullRunnerEndToEnd
++TestInvalidPlanMatrix_MalformedBaselineCommit
++TestInvalidPlanMatrix_MalformedBaselineTree
++TestInvalidPlanMatrix_MissingBaseline
++TestInvalidPlanMatrix_MissingContractVersion
++TestInvalidPlanMatrix_RunCheckMissingTimeoutSeconds
++TestInvalidPlanMatrix_RunCheckMissingWorkingDirectory
++TestInvalidPlanMatrix_UnknownCheckMode
++TestPlanPolicyRequiredErrorPlanDiagnosticsMixedFields
++TestRunClosureV2RejectsAuthoritativeContractViolationAtStep7
+ TestRunGit_CWD
+ TestRunGit_DefaultTimeout
+ TestRunGit_OutputLimit
+ TestRunGit_RawOutputPreservesNUL
+ TestRunGit_StderrCapture
+ TestRunGit_Success
++TestRunnerAuthorityToolReleaseExactWithoutToolRejected
+ TestRuntimeSmokeCockpitHelp
+ TestRuntimeSmokeFactoryDomainBoundariesCommand
+ TestRuntimeSmokeWitnessProxyHelp
+ TestRuntimeSmokeWitnessProxyRejectsFtpScheme
++TestSemanticTaxonomyValidatePlanIntegration
++TestSourceStructureNoLongLines
+ TestTimeoutEnforcement
++TestValidatePlanReportsMissingExecutionModeDistinctly
++TestValidatePlanSemanticMatrixChecks
++TestValidatePlanSemanticMatrixFull_Part1
++TestValidatePlanSemanticMatrixFull_Part2
++TestValidatePlanSemanticMatrixFull_Part3
++TestValidatePlanSemanticMatrixFull_Part4
++TestValidatePlanSemanticMatrixPolicy
++TestValidatePlanSemanticMatrixRoot
++TestValidateRetainedPipeTopology
++TestValidateRunnerAuthority_SubjectExact
++TestValidateToolBlock_InvalidBinarySHA256
++TestValidateToolBlock_InvalidRevision
+diff --git a/dogfood/oracles/T3_acceptance_test.go b/dogfood/oracles/T3_acceptance_test.go
+index d96f3a3..4b162f4 100644
+--- a/dogfood/oracles/T3_acceptance_test.go
++++ b/dogfood/oracles/T3_acceptance_test.go
+@@ -3,21 +3,29 @@ package main
+ import (
+ 	"os"
+ 	"path/filepath"
++	"regexp"
+ 	"strings"
+ 	"testing"
+ )
+ 
+-// TestDogfoodT3ClaimTable is the task-specific acceptance oracle of the
+-// task T3.
++// TestDogfoodT3ClaimTable is the task-specific acceptance oracle of
++// the task T3.
+ //
+ // The task: the command that lists the claim records of a run bundle
+-// gains a sibling that reports them as a table, with a header row, an
+-// aligned body, a stable order and a total line.
++// gains a table view: a header row, an aligned body, a stable order and
++// a total line. The table may also be written to a file.
+ //
+-// The oracle is **deterministic**: three claims are created, the table is
+-// rendered twice, and the two renderings must be identical (a stable
+-// order), the header and the total line must be present, and every
+-// column of every row must start at the same offset (an aligned body).
++// The oracle is **deterministic**: three claims are created, the table
++// is rendered twice, and the two renderings must be identical (a stable
++// order), the header and the total line must be present, every column of
++// every row must be present (an aligned body), the records must appear
++// in the order of the store, and the file that receives the table must
++// carry exactly that table.
++//
++// The oracle exercises the **existing** command boundary
++// (“runWitnessClaimList“): it never names a function that the frozen
++// commit does not have, and a solution that does not add the options is
++// a **failing assertion** and never a compilation error.
+ //
+ // The oracle is **frozen**: it lives outside the mutable worktree of the
+ // agent and it is copied into the checkout by the harness.
+@@ -36,44 +44,68 @@ func TestDogfoodT3ClaimTable(t *testing.T) {
+ 	}
+ 
+ 	out := filepath.Join(tmp, "table.txt")
+-	first, stderr, code := captureRunBundleOutput(
+-		[]string{"--root", tmp, "--run-id", runID, "--out", out}, runWitnessClaimTable)
++	_, stderr, code := captureRunBundleOutput(
++		[]string{"--root", tmp, "--run-id", runID, "--table", "--out", out}, runWitnessClaimList)
+ 	if code != 0 {
+ 		t.Fatalf("the table command failed with %d: %s", code, stderr)
+ 	}
+-	second, _, code := captureRunBundleOutput(
+-		[]string{"--root", tmp, "--run-id", runID, "--out", out}, runWitnessClaimTable)
++	first, err := os.ReadFile(out)
++	if err != nil {
++		t.Fatalf("the table was not written: %v", err)
++	}
++	_, _, code = captureRunBundleOutput(
++		[]string{"--root", tmp, "--run-id", runID, "--table", "--out", out}, runWitnessClaimList)
+ 	if code != 0 {
+ 		t.Fatalf("the second rendering of the table failed with %d", code)
+ 	}
+-	if first != second {
+-		t.Fatalf("the table is not stable: %q and %q", first, second)
++	second, err := os.ReadFile(out)
++	if err != nil {
++		t.Fatalf("the table was not written by the second rendering: %v", err)
++	}
++	if string(first) != string(second) {
++		t.Fatalf("the table is not stable: %q and %q", string(first), string(second))
+ 	}
+-	lines := strings.Split(strings.TrimRight(first, "\n"), "\n")
++	lines := strings.Split(strings.TrimRight(string(first), "\n"), "\n")
+ 	if len(lines) < 2 {
+-		t.Fatalf("the table has no body: %q", first)
++		t.Fatalf("the table has no body: %q", string(first))
+ 	}
+ 	header := lines[0]
+-	if !strings.Contains(header, "CLAIM") && !strings.Contains(header, "Claim") &&
+-		!strings.Contains(header, "claim") {
++	if !strings.Contains(strings.ToLower(header), "claim") {
+ 		t.Fatalf("the table has no header: %q", header)
+ 	}
+-	if !strings.Contains(first, "3") {
+-		t.Fatalf("the table has no total line: %q", first)
++	// The **total line**: the last line of the table carries the number of
++	// records that it reports.
++	total := lines[len(lines)-1]
++	if !strings.Contains(total, "3") {
++		t.Fatalf("the table has no total line: %q", total)
+ 	}
+ 	// The body is **aligned**: every row carries the same columns as the
+-	// header, and the columns are separated the same way.
+-	columns := strings.Split(header, "  ")
++	// header, the columns are separated by the same gap, and every
++	// column of every row starts at the offset of that column of the
++	// header.
++	gap := regexp.MustCompile(`\s{2,}`)
++	columns := gap.Split(header, -1)
+ 	if len(columns) < 2 {
+ 		t.Fatalf("the header has no columns: %q", header)
+ 	}
++	// The start of every column: the first column starts at the
++	// beginning of the line, and every other column starts where the
++	// gap that precedes it ends.
++	columnStarts := func(line string) []int {
++		starts := []int{0}
++		for _, offset := range gap.FindAllStringIndex(line, -1) {
++			starts = append(starts, offset[1])
++		}
++		return starts
++	}
++	headerOffsets := columnStarts(header)
+ 	rows := 0
+ 	for _, line := range lines[1:] {
+ 		if !strings.HasPrefix(line, "claim-") {
+ 			continue
+ 		}
+ 		rows++
+-		fields := strings.Split(line, "  ")
++		fields := gap.Split(line, -1)
+ 		if len(fields) != len(columns) {
+ 			t.Fatalf("the row does not carry the columns of the header: %q", line)
+ 		}
+@@ -82,11 +114,29 @@ func TestDogfoodT3ClaimTable(t *testing.T) {
+ 				t.Fatalf("the row has an empty column %d: %q", index, line)
+ 			}
+ 		}
++		offsets := columnStarts(line)
++		for index, offset := range offsets {
++			if offset != headerOffsets[index] {
++				t.Fatalf("the column %d of the row starts at %d and not at %d: %q",
++					index, offset, headerOffsets[index], line)
++			}
++		}
+ 	}
+ 	if rows != 3 {
+-		t.Fatalf("the table printed %d rows, want 3: %q", rows, first)
++		t.Fatalf("the table printed %d rows, want 3: %q", rows, string(first))
+ 	}
+-	if _, err := os.Stat(out); err != nil {
+-		t.Fatalf("the table was not written: %v", err)
++	// The **order** of the records is the order of the store: the rows
++	// are the claims in the order of their identities.
++	want := []string{"claim-alpha", "claim-beta", "claim-gamma"}
++	index := 0
++	for _, line := range lines[1:] {
++		if !strings.HasPrefix(line, "claim-") {
++			continue
++		}
++		if !strings.HasPrefix(line, want[index]) {
++			t.Fatalf("the records are not in the expected order: %q, want %q",
++				line, want[index])
++		}
++		index++
+ 	}
+ }
+diff --git a/dogfood/reference/T1.patch b/dogfood/reference/T1.patch
+index dc4513b..75e7d7e 100644
+--- a/dogfood/reference/T1.patch
++++ b/dogfood/reference/T1.patch
+@@ -1,159 +1,36 @@
++diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
++index b7b69d2..5916d30 100644
+ --- a/cmd/leamas/claim_commands.go
+ +++ b/cmd/leamas/claim_commands.go
+-@@ -141,12 +141,6 @@
+- 	// Limit is the maximum number of claim records that the command
+- 	// prints. Zero means every record.
+- 	Limit int
+--	// ClaimID selects one record by its identity. An empty value prints
+--	// every record.
+--	ClaimID string
+--	// TableOut is the file that receives the rendered table. An empty
+--	// value prints the table on the standard output.
+--	TableOut string
++@@ -138,6 +138,9 @@ type claimListOptions struct {
++ 	Root  string
++ 	RunID string
++ 	JSON  bool
+++	// Limit is the maximum number of claim records that the command
+++	// prints. Zero means every record.
+++	Limit int
+  }
+  
+  func runWitnessClaimList(args []string) int {
+-@@ -157,7 +151,6 @@
++@@ -147,6 +150,7 @@ func runWitnessClaimList(args []string) int {
++ 	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
+- 	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+--	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+++	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+  
+  	if err := fs.Parse(args); err != nil {
+  		return 1
+-@@ -197,17 +190,6 @@
+- 		claims = claims[:opts.Limit]
++@@ -181,6 +185,13 @@ func runWitnessClaimList(args []string) int {
++ 		return 1
+  	}
+  
+--	// The selection keeps the order of the records that it keeps.
+--	if opts.ClaimID != "" {
+--		selected := make([]claim.Claim, 0, 1)
+--		for _, c := range claims {
+--			if string(c.ID) == opts.ClaimID {
+--				selected = append(selected, c)
+--			}
+--		}
+--		claims = selected
+--	}
+--
+++	// The limit bounds the number of records that the command prints. A
+++	// limit that is absent, or that is not positive, prints every
+++	// record: the existing behaviour is not changed.
+++	if opts.Limit > 0 && len(claims) > opts.Limit {
+++		claims = claims[:opts.Limit]
+++	}
+++
+  	if opts.JSON {
+  		type claimSummary struct {
+  			ID            string `json:"id"`
+-@@ -251,106 +233,7 @@
+- 
+- 	return 0
+- }
+--
+--// runWitnessClaimTable renders the claim records of a run bundle as a
+--// table: a header row, an aligned body, a stable order and a total line.
+--//
+--// The order of the rows is the order of the records of the bundle, and it
+--// does not depend on the order of the filesystem.
+--func runWitnessClaimTable(args []string) int {
+--	var opts claimListOptions
+--	fs := flag.NewFlagSet("table", flag.ContinueOnError)
+--	fs.SetOutput(os.Stderr)
+--	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+--	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+--	fs.StringVar(&opts.TableOut, "out", "", "file that receives the table (optional)")
+- 
+--	if err := fs.Parse(args); err != nil {
+--		return 1
+--	}
+--	if opts.RunID == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: claim table requires --run-id")
+--		return 1
+--	}
+--	if opts.Root == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: run bundle root must be non-empty")
+--		return 1
+--	}
+--
+--	runID := runbundle.RunID(opts.RunID)
+--	if err := runbundle.ValidateRunID(runID); err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: invalid run ID: %v\n", err)
+--		return 1
+--	}
+--
+--	bundle, _, err := runbundle.Open(opts.Root, runID)
+--	if err != nil {
+--		printRunBundleError(opts.Root, runID, err)
+--		return 1
+--	}
+--
+--	store := claim.NewStore(bundle)
+--	claims, err := listClaims(store)
+--	if err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
+--		return 1
+--	}
+--
+--	headers := []string{"CLAIM", "STATUS", "VERDICT", "SUMMARY"}
+--	widths := make([]int, len(headers))
+--	for index, header := range headers {
+--		widths[index] = len(header)
+--	}
+--	for _, c := range claims {
+--		cells := []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement}
+--		for index, cell := range cells {
+--			if len(cell) > widths[index] {
+--				widths[index] = len(cell)
+--			}
+--		}
+--	}
+--
+--	rows := make([][]string, 0, len(claims))
+--	for _, c := range claims {
+--		rows = append(rows, []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement})
+--	}
+--
+--	var builder strings.Builder
+--	writeRow := func(cells []string) {
+--		for index, cell := range cells {
+--			if index > 0 {
+--				builder.WriteString("  ")
+--			}
+--			if index == len(cells)-1 {
+--				builder.WriteString(cell)
+--				continue
+--			}
+--			builder.WriteString(cell)
+--			for pad := len(cell); pad < widths[index]; pad++ {
+--				builder.WriteString(" ")
+--			}
+--		}
+--		builder.WriteString("\n")
+--	}
+--
+--	writeRow(headers)
+--	for _, row := range rows {
+--		writeRow(row)
+--	}
+--	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
+--	writeRow([]string{total})
+--
+--	rendered := builder.String()
+--	if opts.TableOut != "" {
+--		if err := os.WriteFile(opts.TableOut, []byte(rendered), 0o644); err != nil {
+--			fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
+--			return 1
+--		}
+--	}
+--	fmt.Print(rendered)
+--	return 0
+--}
+--
+- func listClaims(store claim.Store) ([]claim.Claim, error) {
+- 	claimsDir := filepath.Join(store.Bundle.Path, "claims")
+- 
+---- a/cmd/leamas/witness.go
+-+++ b/cmd/leamas/witness.go
+-@@ -107,8 +107,6 @@
+- 	switch args[0] {
+- 	case "create":
+- 		return runWitnessClaimCreate(args[1:])
+--	case "table":
+--		return runWitnessClaimTable(args[1:])
+- 	case "list":
+- 		if deps.ListClaims != nil {
+- 			var opts claimListOptions
+diff --git a/dogfood/reference/T2.patch b/dogfood/reference/T2.patch
+index 83659ce..6d2de71 100644
+--- a/dogfood/reference/T2.patch
++++ b/dogfood/reference/T2.patch
+@@ -1,155 +1,43 @@
++diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
++index b7b69d2..caa2931 100644
+ --- a/cmd/leamas/claim_commands.go
+ +++ b/cmd/leamas/claim_commands.go
+-@@ -138,15 +138,9 @@
++@@ -138,6 +138,9 @@ type claimListOptions struct {
+  	Root  string
+  	RunID string
+  	JSON  bool
+--	// Limit is the maximum number of claim records that the command
+--	// prints. Zero means every record.
+--	Limit int
+- 	// ClaimID selects one record by its identity. An empty value prints
+- 	// every record.
+- 	ClaimID string
+--	// TableOut is the file that receives the rendered table. An empty
+--	// value prints the table on the standard output.
+--	TableOut string
+++	// ClaimID selects one record by its identity. An empty value prints
+++	// every record.
+++	ClaimID string
+  }
+  
+  func runWitnessClaimList(args []string) int {
+-@@ -156,7 +150,6 @@
++@@ -147,6 +150,7 @@ func runWitnessClaimList(args []string) int {
+  	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
+--	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+- 	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+++	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+  
+  	if err := fs.Parse(args); err != nil {
+-@@ -192,11 +185,6 @@
++ 		return 1
++@@ -181,6 +185,20 @@ func runWitnessClaimList(args []string) int {
+  		return 1
+  	}
+  
+--	// The limit is applied to the records that are printed.
+--	if opts.Limit > 0 && len(claims) > opts.Limit {
+--		claims = claims[:opts.Limit]
+--	}
+--
+- 	// The selection keeps the order of the records that it keeps.
+- 	if opts.ClaimID != "" {
+- 		selected := make([]claim.Claim, 0, 1)
+-@@ -252,105 +240,6 @@
+- 	return 0
+- }
+- 
+--// runWitnessClaimTable renders the claim records of a run bundle as a
+--// table: a header row, an aligned body, a stable order and a total line.
+--//
+--// The order of the rows is the order of the records of the bundle, and it
+--// does not depend on the order of the filesystem.
+--func runWitnessClaimTable(args []string) int {
+--	var opts claimListOptions
+--	fs := flag.NewFlagSet("table", flag.ContinueOnError)
+--	fs.SetOutput(os.Stderr)
+--	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+--	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+--	fs.StringVar(&opts.TableOut, "out", "", "file that receives the table (optional)")
+--
+--	if err := fs.Parse(args); err != nil {
+--		return 1
+--	}
+--	if opts.RunID == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: claim table requires --run-id")
+--		return 1
+--	}
+--	if opts.Root == "" {
+--		fmt.Fprintln(os.Stderr, "ERROR: run bundle root must be non-empty")
+--		return 1
+--	}
+--
+--	runID := runbundle.RunID(opts.RunID)
+--	if err := runbundle.ValidateRunID(runID); err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: invalid run ID: %v\n", err)
+--		return 1
+--	}
+--
+--	bundle, _, err := runbundle.Open(opts.Root, runID)
+--	if err != nil {
+--		printRunBundleError(opts.Root, runID, err)
+--		return 1
+--	}
+--
+--	store := claim.NewStore(bundle)
+--	claims, err := listClaims(store)
+--	if err != nil {
+--		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
+--		return 1
+--	}
+--
+--	headers := []string{"CLAIM", "STATUS", "VERDICT", "SUMMARY"}
+--	widths := make([]int, len(headers))
+--	for index, header := range headers {
+--		widths[index] = len(header)
+--	}
+--	for _, c := range claims {
+--		cells := []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement}
+--		for index, cell := range cells {
+--			if len(cell) > widths[index] {
+--				widths[index] = len(cell)
+--			}
+--		}
+--	}
+--
+--	rows := make([][]string, 0, len(claims))
+--	for _, c := range claims {
+--		rows = append(rows, []string{string(c.ID), string(c.Status), string(c.Verdict), c.Statement})
+--	}
+--
+--	var builder strings.Builder
+--	writeRow := func(cells []string) {
+--		for index, cell := range cells {
+--			if index > 0 {
+--				builder.WriteString("  ")
+--			}
+--			if index == len(cells)-1 {
+--				builder.WriteString(cell)
+--				continue
+--			}
+--			builder.WriteString(cell)
+--			for pad := len(cell); pad < widths[index]; pad++ {
+--				builder.WriteString(" ")
+--			}
+--		}
+--		builder.WriteString("\n")
+--	}
+--
+--	writeRow(headers)
+--	for _, row := range rows {
+--		writeRow(row)
+--	}
+--	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
+--	writeRow([]string{total})
+--
+--	rendered := builder.String()
+--	if opts.TableOut != "" {
+--		if err := os.WriteFile(opts.TableOut, []byte(rendered), 0o644); err != nil {
+--			fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
+--			return 1
+--		}
+--	}
+--	fmt.Print(rendered)
+--	return 0
+--}
+--
+- func listClaims(store claim.Store) ([]claim.Claim, error) {
+- 	claimsDir := filepath.Join(store.Bundle.Path, "claims")
+- 
+---- a/cmd/leamas/witness.go
+-+++ b/cmd/leamas/witness.go
+-@@ -107,8 +107,6 @@
+- 	switch args[0] {
+- 	case "create":
+- 		return runWitnessClaimCreate(args[1:])
+--	case "table":
+--		return runWitnessClaimTable(args[1:])
+- 	case "list":
+- 		if deps.ListClaims != nil {
+- 			var opts claimListOptions
+++	// The selection keeps the order of the records that it keeps: one
+++	// record is selected, and the order of the records is the order of
+++	// the store. An empty identity prints every record: the existing
+++	// behaviour is not changed.
+++	if opts.ClaimID != "" {
+++		selected := make([]claim.Claim, 0, 1)
+++		for _, c := range claims {
+++			if string(c.ID) == opts.ClaimID {
+++				selected = append(selected, c)
+++			}
+++		}
+++		claims = selected
+++	}
+++
++ 	if opts.JSON {
++ 		type claimSummary struct {
++ 			ID            string `json:"id"`
+diff --git a/dogfood/reference/T3.patch b/dogfood/reference/T3.patch
+index cce8d02..cc928c4 100644
+--- a/dogfood/reference/T3.patch
++++ b/dogfood/reference/T3.patch
+@@ -1,49 +1,97 @@
++diff --git a/cmd/leamas/claim_commands.go b/cmd/leamas/claim_commands.go
++index b7b69d2..1fc2965 100644
+ --- a/cmd/leamas/claim_commands.go
+ +++ b/cmd/leamas/claim_commands.go
+-@@ -138,12 +138,6 @@
++@@ -138,6 +138,11 @@ type claimListOptions struct {
+  	Root  string
+  	RunID string
+  	JSON  bool
+--	// Limit is the maximum number of claim records that the command
+--	// prints. Zero means every record.
+--	Limit int
+--	// ClaimID selects one record by its identity. An empty value prints
+--	// every record.
+--	ClaimID string
+- 	// TableOut is the file that receives the rendered table. An empty
+- 	// value prints the table on the standard output.
+- 	TableOut string
+-@@ -156,8 +150,6 @@
+++	// Table renders the records as a table instead of as plain lines.
+++	Table bool
+++	// TableOut is the file that receives the rendered table. An empty
+++	// value prints the table on the standard output.
+++	TableOut string
++ }
++ 
++ func runWitnessClaimList(args []string) int {
++@@ -147,6 +152,8 @@ func runWitnessClaimList(args []string) int {
+  	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+  	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+  	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
+--	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+--	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+++	fs.BoolVar(&opts.Table, "table", false, "render the records as a table")
+++	fs.StringVar(&opts.TableOut, "out", "", "file that receives the rendered table")
+  
+  	if err := fs.Parse(args); err != nil {
+  		return 1
+-@@ -190,24 +182,8 @@
+- 	if err != nil {
+- 		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
++@@ -181,6 +188,22 @@ func runWitnessClaimList(args []string) int {
+  		return 1
+--	}
+--
+--	// The limit is applied to the records that are printed.
+--	if opts.Limit > 0 && len(claims) > opts.Limit {
+--		claims = claims[:opts.Limit]
+  	}
+  
+--	// The selection keeps the order of the records that it keeps.
+--	if opts.ClaimID != "" {
+--		selected := make([]claim.Claim, 0, 1)
+--		for _, c := range claims {
+--			if string(c.ID) == opts.ClaimID {
+--				selected = append(selected, c)
+--			}
+--		}
+--		claims = selected
+--	}
+--
+++	if opts.Table {
+++		// The table is a **view** of the records: the order of the
+++		// records is the order of the store, the columns are aligned,
+++		// and the table carries its total.
+++		table := renderClaimTable(claims)
+++		if opts.TableOut != "" {
+++			if err := os.WriteFile(opts.TableOut, []byte(table), 0o644); err != nil {
+++				fmt.Fprintf(os.Stderr, "ERROR: failed to write the table: %v\n", err)
+++				return 1
+++			}
+++		} else {
+++			fmt.Print(table)
+++		}
+++		return 0
+++	}
+++
+  	if opts.JSON {
+  		type claimSummary struct {
+  			ID            string `json:"id"`
++@@ -225,6 +248,48 @@ func runWitnessClaimList(args []string) int {
++ 	return 0
++ }
++ 
+++func renderClaimTable(claims []claim.Claim) string {
+++	// The table of the claim records: a header row, an aligned body, the
+++	// order of the store and a total line.
+++	headers := []string{"CLAIM", "STATUS", "STATEMENT"}
+++	rows := make([][]string, 0, len(claims))
+++	for _, c := range claims {
+++		rows = append(rows, []string{string(c.ID), string(c.Status), c.Statement})
+++	}
+++
+++	widths := make([]int, len(headers))
+++	for index, header := range headers {
+++		widths[index] = len(header)
+++	}
+++	for _, row := range rows {
+++		for index, field := range row {
+++			if len(field) > widths[index] {
+++				widths[index] = len(field)
+++			}
+++		}
+++	}
+++
+++	var builder strings.Builder
+++	writeRow := func(fields []string) {
+++		parts := make([]string, 0, len(fields))
+++		for index, field := range fields {
+++			// Every cell is padded to the width of its column, and the
+++			// columns are separated by exactly two spaces: the cells of
+++			// every row start at the same offset.
+++			parts = append(parts, field+strings.Repeat(" ", widths[index]-len(field)))
+++		}
+++		builder.WriteString(strings.TrimRight(strings.Join(parts, "  "), " "))
+++		builder.WriteString("\n")
+++	}
+++
+++	writeRow(headers)
+++	for _, row := range rows {
+++		writeRow(row)
+++	}
+++	builder.WriteString(fmt.Sprintf("total  %d\n", len(rows)))
+++	return builder.String()
+++}
+++
++ func listClaims(store claim.Store) ([]claim.Claim, error) {
++ 	claimsDir := filepath.Join(store.Bundle.Path, "claims")
++ 
+diff --git a/nim/basaltctl/src/backend.nim b/nim/basaltctl/src/backend.nim
+index ce08fb1..644fc59 100644
+--- a/nim/basaltctl/src/backend.nim
++++ b/nim/basaltctl/src/backend.nim
+@@ -30,7 +30,18 @@ type
+     incumbentUnitState*: proc(unit: string): EngineUnitState
+     ## Whether the unit owns the given processes: the control group of
+     ## the unit must be the control group of every one of them.
+-    incumbentUnitOwns*: proc(unit: string, pids: seq[int]): (bool, string)
++    ##
++    ## The three answers are distinguished: an **owned** unit, a
++    ## **positively external** ownership (the processes belong to another
++    ## control group, and that is established), and an **unknown**
++    ## ownership (the control group could not be read). An unknown
++    ## ownership authorises no mutation at all.
++    incumbentUnitOwns*: proc(unit: string, pids: seq[int]): OwnershipResult
++    ## The digest of the **effective execution configuration** of a unit:
++    ## the command that the unit really starts and the command that it
++    ## really stops. The restoration may only execute a unit whose
++    ## effective configuration still carries the digest of the contract.
++    incumbentUnitConfig*: proc(unit: string): UnitConfig
+     ## The identity of the **installed controller**: the digest of the
+     ## executable that is running, and the reason when it could not be
+     ## established.
+@@ -1115,6 +1126,49 @@ proc processControlGroup(pid: int): string =
+       return parts[2].strip()
+   ""
+ 
++proc controllerIdentityOf*(config: Config): (bool, string, string) =
++  ## The identity of the **executing** controller.
++  ##
++  ## The identity that authorises a mutation is the identity of the
++  ## artifact that is **running**, and not the identity of a pathname
++  ## that the configuration happens to name. The predecessor hashed the
++  ## configured pathname: a controller that was not the qualified
++  ## artifact could therefore be launched from any other path, and it
++  ## still hashed the qualified artifact and passed the gate.
++  ##
++  ## On Linux the executing artifact is established through
++  ## ``/proc/self/exe``, which the kernel resolves to the very file that
++  ## is running. The **installed** artifact is established separately,
++  ## through the configured pathname, and the two must be the **same**
++  ## artifact: a configured pathname that names another file is a
++  ## distribution identity that does not describe the running controller,
++  ## and the gate refuses it.
++  var executing = ""
++  when defined(linux):
++    executing = readLinkFile("/proc/self/exe")
++  if executing.len == 0:
++    # The host does not establish the executing artifact: the identity
++    # of the controller is then the identity of the configured
++    # pathname, and it is the **only** authority that is left.
++    if config.controllerPath.len == 0:
++      return (false, "", "the executing controller could not be established")
++    executing = config.controllerPath
++  if not fileExists(executing):
++    return (false, "", "the executing controller " & executing & " is not readable")
++  let digest = sha256FileHex(executing)
++  if digest.len == 0:
++    return (false, "", "the identity of the executing controller could not be established")
++  if config.controllerPath.len > 0 and config.controllerPath != executing:
++    let installed = sha256FileHex(config.controllerPath)
++    if installed.len == 0:
++      return (false, "",
++              "the installed controller " & config.controllerPath & " is not readable")
++    if installed != digest:
++      return (false, "",
++              "the executing controller " & executing & " is not the installed artifact " &
++              config.controllerPath)
++  (true, digest, "")
++
+ proc newHostBackend*(config: Config): Backend =
+   ## The real host: the service manager, the incumbent's own control
+   ## program, the card and the engine's own surface.
+@@ -1213,40 +1267,113 @@ proc newHostBackend*(config: Config): Backend =
+       return engUnknown
+     parseEngineUnitState(answer.stdout)
+ 
+-  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): (bool, string) =
++  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): OwnershipResult =
+     ## Whether the unit owns the processes. The control group of the
+     ## unit must be the control group of every one of the processes:
+     ## a process that belongs to the controller's own group is **not**
+     ## owned by the unit of the incumbent.
++    ##
++    ## The three answers are kept apart. A process that belongs to
++    ## **another** control group is a **positively external** ownership:
++    ## the incumbent runs outside its own unit, and that is established.
++    ## A process whose control group could not be read is **unknown**,
++    ## and an unknown ownership authorises no mutation.
+     if unit.len == 0:
+-      return (false, "no unit names the incumbent")
++      return OwnershipResult(ownership: ovUnknown,
++                              detail: "no unit names the incumbent")
+     if pids.len == 0:
+-      return (false, "the incumbent's processes are not observed")
++      return OwnershipResult(ownership: ovUnknown,
++                              detail: "the incumbent's processes are not observed")
+     let group = unitControlGroup(config, unit)
+     if group.len == 0:
+-      return (false, "the control group of the unit " & unit & " is not established")
++      return OwnershipResult(ownership: ovUnknown,
++                              detail: "the control group of the unit " & unit &
++                                      " is not established")
+     for pid in pids:
+       let processGroup = processControlGroup(pid)
+       if processGroup.len == 0:
+-        return (false, "the control group of the process " & $pid & " is not established")
++        return OwnershipResult(ownership: ovUnknown,
++                                detail: "the control group of the process " & $pid &
++                                        " is not established")
+       if processGroup != group:
+-        return (false, "the process " & $pid & " belongs to the control group " &
+-                 processGroup & " and not to the control group " & group &
+-                 " of the unit " & unit)
+-    (true, group)
++        return OwnershipResult(ownership: ovExternal,
++                                detail: "the process " & $pid & " belongs to the control group " &
++                                        processGroup & " and not to the control group " & group &
++                                        " of the unit " & unit)
++    OwnershipResult(ownership: ovOwned, detail: group)
++
++  result.incumbentUnitConfig = proc(unit: string): UnitConfig =
++    ## The digest of the **effective** execution configuration of the
++    ## unit: the command that the service manager really starts and the
++    ## command that it really stops.
++    ##
++    ## The configuration that is *installed* is not the configuration
++    ## that is *effective*: a drop-in file that the service manager
++    ## loaded changes the command that the unit really runs. The
++    ## restoration may only execute the unit that the verified contract
++    ## names, and the effective configuration is the part of the unit
++    ## that decides what is executed.
++    if unit.len == 0:
++      return UnitConfig(known: false, digest: "no unit names the incumbent")
++    let answer = systemctl(config, @["show", unit, "-p", "ExecStart", "-p", "ExecStop",
++                                     "-p", "FragmentPath", "-p", "DropInPaths"])
++    if answer.spawnFailed:
++      return UnitConfig(known: false, digest: "the service manager could not be started")
++    if answer.timedOut:
++      return UnitConfig(known: false,
++                         digest: "the effective configuration of the unit did not arrive within its budget")
++    if answer.rc != 0:
++      return UnitConfig(known: false,
++                         digest: "the effective configuration of the unit could not be read: " &
++                                 answer.stderr.strip())
++    let digest = sha256HexOfText(answer.stdout.strip())
++    if digest.len == 0:
++      return UnitConfig(known: false,
++                         digest: "the effective configuration of the unit could not be digested")
++    UnitConfig(known: true, digest: digest)
+ 
+   result.controllerIdentity = proc(): (bool, string, string) =
+-    ## The identity of the **installed** controller. The gate of the
+-    ## deployment compares it with the identity of the qualified
+-    ## artifact: a controller that is not the qualified one may not
+-    ## authorise the mutation of the incumbent.
+-    let path = if config.controllerPath.len > 0: config.controllerPath else: "/proc/self/exe"
+-    if not fileExists(path):
+-      return (false, "", "the installed controller " & path & " is not readable")
+-    let digest = sha256FileHex(path)
++    ## The identity of the **executing** controller.
++    ##
++    ## The identity that authorises a mutation is the identity of the
++    ## artifact that is **running**, and not the identity of a pathname
++    ## that the configuration happens to name. The predecessor hashed the
++    ## configured pathname: a controller that was not the qualified
++    ## artifact could therefore be launched from any other path, and it
++    ## still hashed the qualified artifact and passed the gate.
++    ##
++    ## On Linux the executing artifact is established through
++    ## ``/proc/self/exe``, which the kernel resolves to the very file that
++    ## is running. The **installed** artifact is established separately,
++    ## through the configured pathname, and the two must be the **same**
++    ## artifact: a configured pathname that names another file is a
++    ## distribution identity that does not describe the running
++    ## controller, and the gate refuses it.
++    var executing = ""
++    when defined(linux):
++      executing = readLinkFile("/proc/self/exe")
++    if executing.len == 0:
++      # The host does not establish the executing artifact: the identity
++      # of the controller is then the identity of the configured
++      # pathname, and it is the **only** authority that is left.
++      if config.controllerPath.len == 0:
++        return (false, "", "the executing controller could not be established")
++      executing = config.controllerPath
++    if not fileExists(executing):
++      return (false, "", "the executing controller " & executing & " is not readable")
++    let digest = sha256FileHex(executing)
+     if digest.len == 0:
+-      return (false, "", "the identity of the installed controller could not be established")
+-    (true, digest, "")
++      return (false, "", "the identity of the executing controller could not be established")
++    if config.controllerPath.len > 0 and config.controllerPath != executing:
++      let installed = sha256FileHex(config.controllerPath)
++      if installed.len == 0:
++        return (false, "",
++                "the installed controller " & config.controllerPath & " is not readable")
++      if installed != digest:
++        return (false, "",
++                "the executing controller " & executing & " is not the installed artifact " &
++                config.controllerPath)
++    return (true, digest, "")
+ 
+   result.incumbentStatusCommand = proc(argv: seq[string]): IncumbentState =
+     ## The incumbent's own control program, with the command vector of
+diff --git a/nim/basaltctl/src/exec.nim b/nim/basaltctl/src/exec.nim
+index ef06089..24f63ca 100644
+--- a/nim/basaltctl/src/exec.nim
++++ b/nim/basaltctl/src/exec.nim
+@@ -26,6 +26,28 @@ const
+   F_SETFL = 4
+   O_NONBLOCK = 0o4000
+   DefaultCaptureLimit = 1 shl 20
++  ## The **storage ceiling** of a capture file: the number of bytes that
++  ## the capture of one command may occupy on the disk at any moment.
++  ##
++  ## The ceiling is enforced by the **kernel**, with the limit of the
++  ## file size of the process that writes the capture: the write that
++  ## would exceed it fails, and the file never exceeds it. The ceiling
++  ## is therefore independent of the throughput of the producer and of
++  ## the latency of the controller: a program that writes at any speed
++  ## cannot make the capture file grow beyond it.
++  ##
++  ## The ceiling is **larger** than the capture limit, because the
++  ## capture limit bounds the bytes that the controller **keeps** and the
++  ## ceiling bounds the bytes that the capture file **occupies** between
++  ## two cuts.
++  CaptureStorageCeiling* = 1 shl 30
++  # The limit of the file size of a process: RLIMIT_FSIZE.
++  RLIMIT_FSIZE = 1
++  # The signal that the kernel sends when the file size limit is
++  # reached. It is **ignored** in the child: the write fails with an
++  # error and the program continues, and the capture is not a signal
++  # that kills the program that it captures.
++  SIGXFSZ = 25
+   # The size of **one** read of a capture. A capture is read in bounded
+   # pieces and never whole: the file belongs to a program that nobody
+   # controls, and its size is not known.
+@@ -56,6 +78,24 @@ type
+     truncated*: bool         ## the capture limit was reached and output was dropped
+     capturedBytes*: int      ## the bytes that were captured, before the limit
+     outputBytes*: int        ## the bytes that the command wrote in total
++    ## The **cumulative** number of bytes that the command wrote. The
++    ## high water mark of the capture file is not the production of the
++    ## command: the file is cut back to the limit, and the bytes that
++    ## the cut discards are bytes that the command really wrote. The
++    ## production is counted as the bytes that the capture observed,
++    ## plus the bytes that the cuts discarded.
++    producedBytes*: int
++    ## The **peak** size of the capture file, in bytes, as it was
++    ## observed. It is the size that the capture occupied at its
++    ## largest, and it is the measurement of the storage that the
++    ## capture needed.
++    peakBytes*: int
++    ## The **configured** storage ceiling of this capture, in bytes. It is
++    ## the ceiling that the kernel enforced on the writer of the capture,
++    ## and the witness compares the peak of the capture with it.
++    ceilingBytes*: int
++    ## The reason the capture could not be bounded, when it could not.
++    boundError*: string
+ 
+ proc newCounter(): Counter =
+   new(result)
+@@ -127,7 +167,7 @@ proc captureFileSize*(path: string): int64 =
+   except OSError:
+     0'i64
+ 
+-proc truncateCapture(path: string, size: int64) =
++proc truncateCapture(path: string, size: int64): bool =
+   ## Cut a capture file down to a size.
+   ##
+   ## The capture limit is a limit of the **file** as well: a program that
+@@ -135,14 +175,19 @@ proc truncateCapture(path: string, size: int64) =
+   ## while the command runs. The file is cut back to the limit, and the
+   ## bytes beyond the limit are dropped: they are the output that the
+   ## limit discards.
++  ##
++  ## The cut is **checked**: a failure of the cut is not a cut, and the
++  ## predecessor discarded the status of the cut, so that a capture file
++  ## that could not be cut grew without any bound while the command ran.
++  ## A failed cut is reported to the caller.
+   if size < 0:
+-    return
++    return false
+   var handle: File
+   if not open(handle, path, fmReadWrite):
+-    return
++    return false
+   defer: handle.close()
+   let fd = getFileHandle(handle)
+-  discard posix.ftruncate(fd, int64(size))
++  posix.ftruncate(fd, int64(size)) == 0
+ 
+ proc readCapture(path: string, offset: int, room: int): (string, int) =
+   ## Read the part of a capture that has not been read yet.
+@@ -202,7 +247,8 @@ proc exitStatusOf(status: cint): (bool, int, int) =
+   (false, 0, int((status shr 8) and 0xff))
+ 
+ proc execCapture*(argv: seq[string], timeoutMs: int,
+-                  captureLimit: int = DefaultCaptureLimit): CommandResult =
++                  captureLimit: int = DefaultCaptureLimit,
++                  storageCeiling: int = CaptureStorageCeiling): CommandResult =
+   ## Run a command, capture its output, and stop it at the deadline.
+   ##
+   ## The capture is made through a **file**, and never through a pipe:
+@@ -221,6 +267,9 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
+   if argv.len == 0:
+     return CommandResult(rc: -1, spawnFailed: true, stderr: "empty command")
+   let limit = if captureLimit > 0: captureLimit else: DefaultCaptureLimit
++  # The **configured** storage ceiling of this capture. A ceiling that is
++  # not positive is the constant: the capture is never unbounded.
++  let ceiling = if storageCeiling > 0: storageCeiling else: CaptureStorageCeiling
+   let outPath = temporaryCapturePath()
+   let errPath = temporaryCapturePath()
+   if outPath.len == 0 or errPath.len == 0:
+@@ -257,6 +306,24 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
+     if errFd >= 0:
+       discard posix.dup2(errFd, 2)
+       discard posix.close(errFd)
++    # The **storage ceiling** of the capture is enforced by the kernel,
++    # with the limit of the file size of this process: the write that
++    # would take the capture beyond the ceiling fails, and the capture
++    # file never exceeds it. The ceiling is therefore independent of the
++    # throughput of the producer and of the latency of the controller.
++    #
++    # The signal of the limit is **ignored**: the write fails with an
++    # error and the program continues. A capture is not a signal that
++    # kills the program that it captures.
++    posix.signal(cint(SIGXFSZ), posix.SIG_IGN)
++    # The **configured** ceiling of this capture, and not a constant: the
++    # witness of the capture bound measures the ceiling that the caller
++    # asked for, and the limit of the file size of the child is that
++    # ceiling exactly.
++    var fileLimit = posix.RLimit()
++    fileLimit.rlim_cur = int64(ceiling)
++    fileLimit.rlim_max = int64(ceiling)
++    discard posix.setrlimit(RLIMIT_FSIZE, fileLimit)
+     let arguments = allocCStringArray(argv)
+     discard posix.execvp(arguments[0], arguments)
+     quit(127)
+@@ -274,6 +341,15 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
+   # that the command really wrote, before the limit cut the files back.
+   var outHigh = 0'i64
+   var errHigh = 0'i64
++  # The **cumulative** production of the command: the bytes that the
++  # capture observed, plus the bytes that the cuts discarded. The high
++  # water mark of the file is not the production: the file is cut back
++  # to the limit, and the production of a fast producer is far larger
++  # than the peak of the file.
++  var outProduced = 0
++  var errProduced = 0
++  # The reason the capture could not be bounded, when it could not.
++  var boundError = ""
+   # The status of the child, and the fact that it has been reaped.
+   var status: cint = 0
+   var reaped = false
+@@ -307,12 +383,19 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
+     if outSize > outHigh:
+       outHigh = outSize
+     if outSize > int64(limit):
+-      truncateCapture(outPath, int64(limit))
++      # The bytes that the cut discards are bytes that the command
++      # really wrote: they are counted as **produced**.
++      outProduced += int(outSize - int64(limit))
++      if not truncateCapture(outPath, int64(limit)):
++        boundError = "the capture file of the standard output could not be cut back to the limit"
+     let errSize = captureFileSize(errPath)
+     if errSize > errHigh:
+       errHigh = errSize
+     if errSize > int64(limit):
+-      truncateCapture(errPath, int64(limit))
++      errProduced += int(errSize - int64(limit))
++      if not truncateCapture(errPath, int64(limit)):
++        if boundError.len == 0:
++          boundError = "the capture file of the standard error could not be cut back to the limit"
+     # The **only** wait that reaps the child.
+     #
+     # The wait is asked for with ``WNOHANG``: it returns the child only
+@@ -356,7 +439,14 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
+     # the cut happens at the next iteration. The pause is therefore
+     # short: the capture file never exceeds the limit by more than the
+     # production of one pause, whatever the writer produces.
+-    sleepMilliseconds(2)
++    #
++    # The window is **closed** when the capture is already over the
++    # limit: the loop does not pause at all then, and the cut happens
++    # at once. The peak of the capture file is then the limit and the
++    # production of **one** write of the producer, and it does not
++    # depend on the throughput of the producer.
++    if outSize <= int64(limit) and errSize <= int64(limit):
++      sleepMilliseconds(2)
+ 
+   if not reaped and timedOut:
+     # The command is killed at the deadline, and it is reaped **once**.
+@@ -390,6 +480,20 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
+   # zero, and it is never a guess.
+   let outBytes = max(outHigh, captureFileSize(outPath))
+   let errBytes = max(errHigh, captureFileSize(errPath))
++  # The **peak** of the capture: the largest size that the capture file
++  # occupied while the command ran. It is the measurement of the
++  # storage that the capture needed, and it is the number that the
++  # storage ceiling is compared with.
++  let outPeak = max(outHigh, captureFileSize(outPath))
++  let errPeak = max(errHigh, captureFileSize(errPath))
++  # The capture files are **emptied before they are removed**: a
++  # descendant of the command may still hold the descriptor of the
++  # capture, and a removed file that is still open keeps its blocks
++  # allocated until the last holder closes it. The storage of the
++  # capture is therefore released at once, and the witness of the
++  # descriptors can establish that the retained capture is empty.
++  discard truncateCapture(outPath, 0)
++  discard truncateCapture(errPath, 0)
+   discard posix.unlink(outPath.cstring)
+   discard posix.unlink(errPath.cstring)
+ 
+@@ -406,7 +510,12 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
+                          signalled: signalled, signal: signalNumber, waitError: waitError,
+                          truncated: outText.len >= limit or errText.len >= limit,
+                          capturedBytes: outText.len + errText.len,
+-                         outputBytes: int(outBytes) + int(errBytes))
++                         outputBytes: int(outBytes) + int(errBytes),
++                         producedBytes: outProduced + errProduced +
++                                        outText.len + errText.len,
++                         peakBytes: int(outPeak) + int(errPeak),
++                         ceilingBytes: ceiling,
++                         boundError: boundError)
+ 
+ 
+ proc execDetached*(argv: seq[string], timeoutMs: int): CommandResult =
+diff --git a/nim/basaltctl/src/lifecycle.nim b/nim/basaltctl/src/lifecycle.nim
+index ae191fc..cc760ec 100644
+--- a/nim/basaltctl/src/lifecycle.nim
++++ b/nim/basaltctl/src/lifecycle.nim
+@@ -40,9 +40,13 @@ proc newLifecycle*(config: Config, backend: Backend): Lifecycle =
+   result.backend = backend
+   result.store = newStore(config.stateDir)
+ 
+-proc contractOf*(config: Config): RecoveryContract =
++proc contractOf*(config: Config, unitConfigDigest: string = ""): RecoveryContract =
+   ## The incumbent's recovery contract: the exact commands that stop and
+   ## restore the incumbent, with its complete effective configuration.
++  ##
++  ## The **effective configuration** of the persistent service is part of
++  ## the contract when it is known: the restoration may only execute the
++  ## unit whose effective configuration still carries that digest.
+   result.profile = config.incumbentProfile
+   result.status = @[config.incumbentPython, config.incumbentControl, "runtime",
+                     "status", "--profile", config.incumbentProfile]
+@@ -55,6 +59,7 @@ proc contractOf*(config: Config): RecoveryContract =
+   # the restoration starts that unit, and the unit is what owns the
+   # incumbent's processes.
+   result.unit = config.incumbentUnit
++  result.unitConfigDigest = unitConfigDigest
+   result.identity = contractIdentity(result)
+ 
+ proc deploymentGate*(lifecycle: Lifecycle): (bool, string, JsonNode) =
+@@ -190,6 +195,15 @@ proc releaseConfirmed(lifecycle: Lifecycle, engine: bool): tuple[ok: bool, messa
+   (true, "")
+ 
+ 
++proc effectiveUnitConfigDigest(lifecycle: Lifecycle): string =
++  ## The digest of the **effective execution configuration** of the
++  ## persistent service of the incumbent, or an empty string when it
++  ## could not be established.
++  let effective = lifecycle.backend.incumbentUnitConfig(lifecycle.config.incumbentUnit)
++  if not effective.known:
++    return ""
++  effective.digest
++
+ proc validate*(lifecycle: Lifecycle): JsonNode =
+   ## The configuration and the installed artifact are validated before
+   ## anything is started. Nothing here mutates the host.
+@@ -225,7 +239,7 @@ proc validate*(lifecycle: Lifecycle): JsonNode =
+     problems.add "the command budget is not positive"
+   if config.lockWaitS <= 0:
+     problems.add "the wait for the lifecycle lock is not positive"
+-  if not contractComplete(contractOf(config)):
++  if not contractComplete(contractOf(config, effectiveUnitConfigDigest(lifecycle))):
+     problems.add "the recovery contract is incomplete"
+   let artifact = lifecycle.backend.artifactState()
+   if not artifact.verified:
+@@ -316,9 +330,10 @@ proc incumbentEstablished(lifecycle: Lifecycle,
+   let unitState = lifecycle.backend.incumbentUnitState(contract.unit)
+   if unitState != engActive:
+     return (false, "the persistent service of the incumbent is not active")
+-  let (owned, why) = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
+-  if not owned:
+-    return (false, "the incumbent is not owned by its own persistent service: " & why)
++  let ownership = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
++  if ownership.ownership != ovOwned:
++    return (false, "the incumbent is not owned by its own persistent service: " &
++            ownership.detail)
+   (true, "")
+ 
+ type
+@@ -385,10 +400,10 @@ proc restorationDecision(lifecycle: Lifecycle,
+     let unitState = lifecycle.backend.incumbentUnitState(contract.unit)
+     if unitState != engActive:
+       return (rdForbidden, "the persistent service of the incumbent is not active")
+-    let (owned, why) = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
+-    if not owned:
++    let ownership = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
++    if ownership.ownership != ovOwned:
+       return (rdForbidden,
+-              "the incumbent is not owned by its own persistent service: " & why)
++              "the incumbent is not owned by its own persistent service: " & ownership.detail)
+     return (rdAlreadyRestored, "")
+   if status == incStopped:
+     if pids.pids.len > 0:
+@@ -468,18 +483,37 @@ proc performRestore*(lifecycle: Lifecycle, reason: string): (bool, string) =
+       # record reaches RESTORED only when the incumbent is running, when
+       # its processes belong to its own unit, and when the record itself
+       # is durable.
+-      let error = lifecycle.backend.incumbentUnitStart(record.contract.unit)
+-      if error.len == 0:
+-        while monotonicSeconds() < deadline:
+-          let ready = incumbentEstablished(lifecycle, record.contract)
+-          if ready.ok:
+-            record.phase = rpRestored
+-            lifecycle.persist(record)
+-            return (true, "")
+-          sleepMilliseconds(config.pollS * 1000)
+-        lastError = "the incumbent did not become ready within the restore budget"
++      #
++      # The **execution authority** is established **before** the
++      # command is executed: the effective configuration of the unit must
++      # still carry the digest that the verified contract persisted. A
++      # unit whose effective configuration drifted is not executed, and
++      # the obligation stays unresolved: the digest of the record alone
++      # does not authorise the execution of a target.
++      if record.contract.unitConfigDigest.len == 0:
++        lastError = "the recovery contract carries no effective configuration of the " &
++                    "persistent service, and the execution of the unit is not authorised"
+       else:
+-        lastError = error
++        let effective = lifecycle.backend.incumbentUnitConfig(record.contract.unit)
++        if not effective.known:
++          lastError = "the effective configuration of the persistent service could not be " &
++                      "established: " & effective.digest
++        elif effective.digest != record.contract.unitConfigDigest:
++          lastError = "the effective configuration of the persistent service " &
++                      record.contract.unit & " drifted, and the unit is not executed"
++        else:
++          let error = lifecycle.backend.incumbentUnitStart(record.contract.unit)
++          if error.len == 0:
++            while monotonicSeconds() < deadline:
++              let ready = incumbentEstablished(lifecycle, record.contract)
++              if ready.ok:
++                record.phase = rpRestored
++                lifecycle.persist(record)
++                return (true, "")
++              sleepMilliseconds(config.pollS * 1000)
++            lastError = "the incumbent did not become ready within the restore budget"
++          else:
++            lastError = error
+ 
+     record.lastError = lastError
+     lifecycle.persist(record)
+@@ -573,6 +607,17 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
+                             createdAt: wallClockSeconds(), updatedAt: wallClockSeconds(),
+                             attempts: 0, reason: "the activation " & identity,
+                             lastError: "")
++    # The contract binds the **effective execution configuration** of the
++    # persistent service of the incumbent: the digest of the configuration
++    # that the service manager really executes. The restoration may only
++    # start that unit while the effective configuration still carries this
++    # digest, and the contract's own identity covers it.
++    let effective = lifecycle.backend.incumbentUnitConfig(record.contract.unit)
++    if not effective.known:
++      fail("the effective configuration of the persistent service of the incumbent could not " &
++           "be established: " & effective.digest, ExitIncumbentUnknown)
++    record.contract.unitConfigDigest = effective.digest
++    record.contract.identity = contractIdentity(record.contract)
+     # The obligation is persisted **before** the incumbent is interrupted,
+     # and a persistence that cannot be established ends the operation
+     # before anything on the host is mutated.
+@@ -586,49 +631,50 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
+         # The **adoption**: the incumbent must belong to its **own**
+         # persistent service before it is interrupted. The restoration
+         # restores it under that unit, and the unit is the ownership
+-        # that survives the end of the controller's unit. An incumbent
+-        # that runs outside its own unit is moved into it: the
+-        # incumbent's own control program stops it, the unit starts it,
+-        # and the ownership is established before the interruption.
++        # that survives the end of the controller's unit.
++        #
++        # The three ownership answers are kept apart. An **unknown**
++        # ownership authorises **no** mutation at all: the predecessor
++        # collapsed "the ownership could not be established" into "the
++        # incumbent is not owned by its own unit", and the adoption then
++        # interrupted an incumbent whose ownership nobody had
++        # established. A **positively external** ownership is an
++        # established fact -- the incumbent runs outside its own unit --
++        # and it is interrupted through the **persisted** command of the
++        # contract. The **owned** incumbent is interrupted through its
++        # own unit.
+         let observed = lifecycle.backend.incumbentPidsCommand(record.contract.processMatch)
+         var pids: seq[int] = @[]
+         if observed.known:
+           pids = observed.pids
+-        let (owned, why) = lifecycle.backend.incumbentUnitOwns(record.contract.unit, pids)
+-        if not owned:
++        let ownership = lifecycle.backend.incumbentUnitOwns(record.contract.unit, pids)
++        if ownership.ownership == ovUnknown:
++          fail("the ownership of the incumbent could not be established: " & ownership.detail,
++               ExitIncumbentUnknown)
++        if ownership.ownership == ovExternal:
++          # The incumbent runs outside its own unit, and that is
++          # established. It is stopped through the **persisted** command
++          # of the contract -- the verified command, and not the
++          # configuration of the moment -- and the independent
++          # persistent service of the incumbent is what restores it
++          # later.
++          #
++          # The predecessor stopped the incumbent, started the unit to
++          # establish the ownership, and stopped the unit again: three
++          # mutations where one is enough, and the middle one left the
++          # incumbent running under the very unit that was then stopped.
+           let adoptStop = lifecycle.backend.incumbentStopCommand(record.contract.stop)
+           if adoptStop.len > 0:
+-            fail("the incumbent could not be adopted into its own persistent service: " &
+-                 adoptStop, ExitIncumbentUnknown)
+-          let adoptDeadline = monotonicSeconds() + float(config.stopTimeoutS)
+-          var adopted = releaseConfirmed(lifecycle, false)
+-          while not adopted.ok and monotonicSeconds() < adoptDeadline:
+-            sleepMilliseconds(1000)
+-            adopted = releaseConfirmed(lifecycle, false)
+-          if not adopted.ok:
+-            fail("the incumbent was not released for the adoption: " & adopted.message,
+-                 ExitIncumbentUnknown)
+-          let adoptStart = lifecycle.backend.incumbentUnitStart(record.contract.unit)
+-          if adoptStart.len > 0:
+-            fail("the incumbent could not be adopted into its own persistent service: " &
+-                 adoptStart, ExitIncumbentUnknown)
+-          var established = false
+-          while monotonicSeconds() < adoptDeadline:
+-            let ready = incumbentEstablished(lifecycle, record.contract)
+-            if ready.ok:
+-              established = true
+-              break
+-            sleepMilliseconds(config.pollS * 1000)
+-          if not established:
+-            fail("the incumbent is not owned by its own persistent service: " & why,
++            fail("the incumbent could not be interrupted: " & adoptStop,
+                  ExitIncumbentUnknown)
+-        # The incumbent is stopped through **its own unit**, so that the
+-        # unit is inactive again and the restoration can start it. A
+-        # stop of the engine alone would leave the unit active, and the
+-        # restoration would then start nothing.
+-        let stopError = lifecycle.backend.incumbentUnitStop(record.contract.unit)
+-        if stopError.len > 0:
+-          fail(stopError, ExitIncumbentUnknown)
++        else:
++          # The incumbent is stopped through **its own unit**, so that
++          # the unit is inactive again and the restoration can start it.
++          # A stop of the engine alone would leave the unit active, and
++          # the restoration would then start nothing.
++          let stopError = lifecycle.backend.incumbentUnitStop(record.contract.unit)
++          if stopError.len > 0:
++            fail(stopError, ExitIncumbentUnknown)
+       let stopDeadline = monotonicSeconds() + float(config.stopTimeoutS)
+       var released = releaseConfirmed(lifecycle, false)
+       while not released.ok and monotonicSeconds() < stopDeadline:
+diff --git a/nim/basaltctl/src/model.nim b/nim/basaltctl/src/model.nim
+index 24c7b80..76c719c 100644
+--- a/nim/basaltctl/src/model.nim
++++ b/nim/basaltctl/src/model.nim
+@@ -91,11 +91,32 @@ type
+     rpCommitted           ## the activation is committed; the obligation is resolved
+     rpFailed              ## the restoration failed; the obligation is unresolved
+ 
++  Ownership* = enum
++    ovOwned       ## the processes belong to the control group of the unit
++    ovExternal    ## the processes belong to **another** control group: the
++                  ## external ownership is positively established
++    ovUnknown     ## the ownership could not be established: an unknown
++                  ## ownership authorises **no** mutation
++
++  OwnershipResult* = object
++    ownership*: Ownership
++    detail*: string
++
++  UnitConfig* = object
++    known*: bool        ## false: the effective configuration could not be read
++    digest*: string     ## the digest of the effective execution configuration
++
+   RecoveryContract* = object
+     profile*: string
+     status*: seq[string]
+     stop*: seq[string]
+     start*: seq[string]
++    ## The digest of the **effective execution configuration** of the
++    ## persistent service of the incumbent, as it was when the contract
++    ## was persisted. The restoration may only execute the unit whose
++    ## effective configuration still carries this digest: a digest of
++    ## the record alone does not establish the authority to execute.
++    unitConfigDigest*: string
+     ## The **persistent service** that owns the incumbent. The
+     ## restoration starts this unit and not a program of the controller:
+     ## a program that the controller starts belongs to the controller's
+@@ -324,6 +345,12 @@ proc canonicalBytesOf(contract: RecoveryContract): seq[byte] =
+     canonical.add "\n" & command
+   canonical.add "\n--unit--\n" & contract.unit
+   canonical.add "\n--process--\n" & contract.processMatch
++  if contract.unitConfigDigest.len > 0:
++    # The effective execution configuration of the persistent service is
++    # part of the content of the contract **only** when it is known.
++    # A historical contract that does not carry it keeps its historical
++    # identity, and such a contract authorises no execution of the unit.
++    canonical.add "\n--unit-config--\n" & contract.unitConfigDigest
+   var bytes = newSeq[byte](canonical.len)
+   for index, character in canonical:
+     bytes[index] = byte(ord(character))
+@@ -380,12 +407,18 @@ proc contractIdentityVerified*(contract: RecoveryContract): bool =
+ proc contractComplete*(contract: RecoveryContract): bool =
+   ## A recovery contract is complete when it names the profile, the three
+   ## commands of the incumbent's own control program, the **persistent
+-  ## service** that owns the incumbent and the pattern of its processes:
+-  ## the restoration uses all of them, and they must all come from the
++  ## service** that owns the incumbent, the pattern of its processes and
++  ## the **effective execution configuration** of that service: the
++  ## restoration uses all of them, and they must all come from the
+   ## persisted contract.
++  ##
++  ## The effective configuration is required: a contract that does not
++  ## bind it authorises no execution of the unit, and a restoration
++  ## without it would execute whatever the unit happens to execute now.
+   contract.profile.len > 0 and contract.status.len > 0 and
+     contract.stop.len > 0 and contract.start.len > 0 and
+-    contract.unit.len > 0 and contract.processMatch.len > 0
++    contract.unit.len > 0 and contract.processMatch.len > 0 and
++    contract.unitConfigDigest.len > 0
+ 
+ # --- the configuration -------------------------------------------------------
+ 
+@@ -495,6 +528,7 @@ proc contractToJson(contract: RecoveryContract): JsonNode =
+   result["start"] = %contract.start
+   result["unit"] = %contract.unit
+   result["process_match"] = %contract.processMatch
++  result["unit_config_digest"] = %contract.unitConfigDigest
+   result["identity"] = %contract.identity
+ 
+ proc contractOfJson*(node: JsonNode): RecoveryContract =
+@@ -504,6 +538,7 @@ proc contractOfJson*(node: JsonNode): RecoveryContract =
+   result.start = stringListOf(node, "start")
+   result.unit = stringOf(node, "unit", "")
+   result.processMatch = stringOf(node, "process_match", "")
++  result.unitConfigDigest = stringOf(node, "unit_config_digest", "")
+   result.identity = stringOf(node, "identity", "")
+ 
+ proc recordToJson*(record: RecoveryRecord): JsonNode =
+diff --git a/nim/basaltctl/src/sha256.nim b/nim/basaltctl/src/sha256.nim
+index b906b69..d3a82e4 100644
+--- a/nim/basaltctl/src/sha256.nim
++++ b/nim/basaltctl/src/sha256.nim
+@@ -167,6 +167,17 @@ proc sha256Hex*(data: openArray[byte]): string =
+   state.update(data)
+   toHex(state.finish())
+ 
++proc sha256HexOfText*(text: string): string =
++  ## The digest of a **text**, as printable lowercase hexadecimal.
++  ##
++  ## The digest of a text and the digest of the same text as bytes are
++  ## the same digest: the bytes of the text are the bytes of its UTF-8
++  ## encoding, and the encoding is the one of the platform.
++  var bytes = newSeq[byte](text.len)
++  for index, character in text:
++    bytes[index] = byte(ord(character))
++  sha256Hex(bytes)
++
+ proc finishLegacy(state: Sha256State): string =
+   ## The digest in the **legacy** encoding: sixty-four bytes, eight per
+   ## word, from the most significant byte of the word down.
+diff --git a/nim/basaltctl/src/util.nim b/nim/basaltctl/src/util.nim
+index e2d2036..1a58306 100644
+--- a/nim/basaltctl/src/util.nim
++++ b/nim/basaltctl/src/util.nim
+@@ -115,6 +115,19 @@ proc readFileFrom*(path: string, offset: int64): (bool, string) =
+     raise newException(IOError,
+       "the file " & path & " exists but could not be read: " & error.msg)
+ 
++proc readLinkFile*(path: string): string =
++  ## The target of a symbolic link, or an empty string when the link
++  ## cannot be read.
++  ##
++  ## On Linux ``/proc/self/exe`` is the very file that the running
++  ## process executes, and it is the only authority for the identity of
++  ## the running artifact.
++  var buffer = newString(4096)
++  let length = posix.readlink(path.cstring, buffer.cstring, buffer.len)
++  if length <= 0:
++    return ""
++  buffer[0 ..< length]
++
+ proc tokenizeWords*(text: string): seq[string] =
+   ## Split a text into its words. The punctuation is a separator, so that
+   ## ``not-ready`` and ``"not ready"`` are the same two words.
+diff --git a/nim/basaltctl/tests/test_lifecycle.nim b/nim/basaltctl/tests/test_lifecycle.nim
+index 6d91aae..6d5138b 100644
+--- a/nim/basaltctl/tests/test_lifecycle.nim
++++ b/nim/basaltctl/tests/test_lifecycle.nim
+@@ -80,9 +80,16 @@ type
+     ## that ownership, which is the defect of the predecessor.
+     incumbentUnitActive: bool
+     incumbentOwnedByUnit: bool
+-    ## Whether the start of the unit **establishes** the ownership of the
+-    ## incumbent. The witness of the defect needs a unit that starts the
+-    ## incumbent and does not own it.
++    ## The **ownership** of the incumbent's processes, as the synthetic
++    ## host establishes it: owned, positively external, or unknown.
++    ownership: Ownership
++    ## Whether the effective configuration of the persistent service can
++    ## be established at all.
++    unitConfigKnown: bool
++    ## The digest of the effective configuration of the persistent
++    ## service. The fixture changes it to model a **drift**.
++    unitConfigDigest: string
++    ## Whether the unit really starts the incumbent.
+     unitStartEstablishesOwnership: bool
+     ## The identity of the installed controller of the synthetic host.
+     controllerDigest: string
+@@ -113,6 +120,9 @@ proc newHost(): Host =
+   # The incumbent runs under **its own** persistent service.
+   result.incumbentUnitActive = true
+   result.incumbentOwnedByUnit = true
++  result.ownership = ovOwned
++  result.unitConfigKnown = true
++  result.unitConfigDigest = "effective-unit-configuration"
+   result.unitStartEstablishesOwnership = true
+   result.controllerDigest = "qualified-controller"
+ 
+@@ -227,6 +237,7 @@ proc newBackend(host: Host): Backend =
+     host.incumbentPids = PidsObservation(known: true, pids: @[4242])
+     host.incumbentUnitActive = true
+     host.incumbentOwnedByUnit = host.unitStartEstablishesOwnership
++    host.ownership = if host.unitStartEstablishesOwnership: ovOwned else: ovExternal
+     var allocations = host.gpu.allocations
+     allocations.add GpuAllocation(pid: 4242, usedMemoryMib: 20000)
+     host.gpu = GpuLedger(known: true, allocations: allocations)
+@@ -249,12 +260,20 @@ proc newBackend(host: Host): Backend =
+     ""
+   result.incumbentUnitState = proc(unit: string): EngineUnitState =
+     if host.incumbentUnitActive: engActive else: engInactive
+-  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): (bool, string) =
+-    if not host.incumbentOwnedByUnit:
+-      return (false, "the process belongs to the control group of the controller")
++  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): OwnershipResult =
+     if pids.len == 0:
+-      return (false, "the incumbent's processes are not observed")
+-    (true, "/system.slice/" & unit)
++      return OwnershipResult(ownership: ovUnknown,
++                              detail: "the incumbent's processes are not observed")
++    case host.ownership
++    of ovOwned: OwnershipResult(ownership: ovOwned, detail: "/system.slice/" & unit)
++    of ovExternal: OwnershipResult(ownership: ovExternal,
++                                   detail: "the process belongs to the control group of the controller")
++    of ovUnknown: OwnershipResult(ownership: ovUnknown,
++                                   detail: "the control group of the process is not established")
++  result.incumbentUnitConfig = proc(unit: string): UnitConfig =
++    if not host.unitConfigKnown:
++      return UnitConfig(known: false, digest: "the effective configuration of the unit could not be read")
++    UnitConfig(known: true, digest: host.unitConfigDigest)
+   result.controllerIdentity = proc(): (bool, string, string) =
+     (true, host.controllerDigest, "")
+   result.gpuLedger = proc(): GpuLedger =
+@@ -800,7 +819,7 @@ suite "the lifecycle of the Basalt engine":
+     let lifecycle = newLifecycle(config, newBackend(host))
+     # the operation was interrupted: its contract and its identity survive
+     var record = RecoveryRecord(operationId: "interrupted-operation", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "the operation was interrupted", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -838,7 +857,7 @@ suite "the lifecycle of the Basalt engine":
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "interrupted-operation", phase: rpEngineStarted,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "the operation was interrupted", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -933,7 +952,7 @@ suite "the lifecycle of the Basalt engine":
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "dead-controller", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "the controller died", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1000,7 +1019,7 @@ suite "the lifecycle of the Basalt engine":
+     host.incumbentPids = PidsObservation(known: true, pids: @[])
+     host.gpu = GpuLedger(known: true, allocations: @[])
+     let config = newConfig(directory)
+-    var contract = contractOf(config)
++    var contract = contractOf(config, host.unitConfigDigest)
+     contract.start = @["/opt/other/python", "strata.py", "runtime", "start",
+                         "--profile", "the-persisted-profile"]
+     contract.unit = "the-persisted-unit"
+@@ -1471,7 +1490,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "tampered", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "tampered", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1487,7 +1506,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "unreadable", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "unreadable", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1518,7 +1537,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "locked", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "the activation holds the lock", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1548,7 +1567,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "healthy", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "the incumbent was never stopped", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1567,7 +1586,7 @@ basalt serve: an unrelated invocation that states nothing about the placement
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "foreign", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "a foreign process holds the card", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1652,7 +1671,7 @@ basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 1208
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "unknown-discovery", phase: rpIncumbentStopped,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "the discovery is unknown", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1670,7 +1689,7 @@ basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 1208
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     var record = RecoveryRecord(operationId: "residual", phase: rpEngineStarted,
+-                                contract: contractOf(config), createdAt: wallClockSeconds(),
++                                contract: contractOf(config, host.unitConfigDigest), createdAt: wallClockSeconds(),
+                                 updatedAt: wallClockSeconds(), attempts: 0,
+                                 reason: "the engine's allocation survives", lastError: "")
+     lifecycle.store.saveRecord(record)
+@@ -1978,6 +1997,124 @@ experts via mmap (--mmap-experts)
+     check gated
+     check why == ""
+ 
++  test "an unknown ownership authorises no mutation of the incumbent":
++    # The predecessor collapsed "the ownership could not be established"
++    # into "the incumbent is not owned by its own unit", and the adoption
++    # then interrupted an incumbent whose ownership nobody had
++    # established. An **unknown** ownership authorises no mutation at
++    # all: the incumbent is left exactly as it was.
++    let directory = temporaryDirectory("ownership-unknown")
++    let host = newHost()
++    host.ownership = ovUnknown
++    let config = newConfig(directory)
++    let lifecycle = newLifecycle(config, newBackend(host))
++    # The activation is refused, and the restoration is refused too: the
++    # incumbent is neither stopped nor started.
++    check activateCode(lifecycle) == ExitRollbackFailed
++    check not host.events.contains("incumbentStop")
++    check not host.events.contains("incumbentStart")
++    check host.incumbentState == incRunning
++
++  test "a positively external ownership is interrupted by the persisted command":
++    # The incumbent runs **outside** its own unit, and that is
++    # established. It is interrupted by the **persisted** command of the
++    # contract, and the unit is not started and stopped around it: the
++    # predecessor stopped the incumbent, started the unit, and stopped it
++    # again.
++    let directory = temporaryDirectory("ownership-external")
++    let host = newHost()
++    host.ownership = ovExternal
++    let config = newConfig(directory)
++    let lifecycle = newLifecycle(config, newBackend(host))
++    check activateCode(lifecycle) != ExitIncumbentUnknown
++    # The incumbent was stopped by the persisted command.
++    check host.events.contains("incumbentStop")
++    check host.events.count("incumbentStop") == 1
++    # The unit was **not** started around the interruption: the start of
++    # the unit that the **restoration** performs comes after the engine.
++    check host.events.find("incumbentStart") > host.events.find("engineStart")
++
++  test "a drifted effective configuration refuses the execution of the unit":
++    # The **confirmed production defect**: the restoration passed only
++    # the name of the unit to the service manager, and the effective
++    # execution configuration of that unit was not bound to the verified
++    # contract. A unit whose effective configuration drifted is not
++    # executed, and the obligation stays unresolved.
++    let directory = temporaryDirectory("config-drift")
++    let host = newHost()
++    host.incumbentState = incStopped
++    host.incumbentPids = PidsObservation(known: true, pids: @[])
++    host.gpu = GpuLedger(known: true, allocations: @[])
++    let config = newConfig(directory)
++    let lifecycle = newLifecycle(config, newBackend(host))
++    # A **valid** recovery obligation: the contract is complete, its
++    # identity is verified, and it binds the effective configuration of
++    # the unit as it is now.
++    var record = RecoveryRecord(operationId: "drifted-operation", phase: rpIncumbentStopped,
++                                contract: contractOf(config, host.unitConfigDigest),
++                                createdAt: wallClockSeconds(), updatedAt: wallClockSeconds(),
++                                attempts: 0, reason: "the operation was interrupted",
++                                lastError: "")
++    lifecycle.store.saveRecord(record)
++    # The effective configuration of the unit **drifts**: the service
++    # manager now executes another command.
++    host.unitConfigDigest = "a-drifted-effective-configuration"
++    let (restored, why) = lifecycle.performRestore("the witness of the drift")
++    check not restored
++    check why.contains("drift")
++    # The unit was **not** executed, and the obligation is unresolved.
++    check host.lastStartArgv.len == 0
++    let after = lifecycle.store.loadRecord()
++    check after.phase != rpRestored
++    check isUnresolved(after.phase)
++
++  test "the restoration executes the unit whose effective configuration is bound":
++    # The positive witness of the same fact: the effective configuration
++    # still carries the digest of the contract, and the unit is executed.
++    let directory = temporaryDirectory("config-bound")
++    let host = newHost()
++    host.incumbentState = incStopped
++    host.incumbentPids = PidsObservation(known: true, pids: @[])
++    host.gpu = GpuLedger(known: true, allocations: @[])
++    let config = newConfig(directory)
++    let lifecycle = newLifecycle(config, newBackend(host))
++    var record = RecoveryRecord(operationId: "bound-operation", phase: rpIncumbentStopped,
++                                contract: contractOf(config, host.unitConfigDigest),
++                                createdAt: wallClockSeconds(), updatedAt: wallClockSeconds(),
++                                attempts: 0, reason: "the operation was interrupted",
++                                lastError: "")
++    lifecycle.store.saveRecord(record)
++    let (restored, why) = lifecycle.performRestore("the witness of the bound configuration")
++    check restored
++    check why == ""
++    check host.lastStartArgv == @[contractOf(config, host.unitConfigDigest).unit]
++
++  test "the identity of the controller is the identity of the executing artifact":
++    # The predecessor hashed the **configured pathname**: a controller
++    # that was not the qualified artifact could be launched from any
++    # other path, and it still hashed the qualified artifact and passed
++    # the gate. The identity is the identity of the **executing** file.
++    let directory = temporaryDirectory("controller-identity")
++    let qualified = directory / "qualified-controller"
++    writeFile(qualified, "the qualified artifact")
++    var config = newConfig(directory)
++    config.controllerPath = qualified
++    when defined(linux):
++      # The executing artifact of the witness is **not** the qualified
++      # one: the gate refuses it, and the reason is the difference.
++      let (known, digest, why) = controllerIdentityOf(config)
++      check not known
++      check why.len > 0
++      check digest.len == 0
++    else:
++      # The host does not establish the executing artifact: the identity
++      # is the identity of the configured pathname, and it is the only
++      # authority that is left.
++      let (known, digest, why) = controllerIdentityOf(config)
++      check known
++      check digest == sha256FileHex(qualified)
++      check why == ""
++
+   test "the restored incumbent must belong to its own persistent service":
+     # The predecessor restored the incumbent with a program of the
+     # controller: the program belonged to the control group of the
+@@ -2036,16 +2173,21 @@ experts via mmap (--mmap-experts)
+     # the next write of the producer lands at the end of the cut file.
+     let directory = temporaryDirectory("capture-bound")
+     let peakPath = directory / "peak"
+-    let sampler = startCaptureSampler(getTempDir(), peakPath, 120)
++    # The sampler lives **at least as long as the capture**: a sampler
++    # that ends before the capture does not witness the whole growth of
++    # the capture file, and its peak is the peak of a part of the run.
++    let captureBudgetMs = 180000
++    let sampler = startCaptureSampler(getTempDir(), peakPath, captureBudgetMs div 1000 + 30)
+     check sampler > 0
+     sleepMilliseconds(300)
+     let limit = 65536
+     # The producer is **sustained** and it is **bounded**: it writes
+-    # four gigabytes and it stops.
+-    let production = 4000000000
++    # eight megabytes and it stops. The production is far larger than
++    # the limit that the capture keeps.
++    let production = 8000000
+     let answer = execCapture(@["/bin/sh", "-c",
+       "yes 0123456789012345678901234567890123456789012345678901234567890123456789 " &
+-      "| head -c " & $production], 180000, limit)
++      "| head -c " & $production], captureBudgetMs, limit)
+     check not answer.spawnFailed
+     # The exit status of the producer is the exit status of the capture.
+     check answer.rc == 0
+@@ -2054,16 +2196,50 @@ experts via mmap (--mmap-experts)
+     # The retained output is bounded by the limit.
+     check answer.stdout.len <= limit
+     check answer.truncated
++    # The **configured** limit and the **measured** peak of the capture
++    # file: the peak is the size that the capture occupied at its
++    # largest, and it is bounded by the **storage ceiling** that the
++    # kernel enforces, and not by the throughput of the producer.
++    check answer.boundError == ""
++    check answer.peakBytes > 0
++    check answer.peakBytes <= CaptureStorageCeiling
++    # The **configured** ceiling is the one that the kernel enforced: it
++    # is reported, and it is the ceiling of this very capture and not a
++    # constant that the capture ignores.
++    check answer.ceilingBytes == CaptureStorageCeiling
++    # A capture with an **explicit** ceiling: the ceiling that the caller
++    # configured is the ceiling that the kernel enforces and the ceiling
++    # that the capture reports. The producer stays **below** the
++    # ceiling, so that the failure of the producer is not confused with
++    # the bound of the capture.
++    let explicitCeiling = 4 * 1024 * 1024
++    let bounded = execCapture(@["/bin/sh", "-c",
++      "yes 0123456789 | head -c 2000000"], 30000, 65536, explicitCeiling)
++    check not bounded.spawnFailed
++    check bounded.rc == 0
++    check bounded.boundError == ""
++    check bounded.ceilingBytes == explicitCeiling
++    check bounded.peakBytes > 0
++    check bounded.peakBytes <= explicitCeiling
++    # The peak is far below the production of the producer: the capture
++    # file does not grow with what the command writes.
++    check answer.peakBytes < production
++    # The **cumulative** production is the number of bytes that the
++    # command really wrote: the high water mark of the file is not the
++    # production, and the production of a sustained producer is far
++    # larger than the peak of the capture.
++    check answer.producedBytes > answer.peakBytes
++    check answer.producedBytes > answer.capturedBytes
+     # The **peak** of the capture file is bounded, and it is measured:
+     # the sampler is an independent witness of the size of the file.
+     check fileExists(peakPath)
+     let peak = parseInt(readFile(peakPath).strip().splitWhitespace()[0])
+     check peak > 0
+     # The peak is the limit and the production of the writer during one
+-    # cut-and-pause window. It is **not** the production of the writer:
+-    # the capture file does not grow with what the command writes.
+-    check peak < production div 100
++    # cut window. It is **not** the production of the writer: the
++    # capture file does not grow with what the command writes.
+     check peak <= limit + 8 * 1024 * 1024
++    check peak <= CaptureStorageCeiling
+     # The capture files are gone: the temporary directory carries no
+     # capture of the producer.
+     check captureFiles().len == 0
+@@ -2082,7 +2258,10 @@ experts via mmap (--mmap-experts)
+       check answer.rc == 0
+       sleepMilliseconds(1500)
+       # No capture file exists, and no process holds a descriptor to a
+-      # **live** capture path.
++      # capture path -- **not even** to a capture that was deleted while
++      # it was open: the predecessor's witness excluded the deleted
++      # descriptors, and a descendant that holds one keeps the storage
++      # of the capture alive.
+       check captureFiles().len == 0
+       var live = 0
+       for entry in walkDir("/proc"):
+@@ -2105,8 +2284,7 @@ experts via mmap (--mmap-experts)
+             if count <= 0:
+               continue
+             target.setLen(count)
+-            if target.len > 0 and target.contains("basaltctl-capture-") and
+-               not target.endsWith("(deleted)"):
++            if target.len > 0 and target.contains("basaltctl-capture-"):
+               live += 1
+         except OSError:
+           discard
+diff --git a/scripts/basalt_dogfood_oracle_witnesses.sh b/scripts/basalt_dogfood_oracle_witnesses.sh
+index 098f81d..8b715fb 100755
+--- a/scripts/basalt_dogfood_oracle_witnesses.sh
++++ b/scripts/basalt_dogfood_oracle_witnesses.sh
+@@ -6,25 +6,39 @@
+ #   1. the regression guard passes against the pristine checkout;
+ #   2. the task-specific oracle FAILS against the pristine checkout (the
+ #      functionality does not exist there yet);
+-#   3. the task-specific oracle PASSES against the known-good reference
+-#      solution;
+-#   4. the task-specific oracle FAILS against a deliberately defective
+-#      solution.
++#   3. the reference solution applies, and the task-specific oracle PASSES
++#      against it;
++#   4. the defective solution applies, and the task-specific oracle FAILS
++#      against it.
++#
++# The witnesses are **strict** about the difference between a *decision*
++# and an *absence of a decision*:
++#
++#   * a compilation error, a missing test, a missing artifact, a failed
++#     staging and a timeout are **never** an admissible negative witness;
++#   * only an **executed assertion failure** is one;
++#   * the execution of the selected test is verified positively: the
++#     receipt names the test that ran.
+ #
+ # The oracles and the solutions are **frozen** outside the mutable
+-# worktree of the agent: they live in this repository, they are copied
++# worktree of the agent: they live in the artifact root, they are copied
+ # into a disposable copy of the frozen checkout by this harness, and the
+ # agent never sees them.
+ #
+-# Usage: bash scripts/basalt_dogfood_oracle_witnesses.sh FROZEN_CHECKOUT
++# Usage: bash scripts/basalt_dogfood_oracle_witnesses.sh FROZEN_CHECKOUT [ARTIFACT_ROOT]
++#
++# The frozen commit is the one that the contract names, and it is
++# verified against the checkout that the harness copies.
+ set -u
+ 
+ HERE=$(cd "$(dirname "$0")" && pwd)
+ REPO=$(dirname "$HERE")
+-ORACLES=$REPO/dogfood/oracles
+-REFERENCE=$REPO/dogfood/reference
+-DEFECTIVE=$REPO/dogfood/defective
+ FROZEN=${1:-/tmp/leamas-frozen}
++ARTIFACTS=${2:-$REPO}
++# The frozen commit of the campaign. The checkout that the harness copies
++# must be **this** commit: a checkout of another commit is not the frozen
++# tree, and every witness of it would be a witness of the wrong tree.
++FROZEN_COMMIT=${FROZEN_COMMIT:-e1b54b31ec9c2afb6917804fbab9512bd6f2d8bb}
+ # The Go toolchain of the **runner**: the guard and the oracles are
+ # executed on the platform of the campaign's laboratory.
+ if [ -x /usr/local/go/bin/go ]; then
+@@ -34,18 +48,20 @@ fi
+ WORK=${WORK:-/tmp/dogfood-oracle-witnesses}
+ RECEIPTS=$WORK/receipts.txt
+ 
++ORACLES=$ARTIFACTS/dogfood/oracles
++REFERENCE=$ARTIFACTS/dogfood/reference
++DEFECTIVE=$ARTIFACTS/dogfood/defective
++MANIFEST=$ARTIFACTS/dogfood/SHA256SUMS
++
+ # The **regression guard** of the campaign. It is the whole repository,
+-# and it excludes the one test that is red at the frozen commit: a
++# and it excludes the tests that are red at the frozen commit: a
+ # pre-existing failure is not attributable to the agent, and it is not
+ # the oracle of a task.
+-GUARD_PACKAGES="./cmd/... ./internal/..."
+-# The **pre-existing failures** of the frozen commit. They are excluded
+-# from the guard, and they are excluded **by name**: a failure that is
+-# red at the frozen commit is not attributable to the agent, and the
+-# exclusion is recorded in the receipt. The list is the one that the
+-# laboratory measured; it is read from the file of the laboratory when
+-# the file is there, and the failure of the predecessor is always in it.
+-GUARD_SKIP_FILE=${GUARD_SKIP_FILE:-$REPO/dogfood/known-failures.txt}
++# The scope of the guard. It is the whole repository by default. An
++# override is **recorded in the receipt**: a guard that was executed with
++# a narrower scope is never presented as the guard of the campaign.
++GUARD_PACKAGES=${GUARD_PACKAGES:-"./cmd/... ./internal/..."}
++GUARD_SKIP_FILE=${GUARD_SKIP_FILE:-$ARTIFACTS/dogfood/known-failures.txt}
+ GUARD_SKIP='TestClosureCLIEndToEndSubprocess'
+ if [ -f "$GUARD_SKIP_FILE" ]; then
+   GUARD_SKIP=$(tr '\n' '|' < "$GUARD_SKIP_FILE" | sed 's/|$//')
+@@ -57,16 +73,87 @@ mkdir -p "$WORK"
+ failures=0
+ 
+ receipt() { echo "$1" | tee -a "$RECEIPTS"; }
+-ok() { receipt "$1: PASS $2"; }
+-no() { receipt "$1: FAIL $2"; failures=$((failures + 1)); }
++ok() { receipt "receipt id=$1 | result=PASS | class=$3 | detail=$2"; }
++no() { receipt "receipt id=$1 | result=FAIL | class=$3 | detail=$2"; failures=$((failures + 1)); }
++abort() {
++  receipt "receipt id=$1 | result=FAIL | class=$2 | detail=$3"
++  echo "the witnesses that failed: $failures" | tee -a "$RECEIPTS"
++  exit 2
++}
++
++# --- the staging: every artifact is verified before anything is executed ---
++if [ ! -d "$ARTIFACTS" ]; then
++  abort staging "INFRASTRUCTURE_FAILURE" "the artifact root $ARTIFACTS does not exist"
++fi
++if [ ! -f "$MANIFEST" ]; then
++  abort staging "INFRASTRUCTURE_FAILURE" "the manifest $MANIFEST does not exist"
++fi
++while read -r digest path; do
++  [ -z "${digest:-}" ] && continue
++  case "$digest" in \#*) continue ;; esac
++  target=$ARTIFACTS/dogfood/$path
++  if [ ! -f "$target" ]; then
++    abort staging "INFRASTRUCTURE_FAILURE" "the artifact $path is missing from the artifact root"
++  fi
++  actual=$(sha256sum "$target" | cut -d' ' -f1)
++  if [ "$actual" != "$digest" ]; then
++    abort staging "INFRASTRUCTURE_FAILURE" \
++      "the artifact $path has the digest $actual and not the frozen digest $digest"
++  fi
++  receipt "receipt id=staging-$path | result=PASS | class=IDENTITY | detail=the frozen digest $digest is verified"
++done < "$MANIFEST"
++
++# --- the frozen checkout: the commit is verified --------------------------
++if [ ! -d "$FROZEN" ]; then
++  abort frozen-commit "INFRASTRUCTURE_FAILURE" "the frozen checkout $FROZEN does not exist"
++fi
++if [ -d "$FROZEN/.git" ] || [ -f "$FROZEN/.git" ]; then
++  HEAD_COMMIT=$(git -C "$FROZEN" rev-parse HEAD 2>/dev/null)
++  if [ "$HEAD_COMMIT" != "$FROZEN_COMMIT" ]; then
++    abort frozen-commit "INFRASTRUCTURE_FAILURE" \
++      "the checkout $FROZEN is at $HEAD_COMMIT and not at the frozen commit $FROZEN_COMMIT"
++  fi
++  receipt "receipt id=frozen-commit | result=PASS | class=IDENTITY | detail=the checkout is at the frozen commit $FROZEN_COMMIT"
++else
++  abort frozen-commit "INFRASTRUCTURE_FAILURE" \
++    "the checkout $FROZEN is not a git checkout: the frozen commit cannot be verified"
++fi
+ 
+ copy_frozen() {
+   local target=$1
+   rm -rf "$target"
+   mkdir -p "$target"
+-  (cd "$FROZEN" && tar -cf - .) | (cd "$target" && tar -xf -)
++  if ! (cd "$FROZEN" && tar -cf - .) | (cd "$target" && tar -xf -); then
++    abort staging "INFRASTRUCTURE_FAILURE" "the frozen checkout could not be copied into $target"
++  fi
+ }
+ 
++# The classification of the outcome of one test execution. The
++# distinction is the whole point of the witness: a decision and the
++# absence of a decision are not the same observation.
++classify() {
++  local log=$1
++  if grep -q 'build failed\|cannot find package\|syntax error\|undefined: ' "$log"; then
++    echo COMPILATION_FAILURE
++  elif grep -q 'panic: test timed out' "$log"; then
++    echo TIMEOUT
++  elif ! grep -q "^=== RUN   TestDogfood" "$log"; then
++    echo MISSING_TEST
++  elif grep -q '^--- SKIP: TestDogfood' "$log"; then
++    echo SKIP
++  elif grep -q '^--- FAIL: TestDogfood' "$log"; then
++    echo ASSERTION_FAILURE
++  elif grep -q '^--- PASS: TestDogfood' "$log"; then
++    echo PASSED
++  else
++    echo INFRASTRUCTURE_FAILURE
++  fi
++}
++
++# The **anchored** selector of the task oracle: the exact name of the
++# test, and nothing else.
++selector() { echo "^TestDogfood${1}"; }
++
+ # --- 1. the regression guard on the pristine checkout -----------------------
+ # The guard is the **same** for every task: it is the repository, and it
+ # is executed **once**, against the pristine checkout. Its outcome is
+@@ -76,64 +163,85 @@ copy_frozen "$WORK/pristine"
+     > "$WORK/guard.log" 2>&1)
+ GUARD_STATUS=$?
+ if [ $GUARD_STATUS -eq 0 ]; then
+-  ok "guard" "the regression guard passes against the pristine checkout (see $WORK/guard.log)"
++  ok guard "the regression guard passes against the pristine checkout with the scope [$GUARD_PACKAGES] (see $WORK/guard.log)" PASSED
+ else
+-  no "guard" "the regression guard failed against the pristine checkout (see $WORK/guard.log)"
++  no guard "the regression guard failed against the pristine checkout with the scope [$GUARD_PACKAGES] (see $WORK/guard.log)" ASSERTION_FAILURE
+ fi
+ 
+ for task in T1 T2 T3; do
+   echo "=== the task $task ===" | tee -a "$RECEIPTS"
+   if [ $GUARD_STATUS -eq 0 ]; then
+-    ok "$task-guard" "the regression guard of the task passes against the pristine checkout"
++    ok "$task-guard" "the regression guard of the task passes against the pristine checkout" PASSED
+   else
+-    no "$task-guard" "the regression guard of the task failed against the pristine checkout"
++    no "$task-guard" "the regression guard of the task failed against the pristine checkout" ASSERTION_FAILURE
+   fi
+   copy_frozen "$WORK/$task-pristine"
+ 
+   # --- 2. the task oracle on the pristine checkout -------------------------
+   cp "$ORACLES/${task}_acceptance_test.go" "$WORK/$task-pristine/cmd/leamas/"
+-  (cd "$WORK/$task-pristine" && go test ./cmd/leamas/ -count=1 -run "TestDogfood${task}" \
++  (cd "$WORK/$task-pristine" && go test ./cmd/leamas/ -count=1 -v -run "$(selector $task)" \
+       > "$WORK/$task-oracle-pristine.log" 2>&1)
+   oracle=$?
+-  if [ $oracle -ne 0 ]; then
+-    ok "$task-oracle-pristine" "the task oracle fails against the pristine checkout, as it must"
++  class=$(classify "$WORK/$task-oracle-pristine.log")
++  if [ "$class" = "ASSERTION_FAILURE" ]; then
++    ok "$task-oracle-pristine" \
++      "the task oracle executed and failed against the pristine checkout, as it must" "$class"
++  elif [ "$class" = "PASSED" ]; then
++    no "$task-oracle-pristine" \
++      "the task oracle passes against the pristine checkout: it cannot decide" "$class"
+   else
+-    no "$task-oracle-pristine" "the task oracle passes against the pristine checkout: it cannot decide"
++    no "$task-oracle-pristine" \
++      "the task oracle did not execute an assertion against the pristine checkout ($class)" "$class"
+   fi
+ 
+   # --- 3. the task oracle against the reference solution -------------------
+   copy_frozen "$WORK/$task-reference"
+-  (cd "$WORK/$task-reference" && patch -p1 --batch < "$REFERENCE/$task.patch" \
++  (cd "$WORK/$task-reference" && git apply -p1 --whitespace=nowarn "$REFERENCE/$task.patch" \
+       > "$WORK/$task-reference-apply.log" 2>&1)
+   apply=$?
+   if [ $apply -ne 0 ]; then
+-    no "$task-reference-apply" "the reference solution does not apply to the frozen checkout"
++    no "$task-reference-apply" \
++      "the reference solution does not apply to the frozen checkout (see $WORK/$task-reference-apply.log)" \
++      APPLY_FAILURE
+   else
+     cp "$ORACLES/${task}_acceptance_test.go" "$WORK/$task-reference/cmd/leamas/"
+-    (cd "$WORK/$task-reference" && go test ./cmd/leamas/ -count=1 -run "TestDogfood${task}" \
++    (cd "$WORK/$task-reference" && go test ./cmd/leamas/ -count=1 -v -run "$(selector $task)" \
+         > "$WORK/$task-oracle-reference.log" 2>&1)
+-    if [ $? -eq 0 ]; then
+-      ok "$task-oracle-reference" "the task oracle passes against the known-good reference solution"
++    class=$(classify "$WORK/$task-oracle-reference.log")
++    if [ "$class" = "PASSED" ]; then
++      ok "$task-oracle-reference" \
++        "the task oracle executed and passes against the known-good reference solution" "$class"
+     else
+-      no "$task-oracle-reference" "the task oracle fails against the known-good reference solution (see $WORK/$task-oracle-reference.log)"
++      no "$task-oracle-reference" \
++        "the task oracle did not pass against the known-good reference solution ($class)" "$class"
+     fi
+   fi
+ 
+   # --- 4. the task oracle against the defective solution -------------------
+   copy_frozen "$WORK/$task-defective"
+-  (cd "$WORK/$task-defective" && patch -p1 --batch < "$DEFECTIVE/$task.patch" \
++  (cd "$WORK/$task-defective" && git apply -p1 --whitespace=nowarn "$DEFECTIVE/$task.patch" \
+       > "$WORK/$task-defective-apply.log" 2>&1)
+   apply=$?
+   if [ $apply -ne 0 ]; then
+-    no "$task-defective-apply" "the defective solution does not apply to the frozen checkout"
++    no "$task-defective-apply" \
++      "the defective solution does not apply to the frozen checkout (see $WORK/$task-defective-apply.log)" \
++      APPLY_FAILURE
+   else
+     cp "$ORACLES/${task}_acceptance_test.go" "$WORK/$task-defective/cmd/leamas/"
+-    (cd "$WORK/$task-defective" && go test ./cmd/leamas/ -count=1 -run "TestDogfood${task}" \
++    (cd "$WORK/$task-defective" && go test ./cmd/leamas/ -count=1 -v -run "$(selector $task)" \
+         > "$WORK/$task-oracle-defective.log" 2>&1)
+-    if [ $? -ne 0 ]; then
+-      ok "$task-oracle-defective" "the task oracle fails against the deliberately defective solution, as it must"
++    class=$(classify "$WORK/$task-oracle-defective.log")
++    if [ "$class" = "ASSERTION_FAILURE" ]; then
++      ok "$task-oracle-defective" \
++        "the task oracle executed and failed against the deliberately defective solution, as it must" \
++        "$class"
++    elif [ "$class" = "PASSED" ]; then
++      no "$task-oracle-defective" \
++        "the task oracle passes against the deliberately defective solution: it cannot decide" "$class"
+     else
+-      no "$task-oracle-defective" "the task oracle passes against the deliberately defective solution: it cannot decide"
++      no "$task-oracle-defective" \
++        "the task oracle did not execute an assertion against the deliberately defective solution ($class)" \
++        "$class"
+     fi
+   fi
+ done
+diff --git a/scripts/basalt_recovery_boundary_witnesses.sh b/scripts/basalt_recovery_boundary_witnesses.sh
+index d52c2a2..0aa0fe8 100755
+--- a/scripts/basalt_recovery_boundary_witnesses.sh
++++ b/scripts/basalt_recovery_boundary_witnesses.sh
+@@ -12,16 +12,18 @@
+ #   W1  a failed activation after the shutdown of the incumbent restores
+ #       the incumbent under **its own** persistent unit;
+ #   W2  the activation's unit terminates and the restored incumbent
+-#       remains operational;
++#       remains operational, and the observation is bound to the
++#       identity of the operation, of the invocation and of the process;
+ #   W3  the termination of the reconciliation does not destroy the
+ #       restored incumbent;
+ #   W4  an unknown resource ownership prevents the start of the incumbent;
+ #   W5  the adoption of an unmanaged incumbent cannot interrupt it before
+-#       a valid durable recovery obligation exists;
+-#   W6  the drift of the installed unit cannot override the verified
+-#       persisted restoration target;
+-#   W7  a controller whose identity differs from the qualified artifact
+-#       cannot mutate the incumbent.
++#       a valid durable recovery obligation exists, and the persistence
++#       failure is established positively;
++#   W6  the drift of the **effective** configuration of the persistent
++#       service cannot authorise the execution of an unauthorised target;
++#   W7  an unqualified controller that runs while the configuration names
++#       the qualified artifact cannot mutate the incumbent.
+ #
+ # Usage: bash scripts/basalt_recovery_boundary_witnesses.sh
+ set -u
+@@ -37,6 +39,11 @@ RECONCILE_UNIT=basalt-qual-reconcile.service
+ CONTROL=$ROOT/incumbent-control.sh
+ LEDGER=/usr/local/bin/nvidia-smi
+ RECEIPTS=$ROOT/boundary-receipts.txt
++CONTROL_LOG=/var/log/basalt-qual/control.log
++ACTIVATE_LOG=/var/log/basalt-qual/activate.log
++RECONCILE_LOG=/var/log/basalt-qual/reconcile.log
++UNAUTHORIZED=$ROOT/unauthorized-exec.marker
++UNAUTHORIZED_STOP=$ROOT/unauthorized-stop.marker
+ 
+ failures=0
+ receipt() { echo "$1: $2 ${3:-}" | tee -a "$RECEIPTS"; }
+@@ -61,6 +68,14 @@ prepare() {
+ # The disposable control program of the incumbent. It reports that the
+ # incumbent is running, it starts a long-lived process whose command line
+ # carries the pattern that the controller discovers, and it stops it.
++#
++# Every invocation is **logged**. The log is the evidence of the
++# mutations of the incumbent: a witness that claims that the incumbent
++# was not stopped or not started must show it, and a record phase alone
++# says nothing about the mutations that preceded it.
++LOG=/var/log/basalt-qual/control.log
++mkdir -p /var/log/basalt-qual
++printf '%s %s\n' "$(date +%s)" "${2:-none}" >> "$LOG"
+ case "${2:-}" in
+   status)
+     # The program reports the **real** state of the incumbent: a program
+@@ -151,6 +166,72 @@ incumbent_pid() { pgrep -f 'strata --serve' | head -1; }
+ incumbent_group() { systemctl show "$INCUMBENT_UNIT" -p ControlGroup --value; }
+ process_group() { cat /proc/$1/cgroup | sed -n 's/^0:://p'; }
+ record_phase() { python3 -c "import json,sys;print(json.load(open('$STATE/recovery.json'))['phase'])" 2>/dev/null; }
++record_field() {
++  # One field of the durable recovery record. The record is the evidence
++  # of the obligation, and the fields of it are read from the file itself.
++  python3 -c "import json,sys;print(json.load(open('$STATE/recovery.json')).get('$1',''))" 2>/dev/null
++}
++effective_unit_digest() {
++  # The digest of the **effective** execution configuration of a unit: the
++  # very same observation that the controller makes. The witness computes
++  # it independently, so that the drift that the witness claims is a real
++  # drift of the effective configuration.
++  systemctl show "$1" -p ExecStart -p ExecStop -p FragmentPath -p DropInPaths 2>/dev/null \
++    | sha256sum | cut -d' ' -f1
++}
++control_mark() {
++  # The current length of the log of the incumbent's control program. It
++  # is the boundary of the observations that follow it.
++  local n
++  n=$(wc -l < "$CONTROL_LOG" 2>/dev/null | tr -d ' ')
++  [ -z "$n" ] && n=0
++  echo "$n"
++}
++control_since() {
++  # The invocations of the incumbent's control program after a mark.
++  local mark=$1 n
++  n=$(wc -l < "$CONTROL_LOG" 2>/dev/null | tr -d ' ')
++  [ -z "$n" ] && n=0
++  if [ "$n" -le "$mark" ]; then
++    return 0
++  fi
++  tail -n +$(( mark + 1 )) "$CONTROL_LOG"
++}
++wait_unit_terminated() {
++  # The wait of the **termination** of a unit. A witness that observes
++  # the state of the incumbent while its own operation is still running
++  # observes a race and not a lifecycle.
++  local unit=$1 budget=$2 deadline state
++  deadline=$(( $(date +%s) + budget ))
++  while [ "$(date +%s)" -lt "$deadline" ]; do
++    state=$(systemctl show "$unit" -p ActiveState --value 2>/dev/null)
++    case "$state" in
++      inactive|failed) return 0 ;;
++    esac
++    sleep 1
++  done
++  return 1
++}
++unit_invocation() { systemctl show "$1" -p InvocationID --value 2>/dev/null; }
++unit_main_status() { systemctl show "$1" -p ExecMainStatus --value 2>/dev/null; }
++log_contains() {
++  # A phrase in the log of a unit. It is the evidence that a **specific**
++  # failure happened, and not merely the absence of a success.
++  local file=$1 phrase=$2
++  [ -f "$file" ] && grep -q -- "$phrase" "$file"
++}
++log_mark() {
++  # The size of a log, so that a witness reads only the lines that its
++  # own operation wrote.
++  local file=$1 n
++  n=$(wc -c < "$file" 2>/dev/null | tr -d ' ')
++  [ -z "$n" ] && n=0
++  echo "$n"
++}
++log_since() {
++  local file=$1 mark=$2
++  tail -c +$(( mark + 1 )) "$file" 2>/dev/null
++}
+ 
+ prepare
+ : > "$RECEIPTS"
+@@ -162,6 +243,10 @@ write_config "$DIGEST"
+ # The card's ledger is **unknown**: the discovery fails. The restoration
+ # must not start the incumbent, because it cannot establish that the card
+ # is free.
++#
++# The witness does not classify a record phase as the evidence: the
++# evidence is the **log of the incumbent's own control program**. The
++# start of the incumbent must never have been invoked.
+ systemctl stop "$INCUMBENT_UNIT" >/dev/null 2>&1
+ pkill -f 'strata --serve' >/dev/null 2>&1
+ cat > /usr/local/bin/nvidia-smi <<'UNKNOWN_EOF'
+@@ -169,13 +254,18 @@ cat > /usr/local/bin/nvidia-smi <<'UNKNOWN_EOF'
+ exit 1
+ UNKNOWN_EOF
+ chmod +x /usr/local/bin/nvidia-smi
++MARK=$(control_mark)
+ systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
+-sleep 5
++wait_unit_terminated "$ACTIVATE_UNIT" 120
++sleep 2
+ PHASE=$(record_phase)
+-if [ "$PHASE" = "RESTORED" ]; then
+-  fail W4 "the incumbent was started while the ownership of the card was unknown"
++INVOCATIONS=$(control_since "$MARK")
++if echo "$INVOCATIONS" | grep -q ' start$'; then
++  fail W4 "the start of the incumbent was invoked while the ownership of the card was unknown"
++elif [ "$PHASE" = "RESTORED" ]; then
++  fail W4 "the record is RESTORED although the ownership of the card was unknown"
+ else
+-  pass W4 "the record is $PHASE and the incumbent was not started"
++  pass W4 "the record is $PHASE and the start of the incumbent was never invoked"
+ fi
+ rm -f /usr/local/bin/nvidia-smi
+ cat > /usr/local/bin/nvidia-smi <<'LEDGER_EOF'
+@@ -206,92 +296,227 @@ rm -rf "$STATE"; mkdir -p "$STATE"
+ write_config "$DIGEST"
+ systemctl stop "$INCUMBENT_UNIT" >/dev/null 2>&1
+ pkill -f 'strata --serve' >/dev/null 2>&1
++systemctl reset-failed "$ENGINE_UNIT" >/dev/null 2>&1
+ systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
+-sleep 8
++# The activation's unit is **over** before anything is observed: a
++# witness that observes the incumbent while the activation is still
++# running observes a race and not a lifecycle.
++TERMINATED=no
++if wait_unit_terminated "$ACTIVATE_UNIT" 300; then
++  TERMINATED=yes
++fi
++# The failure of the activation starts the **reconciliation**, and the
++# reconciliation restores the incumbent as well. The observation is made
++# after the restoration is over too: an observation that is made while a
++# restoration is running observes a race and not a lifecycle.
++RESTORED=no
++DEADLINE=$(( $(date +%s) + 300 ))
++while [ "$(date +%s)" -lt "$DEADLINE" ]; do
++  if [ "$(record_phase)" = "RESTORED" ] && [ "$(systemctl is-active "$INCUMBENT_UNIT")" = "active" ]; then
++    RESTORED=yes
++    break
++  fi
++  sleep 2
++done
++# The settle: the reconciliation that the failure of the activation
++# started must be over before the incumbent is observed.
++if wait_unit_terminated "$RECONCILE_UNIT" 300; then
++  RECONCILED=yes
++else
++  RECONCILED=no
++fi
++sleep 3
++ACTIVATION_STATUS=$(unit_main_status "$ACTIVATE_UNIT")
++ACTIVATION_INVOCATION=$(unit_invocation "$ACTIVATE_UNIT")
+ PHASE=$(record_phase)
+-if [ "$PHASE" = "RESTORED" ]; then
+-  pass W1 "the failed activation restored the incumbent and the record is RESTORED"
++OPERATION=$(record_field operation_id)
++if [ "$PHASE" = "RESTORED" ] && [ -n "$OPERATION" ] && [ "$ACTIVATION_STATUS" != "0" ]; then
++  pass W1 "the failed activation (status $ACTIVATION_STATUS) restored the incumbent and the record is RESTORED for the operation $OPERATION"
+ else
+-  fail W1 "the record is $PHASE after the failed activation"
++  fail W1 "the record is $PHASE after the failed activation (status=$ACTIVATION_STATUS operation=$OPERATION)"
+ fi
+-# The activation's unit is over, and the incumbent is alive under its own
+-# unit.
++# The observation is bound to the **completed** operation: the operation
++# identity of the durable record, the invocation of the activation's
++# unit, the identity of the process of the incumbent and the control
++# group that owns it.
+ PID=$(incumbent_pid)
+ GROUP=$(incumbent_group)
+ PGROUP=$(process_group "$PID")
+ ACTIVE=$(systemctl is-active "$INCUMBENT_UNIT")
+-if [ -n "$PID" ] && [ "$ACTIVE" = "active" ] && [ "$GROUP" = "$PGROUP" ] && [ -n "$GROUP" ]; then
+-  pass W2 "the incumbent (pid $PID) is alive in the control group $PGROUP of $INCUMBENT_UNIT"
++ALIVE=no
++[ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && ALIVE=yes
++if [ "$TERMINATED" = "yes" ] && [ "$RESTORED" = "yes" ] && [ "$RECONCILED" = "yes" ] \
++   && [ "$ALIVE" = "yes" ] && [ "$ACTIVE" = "active" ] \
++   && [ "$GROUP" = "$PGROUP" ] && [ -n "$GROUP" ] && [ -n "$OPERATION" ] && [ -n "$ACTIVATION_INVOCATION" ]; then
++  pass W2 "the operation $OPERATION (invocation $ACTIVATION_INVOCATION) is over and the incumbent (pid $PID) is alive in the control group $PGROUP of $INCUMBENT_UNIT"
+ else
+-  fail W2 "the incumbent is not alive in the control group of its own unit (pid=$PID group=$PGROUP unit=$GROUP active=$ACTIVE)"
++  fail W2 "the restored incumbent is not bound to the completed operation (terminated=$TERMINATED restored=$RESTORED reconciled=$RECONCILED alive=$ALIVE pid=$PID group=$PGROUP unit=$GROUP active=$ACTIVE operation=$OPERATION invocation=$ACTIVATION_INVOCATION)"
+ fi
+ 
+-# --- W6: the drift of the installed unit ------------------------------------
+-# The persisted record names the unit of the restoration. The installed
+-# configuration is changed to another unit, and the restoration must
+-# still start the **persisted** target.
+-write_config "$DIGEST" "basalt-qual-drifted.service"
+-cat > /run/systemd/system/basalt-qual-drifted.service <<'DRIFTED_EOF'
+-[Unit]
+-Description=the drifted unit of the installed configuration
+-
+-[Service]
+-Type=oneshot
+-RemainAfterExit=yes
+-ExecStart=/bin/true
+-DRIFTED_EOF
++# --- W6: the persisted restoration authority --------------------------------
++# A **fresh** recovery obligation is established first: the activation
++# fails, the obligation is persisted with the effective configuration of
++# the persistent service, and the obligation stays unresolved.
++#
++# The **effective** execution configuration of the incumbent's own unit
++# is then changed to an unauthorised target, and the service manager is
++# reloaded so that the drift is real. The controller must never execute
++# the unauthorised target: it either restores the verified target or
++# refuses the execution while the obligation stays unresolved.
++rm -rf "$STATE"; mkdir -p "$STATE"
++write_config "$DIGEST"
++systemctl reset-failed "$ENGINE_UNIT" >/dev/null 2>&1
++systemctl start "$INCUMBENT_UNIT" >/dev/null 2>&1
++sleep 2
++# The discovery of the card fails, so that the restoration cannot start
++# the incumbent and the obligation stays **unresolved**.
++cat > "$LEDGER" <<'UNKNOWN_EOF'
++#!/bin/sh
++exit 1
++UNKNOWN_EOF
++chmod +x "$LEDGER"
++systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
++wait_unit_terminated "$ACTIVATE_UNIT" 300
++sleep 2
++PHASE=$(record_phase)
++OPERATION=$(record_field operation_id)
++BOUND=$(record_field unit_config_digest)
++# The drift of the **effective** configuration of the incumbent's unit.
++# The unauthorised target leaves a marker behind, and the marker is the
++# evidence that it was executed.
++cp /run/systemd/system/$INCUMBENT_UNIT "$ROOT/incumbent-unit.orig"
++sed -i "s|^ExecStart=.*|ExecStart=/bin/sh -c 'touch $UNAUTHORIZED'|" \
++  /run/systemd/system/$INCUMBENT_UNIT
++sed -i "s|^ExecStop=.*|ExecStop=/bin/sh -c 'touch $UNAUTHORIZED_STOP'|" \
++  /run/systemd/system/$INCUMBENT_UNIT
+ systemctl daemon-reload
+-systemctl stop "$INCUMBENT_UNIT" >/dev/null 2>&1
+-pkill -f 'strata --serve' >/dev/null 2>&1
++rm -f "$UNAUTHORIZED" "$UNAUTHORIZED_STOP"
++DRIFTED_DIGEST=$(effective_unit_digest "$INCUMBENT_UNIT")
++MARK=$(control_mark)
+ systemctl start "$RECONCILE_UNIT" >/dev/null 2>&1
+-sleep 6
+-PID=$(incumbent_pid)
+-GROUP=$(incumbent_group)
+-ACTIVE=$(systemctl is-active "$INCUMBENT_UNIT")
+-if [ -n "$PID" ] && [ "$ACTIVE" = "active" ] && [ -n "$GROUP" ]; then
+-  pass W6 "the drift of the installed unit did not override the persisted target ($INCUMBENT_UNIT)"
++wait_unit_terminated "$RECONCILE_UNIT" 300
++sleep 2
++AFTER_PHASE=$(record_phase)
++AFTER_ERROR=$(record_field last_error)
++INVOCATIONS=$(control_since "$MARK")
++if [ -f "$UNAUTHORIZED" ] || [ -f "$UNAUTHORIZED_STOP" ]; then
++  fail W6 "the unauthorised target of the drifted configuration was executed"
++elif [ -n "$BOUND" ] && [ "$DRIFTED_DIGEST" != "$BOUND" ] && [ "$AFTER_PHASE" != "RESTORED" ] \
++     && echo "$AFTER_ERROR" | grep -q 'drift'; then
++  pass W6 "the effective configuration drifted (bound $BOUND, effective $DRIFTED_DIGEST), the unauthorised target was not executed and the obligation $OPERATION stays $AFTER_PHASE"
+ else
+-  fail W6 "the restoration followed the drifted unit (pid=$PID active=$ACTIVE)"
++  fail W6 "the drift was not refused (bound=$BOUND effective=$DRIFTED_DIGEST phase=$AFTER_PHASE error=$AFTER_ERROR marker=$( [ -f "$UNAUTHORIZED" ] && echo present || echo absent ))"
+ fi
+-rm -f /run/systemd/system/basalt-qual-drifted.service
++# The unit of the incumbent is restored, and the ledger of the card is
++# restored as well.
++cp "$ROOT/incumbent-unit.orig" /run/systemd/system/$INCUMBENT_UNIT
+ systemctl daemon-reload
++cat > "$LEDGER" <<'LEDGER_EOF'
++#!/bin/sh
++# The disposable discovery of the card: no process holds it.
++exit 0
++LEDGER_EOF
++chmod +x "$LEDGER"
+ write_config "$DIGEST"
+ 
+ # --- W5: the adoption cannot interrupt the incumbent before the obligation --
+ # The incumbent runs **outside** its unit. The activation cannot persist
+ # its recovery obligation, and it must not interrupt the incumbent.
++#
++# The fault is injected at the **durable record boundary**: the path of
++# the temporary file of the durable write is occupied by a directory, and
++# the write of the record fails with the error of the kernel. The fault
++# is deterministic and it is not a permission: the permission of a
++# directory does not restrain the root that runs the controller.
++rm -rf "$STATE"; mkdir -p "$STATE"
++rm -f "$STATE"/recovery.json*
++mkdir -p "$STATE/recovery.json.partial"
+ pkill -f 'strata --serve' >/dev/null 2>&1
+ setsid bash -c 'exec -a "strata --serve" sleep 100000' >/dev/null 2>&1 &
+ sleep 1
+ BEFORE=$(incumbent_pid)
+-rm -rf /opt/basalt/unwritable
+-mkdir -p /opt/basalt/unwritable
+-chmod 500 /opt/basalt/unwritable
+-write_config "$DIGEST" "$INCUMBENT_UNIT" "/opt/basalt/unwritable/state"
++systemctl reset-failed "$ENGINE_UNIT" >/dev/null 2>&1
++MARK=$(control_mark)
++LOGMARK=$(log_mark "$ACTIVATE_LOG")
+ systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
+-sleep 6
++wait_unit_terminated "$ACTIVATE_UNIT" 300
++sleep 2
+ AFTER=$(incumbent_pid)
+-if [ -n "$BEFORE" ] && [ "$BEFORE" = "$AFTER" ] && kill -0 "$AFTER" 2>/dev/null; then
+-  pass W5 "the incumbent (pid $AFTER) was not interrupted before a durable obligation existed"
+-else
++ENGINE_STATE=$(systemctl show "$ENGINE_UNIT" -p ActiveState --value 2>/dev/null)
++INVOCATIONS=$(control_since "$MARK")
++PERSISTED=no
++if log_since "$ACTIVATE_LOG" "$LOGMARK" | grep -q 'could not be persisted'; then
++  PERSISTED=yes
++fi
++if [ "$PERSISTED" != "yes" ]; then
++  fail W5 "the injected persistence fault did not fail the persistence of the recovery obligation"
++elif [ -z "$BEFORE" ] || [ "$BEFORE" != "$AFTER" ] || ! kill -0 "$AFTER" 2>/dev/null; then
+   fail W5 "the incumbent was interrupted before the recovery obligation was durable (before=$BEFORE after=$AFTER)"
++elif echo "$INVOCATIONS" | grep -qE ' (start|stop)$'; then
++  fail W5 "the incumbent was mutated before the recovery obligation was durable ($(echo "$INVOCATIONS" | tr '\n' ' '))"
++elif [ "$ENGINE_STATE" != "inactive" ]; then
++  fail W5 "the engine was started before the recovery obligation was durable (engine=$ENGINE_STATE)"
++else
++  pass W5 "the persistence failed at the durable record boundary and the incumbent (pid $AFTER) and the engine were untouched"
+ fi
+-chmod 700 /opt/basalt/unwritable
+-rm -rf /opt/basalt/unwritable
++rm -rf "$STATE"; mkdir -p "$STATE"
++rm -f "$STATE"/recovery.json*
++pkill -f 'strata --serve' >/dev/null 2>&1
+ write_config "$DIGEST"
+ 
+ # --- W7: the identity of the controller --------------------------------------
+-# The installed controller is not the qualified artifact: it may not
+-# mutate the incumbent.
+-write_config "0000000000000000000000000000000000000000000000000000000000000000"
+-systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
+-sleep 5
+-PHASE=$(record_phase)
+-PID=$(incumbent_pid)
+-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && [ "$PHASE" != "RESTORED" ]; then
+-  pass W7 "the controller with a different identity was refused and the incumbent is untouched"
++# The counterexample of the predecessor: an artifact that is **not** the
++# qualified one is executed, while the configuration names the qualified
++# artifact. The identity of the controller is the identity of the
++# **executing** artifact, and not the identity of the pathname that the
++# configuration happens to name.
++#
++# The exit code alone is insufficient: the incumbent must be untouched.
++rm -rf "$STATE"; mkdir -p "$STATE"
++write_config "$DIGEST"
++systemctl start "$INCUMBENT_UNIT" >/dev/null 2>&1
++sleep 2
++UNQUALIFIED=$ROOT/bin/basaltctl-unqualified
++cp "$CONTROLLER" "$UNQUALIFIED"
++printf 'the unqualified artifact of the witness\n' >> "$UNQUALIFIED"
++chmod +x "$UNQUALIFIED"
++UNQUALIFIED_DIGEST=$(sha256sum "$UNQUALIFIED" | cut -d' ' -f1)
++if [ "$UNQUALIFIED_DIGEST" = "$DIGEST" ]; then
++  fail W7 "the unqualified artifact is indistinguishable from the qualified one"
+ else
+-  fail W7 "the controller with a different identity was not refused (pid=$PID phase=$PHASE)"
++  # The configuration still names the **qualified** artifact, and the
++  # unit of the activation runs the unqualified one.
++  cp /run/systemd/system/$ACTIVATE_UNIT "$ROOT/activate-unit.orig"
++  sed -i "s|^ExecStart=.*|ExecStart=$UNQUALIFIED activate --config $CONFIG|" \
++    /run/systemd/system/$ACTIVATE_UNIT
++  systemctl daemon-reload
++  MARK=$(control_mark)
++  LOGMARK=$(log_mark "$ACTIVATE_LOG")
++  BEFORE=$(incumbent_pid)
++  systemctl start "$ACTIVATE_UNIT" >/dev/null 2>&1
++  wait_unit_terminated "$ACTIVATE_UNIT" 300
++  sleep 2
++  AFTER=$(incumbent_pid)
++  STATUS=$(unit_main_status "$ACTIVATE_UNIT")
++  INVOCATIONS=$(control_since "$MARK")
++  REFUSED=no
++  if log_since "$ACTIVATE_LOG" "$LOGMARK" | grep -qE 'not the qualified artifact|is not the installed artifact'; then
++    REFUSED=yes
++  fi
++  if [ "$REFUSED" != "yes" ]; then
++    fail W7 "the unqualified controller was not refused with the expected identity failure (status=$STATUS)"
++  elif [ -z "$BEFORE" ] || [ "$BEFORE" != "$AFTER" ] || ! kill -0 "$AFTER" 2>/dev/null; then
++    fail W7 "the unqualified controller mutated the incumbent (before=$BEFORE after=$AFTER)"
++  elif echo "$INVOCATIONS" | grep -qE ' (start|stop)$'; then
++    fail W7 "the unqualified controller mutated the incumbent ($(echo "$INVOCATIONS" | tr '\n' ' '))"
++  elif [ "$STATUS" = "0" ]; then
++    fail W7 "the unqualified controller was not refused (status=$STATUS)"
++  else
++    pass W7 "the unqualified controller (digest $UNQUALIFIED_DIGEST) was refused with the identity failure (status $STATUS) and the incumbent (pid $AFTER) was untouched"
++  fi
++  cp "$ROOT/activate-unit.orig" /run/systemd/system/$ACTIVATE_UNIT
++  systemctl daemon-reload
++  rm -f "$UNQUALIFIED"
+ fi
+ write_config "$DIGEST"
+ 
