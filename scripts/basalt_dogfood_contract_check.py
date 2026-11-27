@@ -48,8 +48,13 @@ def check(contract: dict[str, Any]) -> list[str]:
             problems.append("the per-task budget does not carry a positive " + str(key))
     overrides = (contract.get("budgets") or {}).get("per_repetition_overrides") or {}
 
+    frozen = contract.get("frozen_repository") or {}
+    for key in ("path", "frozen_commit"):
+        if not frozen.get(key):
+            problems.append("the frozen repository of the contract does not carry " + str(key))
+
     repository = contract.get("repository") or {}
-    for key in ("path", "frozen_commit", "starting_state", "worktrees", "leakage_control"):
+    for key in ("starting_state", "worktrees", "leakage_control"):
         if not repository.get(key):
             problems.append("the repository of the contract does not carry " + str(key))
 
@@ -58,41 +63,53 @@ def check(contract: dict[str, Any]) -> list[str]:
         problems.append("the approval of the contract is not noninteractive")
 
     oracle_rule = contract.get("oracle_rule") or {}
-    for key in ("statement", "preflight", "the_previous_failure", "scoping"):
+    for key in ("statement", "expected_outcomes_are_not_witnesses",
+                "the_regression_guard", "the_previous_failure", "the_frozen_oracles",
+                "the_identities"):
         if not oracle_rule.get(key):
             problems.append("the oracle rule of the contract does not carry " + str(key))
+    guard = oracle_rule.get("the_regression_guard") or {}
+    for key in ("scope", "why_the_skip", "per_task"):
+        if not guard.get(key):
+            problems.append("the regression guard of the contract does not carry " + str(key))
 
     protocol = contract.get("protocol") or {}
-    for key in ("paired_execution", "sequence", "capture", "disposition_rules"):
+    for key in ("schedule", "the_schedule_is_not_interleaved", "arm_order_limitation",
+                "paired_execution", "capture", "disposition_rules", "acceptance_of_a_trial"):
         if not protocol.get(key):
             problems.append("the protocol of the contract does not carry " + str(key))
+    schedule = protocol.get("schedule") or []
+    expected = ["T1/A", "T2/A", "T3/A", "the single Basalt activation",
+                "T1/B", "T2/B", "T3/B", "the single restoration"]
+    if schedule != expected:
+        problems.append("the schedule of the contract is not the schedule of the ACT")
 
     for task in tasks:
         identifier = task.get("id", "?")
-        acceptance = task.get("acceptance") or {}
-        if not acceptance.get("command"):
-            problems.append("the task " + identifier + " carries no acceptance command")
-        if not acceptance.get("timeout_s"):
-            problems.append("the task " + identifier + " carries no acceptance timeout")
-        negative = task.get("negative_witness") or {}
-        positive = task.get("positive_witness") or {}
-        for name, witness in (("negative", negative), ("positive", positive)):
-            if not witness.get("description"):
-                problems.append("the task " + identifier + " carries no " + name + " witness")
-            if not witness.get("construction"):
-                problems.append("the " + name + " witness of the task " + identifier +
-                                " has no construction")
-            if not witness.get("expected"):
-                problems.append("the " + name + " witness of the task " + identifier +
-                                " has no expected outcome")
-        if negative.get("expected", "").upper().startswith("THE ORACLE PASSES") or \
-                positive.get("expected", "").upper().startswith("THE ORACLE FAILS"):
-            problems.append("the witnesses of the task " + identifier +
-                            " do not expect opposite outcomes")
-        if identifier not in overrides:
-            problems.append("the task " + identifier + " has no explicit budget")
         if not task.get("instructions"):
             problems.append("the task " + identifier + " carries no instructions")
+        if not task.get("surfaces_that_exist_at_the_frozen_commit"):
+            problems.append("the task " + identifier +
+                            " does not name the surfaces that exist at the frozen commit")
+        guard_of_task = task.get("regression_guard") or {}
+        for key in ("scope", "expectation"):
+            if not guard_of_task.get(key):
+                problems.append("the regression guard of the task " + identifier +
+                                " does not carry " + str(key))
+        oracle = task.get("acceptance_oracle") or {}
+        for key in ("file", "package", "test", "command", "negative_witness",
+                    "positive_witness"):
+            if not oracle.get(key):
+                problems.append("the acceptance oracle of the task " + identifier +
+                                " does not carry " + str(key))
+        if oracle.get("deterministic") is not True:
+            problems.append("the acceptance oracle of the task " + identifier +
+                            " is not declared deterministic")
+        if oracle.get("frozen_outside_the_worktree") is not True:
+            problems.append("the acceptance oracle of the task " + identifier +
+                            " is not declared frozen outside the worktree")
+        if identifier not in overrides:
+            problems.append("the task " + identifier + " has no explicit budget")
 
     return problems
 

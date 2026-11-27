@@ -1,0 +1,6 @@
+W4: PASS the record is FAILED and the incumbent was not started
+W3: PASS the incumbent (pid 54737) survived the termination of the reconciliation
+W1: PASS the failed activation restored the incumbent and the record is RESTORED
+cat: /proc/55097/cgroup: No such file or directory
+W2: FAIL the incumbent is not alive in the control group of its own unit (pid=55097 group= unit= active=inactive)
+W6: FAIL the restoration followed the drifted unit (pid= active=inactive)

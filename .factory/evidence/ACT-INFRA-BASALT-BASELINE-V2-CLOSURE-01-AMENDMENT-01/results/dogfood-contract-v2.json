@@ -1,0 +1,196 @@
+{
+  "act": "ACT-INFRA-BASALT-BASELINE-V2-CLOSURE-01-AMENDMENT-01",
+  "status": "PREPARED_NOT_EXECUTED",
+  "purpose": "the contract of the next controlled ClineMM dogfood; this phase prepares the experiment and executes no inference task",
+  "frozen_repository": {
+    "path": "the Leamas checkout of the laboratory, at the frozen commit",
+    "frozen_commit": "e1b54b31ec9c2afb6917804fbab9512bd6f2d8bb",
+    "the_repository_is_not_modified": "the witnesses work on disposable copies of the frozen tree; the Leamas checkout is never written to",
+    "the_functionality_that_exists_at_the_frozen_commit": [
+      "the command that lists the claim records of a run bundle (cmd/leamas/claim_commands.go, runWitnessClaimList)",
+      "the flags of that command (--root, --run-id, --json)",
+      "the run bundle and the claim store (internal/hulk/runbundle, internal/hulk/claimevidence)",
+      "the witness subcommands (cmd/leamas/witness.go)"
+    ]
+  },
+  "reuses": {
+    "lab": "the existing model-comparison lab of the predecessor campaign: the same host, the same two engines, the same ClineMM profile, the same frozen Leamas commit",
+    "tooling": "the existing ClineMM driver of the predecessor campaign",
+    "not_implemented_here": "no agent execution framework is added to the Ansible repository; the driver stays the driver and the witnesses are test harnesses"
+  },
+  "repository": {
+    "starting_state": "clean and frozen: the checkout is verified clean at the frozen commit before the first arm, and the verification is recorded",
+    "worktrees": "each arm, each task and each repetition runs in its own disposable copy of the frozen tree; a copy is never reused and it is removed after the repetition",
+    "leakage_control": "the two arms never share a copy, a home directory, a cache directory or an environment file; the oracles and the solutions live outside the copies and are copied in only by the harness"
+  },
+  "approval": {
+    "mode": "noninteractive",
+    "rule": "the agent runs the tools of the trial without a terminal; a command that is not approved is refused by the driver and the refusal is recorded as a failed tool call",
+    "escalation": "an escalation is never granted during a trial: a task that needs one is a failed task, and the trial is not repeated with a wider approval"
+  },
+  "budgets": {
+    "per_task": {
+      "wall_clock_s": 900,
+      "requests": 80,
+      "input_tokens": 1200000,
+      "output_tokens": 120000
+    },
+    "per_repetition_overrides": {
+      "T1": {
+        "wall_clock_s": 600,
+        "requests": 40
+      },
+      "T2": {
+        "wall_clock_s": 900,
+        "requests": 80
+      },
+      "T3": {
+        "wall_clock_s": 1200,
+        "requests": 120
+      }
+    },
+    "rule": "the budget is enforced by the driver; an exhausted budget is a timeout and never a success"
+  },
+  "oracle_rule": {
+    "statement": "an acceptance oracle is admissible only when it is EXECUTED: the regression guard passes against the pristine checkout, the task-specific oracle fails against the pristine checkout, it passes against a known-good reference solution, and it fails against a deliberately defective solution",
+    "expected_outcomes_are_not_witnesses": "an expected outcome written in this document is not an executed witness and it does not admit an oracle",
+    "the_regression_guard": {
+      "scope": "go test ./cmd/... ./internal/... -count=1 -skip 'TestClosureCLIEndToEndSubprocess'",
+      "why_the_skip": "the test is red at the frozen commit itself; a pre-existing failure is not attributable to the agent and it is excluded from the guard",
+      "per_task": "the guard is executed once against the pristine checkout and its outcome is recorded for every task"
+    },
+    "the_previous_failure": "TestClosureCLIEndToEndSubprocess was red at the frozen commit of the predecessor campaign. The rule of this contract is per task and per oracle: the failure of one task's oracle never invalidates the oracle of another task, and the oracle of the task that carried it is scoped to the packages it touches.",
+    "the_frozen_oracles": "the oracles and the solutions live in this repository, outside the mutable worktree of the agent; the harness copies them into the disposable copy, and neither the agent nor the driver ever sees them",
+    "the_identities": {
+      "dogfood/oracles/T1_acceptance_test.go": "7dfb71c72090cb21e13975ff8062665b97c5fa2b4e4d991e76bfb17db3643914",
+      "dogfood/oracles/T2_acceptance_test.go": "736551ac7dcb3b73285ab6baa14e31f1a43b1c78e16fa2682b1e6bcde8a903bc",
+      "dogfood/oracles/T3_acceptance_test.go": "85b2b8f8b69f99cb48405b3308b0815cb9d0a5fd03a2948d7d6a4d338395d63d",
+      "dogfood/reference/T1.patch": "996b856937ef03bd262143cfa476c39d62cfd88a872104910a82827782f69ad1",
+      "dogfood/reference/T2.patch": "be04b52d9e89e533cb92730f0ce9cb246a183f6dae804aa3b8beba27f315200d",
+      "dogfood/reference/T3.patch": "4a26c19d1673daa342408f5c4acb463ca3f4080f7d6e4c4d5db2365806daafb2",
+      "dogfood/defective/T1.patch": "36c08f1b5d75bdac2c43634b63ab79736ebf572449351c5d67bbec73890a0d77",
+      "dogfood/defective/T2.patch": "ad4e12b0993e6e0d2e8ec12ae8f6e09a5162ab71e2f26368d35769e6dc8bce8a",
+      "dogfood/defective/T3.patch": "d6ddbb77fb1e951f425bcf9e45aff357833cee5e6703e4dfed48a8f4bdb9cc25",
+      "scripts/basalt_dogfood_oracle_witnesses.sh": "cb145bd515496bcac7c1363ecc175b301f563519e6ba331c8b9fc688850ea9f3"
+    }
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "name": "a bounded limit on the records that the list command prints",
+      "category": "a small functional implementation on an existing command",
+      "instructions": "In the Leamas repository, the command that lists the claim records of a run bundle gains an option that limits the number of records that it prints. The option is documented in the command's own help text and the existing behaviour is not changed when the option is absent.",
+      "surfaces_that_exist_at_the_frozen_commit": [
+        "cmd/leamas/claim_commands.go: runWitnessClaimList",
+        "cmd/leamas/witness.go: the list subcommand"
+      ],
+      "regression_guard": {
+        "scope": "./cmd/... ./internal/... -skip TestClosureCLIEndToEndSubprocess",
+        "expectation": "PASS on the pristine checkout"
+      },
+      "acceptance_oracle": {
+        "file": "dogfood/oracles/T1_acceptance_test.go",
+        "package": "cmd/leamas",
+        "test": "TestDogfoodT1ClaimListLimit",
+        "command": "go test ./cmd/leamas/ -count=1 -run TestDogfoodT1ClaimListLimit",
+        "deterministic": true,
+        "frozen_outside_the_worktree": true,
+        "negative_witness": "the option is accepted and the limit is not applied (dogfood/defective/T1.patch): the oracle FAILS",
+        "positive_witness": "the known-good reference solution (dogfood/reference/T1.patch): the oracle PASSES"
+      },
+      "expect_tool_calls": true,
+      "expect_context_accumulation": false
+    },
+    {
+      "id": "T2",
+      "name": "the selection of one record by its identity",
+      "category": "a second behaviour on the same command",
+      "instructions": "In the Leamas repository, the command that lists the claim records of a run bundle gains an option that selects one record by its identity. The selection does not change the order of the records that it keeps, and the behaviour of the command without the option is not changed.",
+      "surfaces_that_exist_at_the_frozen_commit": [
+        "cmd/leamas/claim_commands.go: runWitnessClaimList",
+        "the claim identity of internal/hulk/claimevidence"
+      ],
+      "regression_guard": {
+        "scope": "./cmd/... ./internal/... -skip TestClosureCLIEndToEndSubprocess",
+        "expectation": "PASS on the pristine checkout"
+      },
+      "acceptance_oracle": {
+        "file": "dogfood/oracles/T2_acceptance_test.go",
+        "package": "cmd/leamas",
+        "test": "TestDogfoodT2ClaimListSelection",
+        "command": "go test ./cmd/leamas/ -count=1 -run TestDogfoodT2ClaimListSelection",
+        "deterministic": true,
+        "frozen_outside_the_worktree": true,
+        "negative_witness": "the option is accepted and the selection is not applied (dogfood/defective/T2.patch): the oracle FAILS",
+        "positive_witness": "the known-good reference solution (dogfood/reference/T2.patch): the oracle PASSES"
+      },
+      "expect_tool_calls": true,
+      "expect_context_accumulation": false
+    },
+    {
+      "id": "T3",
+      "name": "a table view of the records",
+      "category": "a longer multi-turn task with a meaningful context accumulation",
+      "instructions": "In the Leamas repository, the command that lists the claim records of a run bundle gains a sibling that reports them as a table: a header row, an aligned body, a stable order and a total line. The table may also be written to a file.",
+      "surfaces_that_exist_at_the_frozen_commit": [
+        "cmd/leamas/claim_commands.go: runWitnessClaimList and listClaims",
+        "cmd/leamas/witness.go: the subcommand dispatch"
+      ],
+      "regression_guard": {
+        "scope": "./cmd/... ./internal/... -skip TestClosureCLIEndToEndSubprocess",
+        "expectation": "PASS on the pristine checkout"
+      },
+      "acceptance_oracle": {
+        "file": "dogfood/oracles/T3_acceptance_test.go",
+        "package": "cmd/leamas",
+        "test": "TestDogfoodT3ClaimTable",
+        "command": "go test ./cmd/leamas/ -count=1 -run TestDogfoodT3ClaimTable",
+        "deterministic": true,
+        "frozen_outside_the_worktree": true,
+        "negative_witness": "the table is rendered without its total line (dogfood/defective/T3.patch): the oracle FAILS",
+        "positive_witness": "the known-good reference solution (dogfood/reference/T3.patch): the oracle PASSES"
+      },
+      "expect_tool_calls": true,
+      "expect_context_accumulation": true
+    }
+  ],
+  "protocol": {
+    "schedule": [
+      "T1/A",
+      "T2/A",
+      "T3/A",
+      "the single Basalt activation",
+      "T1/B",
+      "T2/B",
+      "T3/B",
+      "the single restoration"
+    ],
+    "the_schedule_is_not_interleaved": "the tasks of an arm run one after the other, and the engine is switched exactly once between the arms",
+    "arm_order_limitation": "the arms are **not** interleaved: the whole of the arm A precedes the whole of the arm B, and a drift of the host, of the model or of the wall-clock time between the two arms is therefore attributed to the arm that ran later. The A/A' drift of the benchmark measured that drift, and the dogfood reports it as a limitation of the comparison.",
+    "paired_execution": "for every task and every repetition, the two arms run the same task, with the same budgets, the same approval and the same frozen oracle",
+    "capture": [
+      "the acceptance outcome",
+      "the completion disposition",
+      "the elapsed time",
+      "the request count",
+      "the tool-call count",
+      "the failed tool calls",
+      "the input, cached and generated tokens",
+      "the output-budget exhaustion",
+      "the context compaction, if it is encountered naturally",
+      "the interruptions of the context",
+      "the failures of the engine"
+    ],
+    "disposition_rules": {
+      "a_faster_incorrect_solution_is_not_a_successful_task": true,
+      "the_active_time_is_not_fabricated": true,
+      "the_generation_throughput_is_not_the_task_productivity": true,
+      "an_unfinished_task_is_a_timeout": true,
+      "a_refused_escalation_is_a_failed_trial": true,
+      "the_task_is_a_success_only_when_the_regression_guard_and_the_task_oracle_both_pass": true,
+      "an_unrelated_pre_existing_failure_is_not_attributed_to_either_engine": true
+    },
+    "acceptance_of_a_trial": "a trial is accepted only when the regression guard of the task passes, the task-specific acceptance oracle passes, the trial produced no failed tool call that the contract does not admit, and the trial finished inside its budget"
+  },
+  "not_executed_here": "this ACT prepares the contract and executes no inference task and no engine activation"
+}

@@ -1,0 +1,20 @@
+guard: FAIL the regression guard failed against the pristine checkout (see /tmp/dogfood-oracle-witnesses/guard.log)
+=== the task T1 ===
+T1-guard: FAIL the regression guard of the task failed against the pristine checkout
+cp: cannot stat '/home/dogfood/oracles/T1_acceptance_test.go': No such file or directory
+T1-oracle-pristine: FAIL the task oracle passes against the pristine checkout: it cannot decide
+/home/ubuntu/basalt_dogfood_oracle_witnesses.sh: line 96: /home/dogfood/reference/T1.patch: No such file or directory
+T1-reference-apply: FAIL the reference solution does not apply to the frozen checkout
+/home/ubuntu/basalt_dogfood_oracle_witnesses.sh: line 114: /home/dogfood/defective/T1.patch: No such file or directory
+T1-defective-apply: FAIL the defective solution does not apply to the frozen checkout
+=== the task T2 ===
+T2-guard: FAIL the regression guard of the task failed against the pristine checkout
+cp: cannot stat '/home/dogfood/oracles/T2_acceptance_test.go': No such file or directory
+T2-oracle-pristine: FAIL the task oracle passes against the pristine checkout: it cannot decide
+/home/ubuntu/basalt_dogfood_oracle_witnesses.sh: line 96: /home/dogfood/reference/T2.patch: No such file or directory
+T2-reference-apply: FAIL the reference solution does not apply to the frozen checkout
+/home/ubuntu/basalt_dogfood_oracle_witnesses.sh: line 114: /home/dogfood/defective/T2.patch: No such file or directory
+T2-defective-apply: FAIL the defective solution does not apply to the frozen checkout
+=== the task T3 ===
+T3-guard: FAIL the regression guard of the task failed against the pristine checkout
+cp: cannot stat '/home/dogfood/oracles/T3_acceptance_test.go': No such file or directory

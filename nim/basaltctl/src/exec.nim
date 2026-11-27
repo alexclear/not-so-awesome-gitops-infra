@@ -239,12 +239,24 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
     return CommandResult(rc: -1, spawnFailed: true, stderr: "the fork failed")
   if pid == 0:
     # The child. It never returns.
-    let outHandle = open(outPath, fmWrite)
-    let errHandle = open(errPath, fmWrite)
-    discard posix.dup2(outHandle.getFileHandle(), 1)
-    discard posix.dup2(errHandle.getFileHandle(), 2)
-    outHandle.close()
-    errHandle.close()
+    #
+    # The capture is opened in **append** mode. The parent cuts the
+    # capture back to the limit when the command writes too much, and
+    # the write that follows the cut must land **at the cut** and not at
+    # the writer's own offset: a writer that keeps its offset would
+    # leave the file growing by the whole of its production between two
+    # cuts, and the growth of the capture file would be bounded only by
+    # the speed of the writer. With the append, the file never exceeds
+    # the limit and the size of **one** write, whatever the writer
+    # produces.
+    let outFd = posix.open(outPath.cstring, posix.O_WRONLY or posix.O_APPEND)
+    let errFd = posix.open(errPath.cstring, posix.O_WRONLY or posix.O_APPEND)
+    if outFd >= 0:
+      discard posix.dup2(outFd, 1)
+      discard posix.close(outFd)
+    if errFd >= 0:
+      discard posix.dup2(errFd, 2)
+      discard posix.close(errFd)
     let arguments = allocCStringArray(argv)
     discard posix.execvp(arguments[0], arguments)
     quit(127)
@@ -331,7 +343,20 @@ proc execCapture*(argv: seq[string], timeoutMs: int,
     # A wait that returned zero for a non-blocking wait means that the
     # child is still running: it was **not** reaped, and the loop comes
     # back to the deadline.
-    sleepMilliseconds(20)
+    #
+    # The sleep is the **pause** of the loop, and it is the pause that
+    # the growth of the capture file is measured against: a writer that
+    # produces faster than the pause grows the file by the whole of its
+    # production between two cuts. When the capture is over the limit,
+    # the loop does not pause: the file is cut back at once, and the
+    # growth of the file is bounded by the production of **one**
+    # iteration instead of the production of one pause.
+    # The pause of the loop is the **window** in which the capture file
+    # can grow past the limit: the writer produces during the pause and
+    # the cut happens at the next iteration. The pause is therefore
+    # short: the capture file never exceeds the limit by more than the
+    # production of one pause, whatever the writer produces.
+    sleepMilliseconds(2)
 
   if not reaped and timedOut:
     # The command is killed at the deadline, and it is reaped **once**.

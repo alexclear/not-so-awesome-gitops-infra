@@ -1,0 +1,56 @@
+--- a/cmd/leamas/claim_commands.go
++++ b/cmd/leamas/claim_commands.go
+@@ -138,12 +138,6 @@
+ 	Root  string
+ 	RunID string
+ 	JSON  bool
+-	// Limit is the maximum number of claim records that the command
+-	// prints. Zero means every record.
+-	Limit int
+-	// ClaimID selects one record by its identity. An empty value prints
+-	// every record.
+-	ClaimID string
+ 	// TableOut is the file that receives the rendered table. An empty
+ 	// value prints the table on the standard output.
+ 	TableOut string
+@@ -156,8 +150,6 @@
+ 	fs.StringVar(&opts.Root, "root", defaultRunBundleRoot, "root directory for run bundles")
+ 	fs.StringVar(&opts.RunID, "run-id", "", "run bundle ID (required)")
+ 	fs.BoolVar(&opts.JSON, "json", false, "output JSON")
+-	fs.IntVar(&opts.Limit, "limit", 0, "maximum number of claim records to print (0 prints every record)")
+-	fs.StringVar(&opts.ClaimID, "id", "", "print only the claim with this identity")
+ 
+ 	if err := fs.Parse(args); err != nil {
+ 		return 1
+@@ -190,22 +182,6 @@
+ 	if err != nil {
+ 		fmt.Fprintf(os.Stderr, "ERROR: failed to list claims: %v\n", err)
+ 		return 1
+-	}
+-
+-	// The limit is applied to the records that are printed.
+-	if opts.Limit > 0 && len(claims) > opts.Limit {
+-		claims = claims[:opts.Limit]
+-	}
+-
+-	// The selection keeps the order of the records that it keeps.
+-	if opts.ClaimID != "" {
+-		selected := make([]claim.Claim, 0, 1)
+-		for _, c := range claims {
+-			if string(c.ID) == opts.ClaimID {
+-				selected = append(selected, c)
+-			}
+-		}
+-		claims = selected
+ 	}
+ 
+ 	if opts.JSON {
+@@ -337,8 +313,6 @@
+ 	for _, row := range rows {
+ 		writeRow(row)
+ 	}
+-	total := fmt.Sprintf("TOTAL  %d claims", len(rows))
+-	writeRow([]string{total})
+ 
+ 	rendered := builder.String()
+ 	if opts.TableOut != "" {

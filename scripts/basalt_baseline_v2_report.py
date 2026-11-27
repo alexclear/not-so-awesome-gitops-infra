@@ -477,27 +477,36 @@ def historical(evidence: str, historical_directory: str | None,
             new_prompts = {run.get("frozen_prompt_sha256") for run in new_runs}
             old_rate = median(numbers(old_runs, "engine_prefill_tps"))
             new_rate = median(numbers(new_runs, "engine_prefill_tps"))
-            if old_prompts != new_prompts:
-                report["excluded"].append({
-                    "case": case_name, "arm": key,
-                    "reason": "the prompt of the case was regenerated: the historical "
-                              "figure belongs to another prompt"})
-                continue
             if not old_rate or not new_rate:
                 continue
+            # The **classification** of the comparison. The parity of the
+            # prompt is established by the **digest** of the prompt and
+            # never by the label of the cell: two cells with the same
+            # label whose prompts differ are two different workloads, and
+            # their figures are a **workload-level** comparison.
+            identical = old_prompts == new_prompts
             report["rows"].append({
                 "case": case_name, "arm": key,
+                "comparison": "prompt-identical" if identical else "workload-level",
                 "historical_prefill_tps": old_rate,
                 "new_prefill_tps": new_rate,
                 "drift_percent": (new_rate - old_rate) / old_rate * 100.0,
+                "limitation": "" if identical else
+                              "the prompt of the cell was regenerated after the "
+                              "historical measurement: the two figures belong to "
+                              "different prompts and the comparison is a comparison "
+                              "of the workload, not of the prompt",
             })
     verification.add(
-        "the historical comparison excludes the cells whose prompt was regenerated",
+        "the historical comparison classifies every row by the parity of the prompt",
         "pass",
-        "the excluded cells: " +
-        (", ".join(sorted({entry["case"] for entry in report["excluded"]}))
-         if report["excluded"] else "none"),
-        excluded=report["excluded"])
+        "the prompt-identical rows: " +
+        str(len([row for row in report["rows"]
+                 if row["comparison"] == "prompt-identical"])) +
+        "; the workload-level rows: " +
+        str(len([row for row in report["rows"]
+                 if row["comparison"] == "workload-level"])),
+        rows=report["rows"])
     return report
 
 
@@ -746,14 +755,21 @@ def render(collected: dict[str, Any], verification: Verification,
                      "stated.")
         lines.append("")
     else:
-        lines.append("A historical figure is comparable only when it belongs to the "
-                     "**same prompt**. The case whose prompt was regenerated after the "
-                     "manifest was frozen is excluded: its historical figure belongs to "
-                     "another prompt.")
+        lines.append("A historical figure belongs to a **prompt-identical** comparison "
+                     "only when the digest of the prompt is the digest of the prompt "
+                     "that was measured. A cell whose label matches but whose prompt "
+                     "differs is a **workload-level** comparison, and it is stated as "
+                     "such: the case whose prompt was regenerated after the manifest was "
+                     "frozen is one of them.")
+        lines.append("")
+        identical = [entry for entry in historical_report["rows"]
+                    if entry["comparison"] == "prompt-identical"]
+        workload = [entry for entry in historical_report["rows"]
+                    if entry["comparison"] == "workload-level"]
+        lines.append("### The prompt-identical comparisons")
         lines.append("")
         rows = []
-        for entry in sorted(historical_report["rows"],
-                            key=lambda item: (item["case"], item["arm"])):
+        for entry in sorted(identical, key=lambda item: (item["case"], item["arm"])):
             rows.append([renames_map.get(entry["case"], entry["case"]), entry["arm"],
                          number(entry["historical_prefill_tps"]),
                          number(entry["new_prefill_tps"]),
@@ -761,11 +777,25 @@ def render(collected: dict[str, Any], verification: Verification,
         lines.append(table(rows, ["case", "arm", "the historical prefill t/s",
                                    "the new prefill t/s", "the drift %"]))
         lines.append("")
-        for entry in sorted(historical_report["excluded"],
-                            key=lambda item: (item["case"], item["arm"])):
+        lines.append("The parity of the prompt is established by the **digest** of the "
+                     "prompt and not by the label of the cell.")
+        lines.append("")
+        lines.append("### The workload-level comparisons")
+        lines.append("")
+        rows = []
+        for entry in sorted(workload, key=lambda item: (item["case"], item["arm"])):
+            rows.append([renames_map.get(entry["case"], entry["case"]), entry["arm"],
+                         number(entry["historical_prefill_tps"]),
+                         number(entry["new_prefill_tps"]),
+                         number(entry["drift_percent"], 2)])
+        lines.append(table(rows, ["case", "arm", "the historical prefill t/s",
+                                   "the new prefill t/s", "the drift %"]))
+        lines.append("")
+        for entry in sorted(workload, key=lambda item: (item["case"], item["arm"])):
             lines.append("* The cell `" + renames_map.get(entry["case"], entry["case"]) +
-                         "` is **excluded** from the historical comparison of the arm " +
-                         entry["arm"] + ": " + entry["reason"] + ".")
+                         "` of the arm " + entry["arm"] + " is a **workload-level** "
+                         "comparison: " + entry["limitation"] + ". The figure is **not** a "
+                         "speedup of the same prompt, and it is not published as one.")
         lines.append("")
 
     lines.append("## The drift of A against A'")

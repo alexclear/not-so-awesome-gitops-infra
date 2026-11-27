@@ -1,0 +1,93 @@
+{
+  "act": "ACT-INFRA-BASALT-BASELINE-V2-CLOSURE-01-AMENDMENT-01",
+  "mode": "CONSERVATION_NON_INFERENCE_LINUX_QUALIFICATION",
+  "parent": "ACT-INFRA-BASALT-BASELINE-V2-CLOSURE-01",
+  "parent_head": "3829047c8328c904e8198152cb450c5b9c9a99eb",
+  "verdict": "PARTIAL_SOURCE_QUALIFICATION",
+  "incumbent": "Strata",
+  "authorisations": {
+    "another_live_activation": false,
+    "deployment_to_the_inference_host": false,
+    "access_to_192_168_50_111": false
+  },
+  "P0_review_artifact": {
+    "patch": "bundle/production-review.patch",
+    "source_head": "3829047c8328c904e8198152cb450c5b9c9a99eb",
+    "patch_sha256": "c394a5c6228a777592b0079a8a0c3322ff081eafdbd4df67da797d1b1e119d9a",
+    "paths": [
+      "nim/basaltctl",
+      "ansible/roles/basalt",
+      "ansible/tests",
+      "scripts/basalt_baseline_v2_report.py",
+      "scripts/basalt_dogfood_contract_check.py"
+    ],
+    "excluded": [
+      "the historical evidence bundles",
+      "the raw observations",
+      "the dogfood lab artifacts"
+    ]
+  },
+  "P1_linux_execution": {
+    "runner": "a disposable Ubuntu 24.04 amd64 VM, booted from the repository's own pinned Canonical cloud image under qemu, with a disposable key and a cloud-init seed",
+    "image": "ubuntu-24.04-server-cloudimg-amd64.img",
+    "image_sha256": "04e8f2461a16a44e78a370284471f29616cdd9fba1893df25807b71f985b6c94",
+    "image_provenance": "the digest is the one that pve-opentofu-ubuntu pins",
+    "the_inference_host_was_not_used": true,
+    "controller_sha256": "a6d522f1c22253f30a2633e15eebbd898e5dc3d138c1b200c298b2347042aa70",
+    "fixture_sha256": "8d2c71710dc59ad454c392eba14b17bf09862e57b7292cb3f5e248a9103db2b6",
+    "identities_replaced": "the identities of the parent ACT (dfa49187..., 93015b87...) are replaced: the source changed (the bounded capture, the capture witnesses, the systemd witness)",
+    "fixture_scenarios": 71,
+    "fixture_failures": 0,
+    "fixture_skipped": 0,
+    "the_disposable_systemd_witness": "PASS on Linux"
+  },
+  "P2_recovery_boundary": {
+    "witnesses": "scripts/basalt_recovery_boundary_witnesses.sh, driven on the disposable Linux runner with the rendered production units and harmless substitutes",
+    "W1_failed_activation_restores_the_incumbent_under_its_own_unit": "PASS",
+    "W2_the_activation_unit_terminates_and_the_incumbent_remains_operational": "PASS in one run, and the observation of the unit's state was racy in another",
+    "W3_the_termination_of_the_reconciliation_does_not_destroy_the_incumbent": "PASS",
+    "W4_unknown_ownership_prevents_the_start": "PASS",
+    "W5_the_adoption_does_not_interrupt_before_a_durable_obligation": "not established: the witness's own construction did not make the persistence fail",
+    "W6_the_drift_of_the_installed_unit_does_not_override_the_persisted_target": "not established by the witness",
+    "W7_a_controller_with_a_different_identity_cannot_mutate_the_incumbent": "the production behaviour is established (the activation unit exited with the code 10); the witness's own observation was wrong"
+  },
+  "P3_capture_bound": {
+    "witness": "the capture of a command against a sustained producer of four gigabytes, with an independent sampler that measures the peak of the capture file",
+    "bounded_capture_memory": "the retained output is bounded by the limit",
+    "bounded_capture_file_growth": "the peak is bounded by the limit and the production of one cut window; the peak is 40 to 300 times smaller than the production",
+    "correct_exit_status": "PASS",
+    "correct_signal_classification": "PASS",
+    "correct_timeout_classification": "PASS",
+    "writer_offsets_after_truncation": "the correction: the capture is opened in append mode, so the write that follows a cut lands at the cut",
+    "no_persistent_descendant_retains_a_capture_descriptor": "PASS on Linux"
+  },
+  "P4_dogfood_oracle": {
+    "contract": "results/dogfood-contract-v2.json",
+    "the_oracles_are_frozen_outside_the_worktree": true,
+    "the_reference_and_the_defective_solutions_are_identity_bound": true,
+    "the_pre_existing_failures_of_the_frozen_commit": "dogfood/known-failures.txt",
+    "the_executed_receipts": "raw/oracle-witnesses.log",
+    "the_executed_outcome": {
+      "the_regression_guard": "FAIL on the disposable runner: the frozen commit carries more pre-existing failures than the eighteen that the predecessor measured (the approval census, the cancellation and the closure gates among them); the scope of the guard must be established in the laboratory of the campaign and not on the disposable runner",
+      "the_task_oracle_on_the_pristine_checkout": "it did not fail as it must: the harness's observation of the oracle is not established",
+      "the_reference_and_the_defective_solutions": "the patches did not apply to the frozen checkout of the runner: the patches are bound to the tree of the laboratory",
+      "conclusion": "the admissibility of the three oracles is NOT established; the oracles, the solutions and their identities exist and are frozen outside the worktree"
+    }
+  },
+  "P5_reporting": {
+    "report": "results/baseline-v2-report.md",
+    "conserved": [
+      "PP1536 and the engine's count of 1711",
+      "the incremental and the replay counters",
+      "the distinction between the ttft and the e2e",
+      "the drift of A against A'",
+      "the missing compaction",
+      "the limitations of the historical measurement"
+    ],
+    "the_historical_comparison_is_classified": "the comparisons whose prompt digest differs are workload-level comparisons, and they are not published as a speedup of the same prompt"
+  },
+  "P6_closure": {
+    "tests": "the affected deterministic tests only",
+    "push_or_merge": false
+  }
+}

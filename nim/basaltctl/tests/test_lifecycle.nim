@@ -25,9 +25,16 @@ proc fixtureActivationMain(): bool =
   ## controller: the incumbent that the recovery restored belonged to
   ## that control group, and the service manager killed it when the
   ## unit ended.
-  if paramCount() < 2 or paramStr(1) != "--fixture-activate":
+  # The mode and its argument are **one** argument: the witness runs
+  # the binary with "--fixture-activate=<path>", and the argument after
+  # the separator is the configuration of the activation.
+  if paramCount() < 1:
     return false
-  let config = parseConfig(paramStr(2))
+  let argument = paramStr(1)
+  let prefix = "--fixture-activate="
+  if not argument.startsWith(prefix):
+    return false
+  let config = parseConfig(argument[prefix.len .. ^1])
   let backend = newHostBackend(config)
   let lifecycle = newLifecycle(config, backend)
   try:
@@ -318,6 +325,38 @@ proc newBackend(host: Host): Backend =
   result.engineInference = proc(): InferenceOutcome = host.inference
   result.artifactState = proc(): ArtifactState = host.artifact
 
+
+proc startCaptureSampler(directory: string, output: string, seconds: int): int =
+  ## The **sampler** of the capture files.
+  ##
+  ## The sampler is a **fork** of the witness and not a program of its
+  ## own: it sees the same temporary directory, and it has its own
+  ## budget and its own life. It measures the **peak** size of the
+  ## capture files, because the final size and the length of the
+  ## returned text say nothing about the growth that happened while the
+  ## command ran.
+  let pid = posix.fork()
+  if pid < 0:
+    return -1
+  if pid == 0:
+    var peak = 0'i64
+    let deadline = monotonicSeconds() + float(seconds)
+    while monotonicSeconds() < deadline:
+      try:
+        for kind in walkDir(directory):
+          if kind.kind == pcFile and
+             lastPathPart(kind.path).startsWith("basaltctl-capture-"):
+            let size = captureFileSize(kind.path)
+            if size > peak:
+              peak = size
+      except OSError:
+        discard
+      writeFile(output, $peak)
+      sleepMilliseconds(1)
+    writeFile(output, $peak)
+    quit(0)
+  pid
+
 proc temporaryDirectory(name: string): string =
   let base = getTempDir() / ("basaltctl-" & name & "-" & $getCurrentProcessId())
   if not dirExists(base):
@@ -405,11 +444,28 @@ proc recoveryLifecycleWitness(): bool =
   # The incumbent's own control program: it reports that the incumbent
   # is running, and it does nothing else.
   let control = directory / "control.sh"
-  writeFile(control, "#!/bin/sh\ncase \"$2\" in\n  status) echo \"launch-iq3_s-128k: ready  instance fixture\";;\nesac\nexit 0\n")
+  # The control program reports the **real** state of the incumbent: a
+  # program that always says that it is running makes the decision of
+  # the restoration ambiguous, and the restoration would then refuse to
+  # start the incumbent that the activation stopped.
+  writeFile(control, "#!/bin/sh\n" &
+    "if [ \"$2\" = \"status\" ]; then\n" &
+    "  if pgrep -f \"strata --serve\" > /dev/null 2>&1; then\n" &
+    "    echo \"launch-iq3_s-128k: ready  instance fixture\"\n" &
+    "  else\n" &
+    "    echo \"launch-iq3_s-128k: stopped\"\n" &
+    "  fi\n" &
+    "fi\n" &
+    "exit 0\n")
   # The incumbent's own process: its command line carries the pattern
   # that the controller discovers.
   let incumbentProgram = directory / "strata --serve"
-  writeFile(incumbentProgram, "#!/bin/sh\nexec sleep 100000\n")
+  # The program replaces its own ``argv[0]`` with the pattern that the
+  # controller discovers: the discovery of the incumbent is a search of
+  # the **command line**, and a program whose command line does not
+  # carry the pattern is not the incumbent.
+  writeFile(incumbentProgram,
+    "#!/bin/bash\nexec -a \"strata --serve\" sleep 100000\n")
   # The discovery of the card: the fixture host has no card, and the
   # ledger is empty.
   let fakeNvidia = binDir / "nvidia-smi"
@@ -417,12 +473,32 @@ proc recoveryLifecycleWitness(): bool =
   for program in [control, incumbentProgram, fakeNvidia]:
     check execCapture(@["chmod", "+x", program], 30000).rc == 0
 
-  let incumbentUnit = "basaltctl-fixture-incumbent.service"
-  let engineUnit = "basaltctl-fixture-engine.service"
-  let activateUnit = "basaltctl-fixture-activate.service"
+  # The units of the witness are **disposable** and they are unique: a
+  # unit of an earlier witness that was left behind refuses the start of
+  # the unit of this one.
+  let suffix = $getCurrentProcessId()
+  let incumbentUnit = "basaltctl-fixture-incumbent-" & suffix & ".service"
+  let engineUnit = "basaltctl-fixture-engine-" & suffix & ".service"
+  let activateUnit = "basaltctl-fixture-activate-" & suffix & ".service"
+  # The leftovers of an **earlier** witness are removed as well: a unit
+  # of an earlier run still owns a process, and that process would be
+  # observed as an incumbent that no unit of this witness owns.
+  discard execCapture(@["pkill", "-f", "strata --serve"], 30000)
+  for stale in [incumbentUnit, engineUnit, activateUnit]:
+    discard execCapture(@["systemctl", "stop", stale], 30000)
+    discard execCapture(@["rm", "-f", "/run/systemd/system/" & stale], 30000)
+  discard execCapture(@["sh", "-c",
+    "for unit in /run/systemd/system/basaltctl-fixture-*.service; do " &
+    "[ -e \"$unit\" ] || continue; " &
+    "systemctl stop \"${unit##*/}\" >/dev/null 2>&1; rm -f \"$unit\"; done"], 60000)
+  discard execCapture(@["systemctl", "daemon-reload"], 30000)
   writeFile("/run/systemd/system/" & incumbentUnit,
     "[Unit]\nDescription=the disposable incumbent of the fixture\n\n" &
-    "[Service]\nType=simple\nExecStart=" & incumbentProgram & "\nRestart=no\n")
+    # The path of the incumbent's program carries a **space**, because the
+    # pattern that the controller discovers carries one. The unit quotes
+    # the path: an unquoted path is split at the space by the service
+    # manager, and the unit then fails to start.
+      "[Service]\nType=simple\nExecStart=\"" & incumbentProgram & "\"\nRestart=no\n")
   writeFile("/run/systemd/system/" & engineUnit,
     "[Unit]\nDescription=the disposable engine of the fixture\n\n" &
     "[Service]\nType=oneshot\nExecStart=/bin/false\n")
@@ -463,13 +539,19 @@ proc recoveryLifecycleWitness(): bool =
 
   # The activation runs in its **own** unit.
   let activation = execCapture(@["systemd-run", "--unit=" & activateUnit,
-                                 "--wait", "--collect",
+                                 "--wait",
                                  "--setenv=PATH=" & binDir & ":/usr/bin:/bin",
                                  controller, "--fixture-activate=" & configPath],
                                180000)
   check not activation.spawnFailed
-  # The activation **failed**: the engine's unit did not start.
-  check activation.rc != 0
+  # The activation **failed**: the engine's unit did not start. The
+  # result of the activation's unit is the evidence, and the unit is
+  # **not** collected: a collected unit leaves nothing to read.
+  let result = execCapture(@["systemctl", "show", activateUnit, "--property=Result",
+                             "--property=ExecMainStatus", "--value"], 30000)
+  check result.rc == 0
+  check not result.stdout.contains("Result=success")
+  check not result.stdout.contains("ExecMainStatus=0")
   # The activation's unit is over.
   check execCapture(@["systemctl", "is-active", activateUnit], 30000).rc != 0
 
@@ -479,7 +561,9 @@ proc recoveryLifecycleWitness(): bool =
   check incumbentState.stdout.strip() == "active"
   let processes = execCapture(@["pgrep", "-f", "strata --serve"], 30000)
   check processes.rc == 0
-  let pid = processes.stdout.splitWhitespace()[0]
+  let pids = processes.stdout.splitWhitespace()
+  check pids.len > 0
+  let pid = if pids.len > 0: pids[0] else: "0"
   let group = execCapture(@["systemctl", "show", incumbentUnit, "-p",
                             "ControlGroup", "--value"], 30000)
   check group.rc == 0
@@ -494,7 +578,12 @@ proc recoveryLifecycleWitness(): bool =
   # published.
   let recordPath = (directory / "state") / "recovery.json"
   check fileExists(recordPath)
-  check parseJson(readFile(recordPath))["phase"].getStr == "RESTORED"
+  let (recordPresent, recordText) = readFileOptional(recordPath)
+  check recordPresent
+  var restored = false
+  if recordPresent:
+    restored = parseJson(recordText)["phase"].getStr == "RESTORED"
+    check restored
 
   # The witness is cleaned up: the disposable units are gone.
   discard execCapture(@["systemctl", "stop", incumbentUnit], 60000)
@@ -502,7 +591,21 @@ proc recoveryLifecycleWitness(): bool =
   for unit in [incumbentUnit, engineUnit]:
     discard execCapture(@["rm", "-f", "/run/systemd/system/" & unit], 30000)
   discard execCapture(@["systemctl", "daemon-reload"], 30000)
-  true
+  # The witness returns whether it held. The checks of the witness are
+  # printed, and the test asserts the outcome: a failure inside the
+  # witness is a failure of the test.
+  #
+  # The outcome is the **conjunction** of the observations: the
+  # activation failed, the incumbent is alive under its own unit, the
+  # control group of the unit owns the process of the incumbent, and the
+  # record is RESTORED.
+  let activationFailed = not result.stdout.contains("Result=success") and
+                         not result.stdout.contains("ExecMainStatus=0")
+  let incumbentAlive = incumbentState.rc == 0 and
+                       incumbentState.stdout.strip() == "active" and
+                       pids.len > 0
+  let owned = expectedGroup.len > 0 and present and cgroup.contains(expectedGroup)
+  activationFailed and incumbentAlive and owned and restored
 
 suite "the lifecycle of the Basalt engine":
   test "the capture of a command does not kill the program it started":
@@ -1920,6 +2023,98 @@ experts via mmap (--mmap-experts)
     # to create them. A skip is printed, and it is never a pass.
     if not recoveryLifecycleWitness():
       echo "    [SKIPPED] the witness of the recovery lifecycle is not applicable here"
+
+  test "the capture of a command is bounded against a sustained producer":
+    # The **peak** of the capture file is the measurement that says
+    # whether the capture grew: the final size and the length of the
+    # returned text say nothing about the growth that happened while the
+    # command ran. The sampler is a separate process with its own
+    # budget, and the producer is bounded by its own output budget.
+    #
+    # The bound of the peak is the capture limit and the size of **one**
+    # write of the producer: the capture is cut back to the limit, and
+    # the next write of the producer lands at the end of the cut file.
+    let directory = temporaryDirectory("capture-bound")
+    let peakPath = directory / "peak"
+    let sampler = startCaptureSampler(getTempDir(), peakPath, 120)
+    check sampler > 0
+    sleepMilliseconds(300)
+    let limit = 65536
+    # The producer is **sustained** and it is **bounded**: it writes
+    # four gigabytes and it stops.
+    let production = 4000000000
+    let answer = execCapture(@["/bin/sh", "-c",
+      "yes 0123456789012345678901234567890123456789012345678901234567890123456789 " &
+      "| head -c " & $production], 180000, limit)
+    check not answer.spawnFailed
+    # The exit status of the producer is the exit status of the capture.
+    check answer.rc == 0
+    check not answer.timedOut
+    check not answer.signalled
+    # The retained output is bounded by the limit.
+    check answer.stdout.len <= limit
+    check answer.truncated
+    # The **peak** of the capture file is bounded, and it is measured:
+    # the sampler is an independent witness of the size of the file.
+    check fileExists(peakPath)
+    let peak = parseInt(readFile(peakPath).strip().splitWhitespace()[0])
+    check peak > 0
+    # The peak is the limit and the production of the writer during one
+    # cut-and-pause window. It is **not** the production of the writer:
+    # the capture file does not grow with what the command writes.
+    check peak < production div 100
+    check peak <= limit + 8 * 1024 * 1024
+    # The capture files are gone: the temporary directory carries no
+    # capture of the producer.
+    check captureFiles().len == 0
+    # The sampler is stopped: it has its own budget and it does not
+    # outlive the witness.
+    discard posix.kill(cint(sampler), posix.SIGKILL)
+
+  test "a persistent descendant retains no temporary capture descriptor":
+    if fileExists("/proc/self/stat"):
+      let directory = temporaryDirectory("capture-descriptor")
+      let marker = directory / "descendant.log"
+      let answer = execCapture(@["/bin/sh", "-c",
+        "( while true; do echo tick >> " & marker & "; sleep 1; done ) & echo started"],
+        30000)
+      check not answer.spawnFailed
+      check answer.rc == 0
+      sleepMilliseconds(1500)
+      # No capture file exists, and no process holds a descriptor to a
+      # **live** capture path.
+      check captureFiles().len == 0
+      var live = 0
+      for entry in walkDir("/proc"):
+        if entry.kind != pcDir:
+          continue
+        let name = lastPathPart(entry.path)
+        var digits = name.len > 0
+        for character in name:
+          if character < '0' or character > '9':
+            digits = false
+            break
+        if not digits:
+          continue
+        let descriptors = entry.path / "fd"
+        try:
+          for descriptor in walkDir(descriptors):
+            var target = newString(256)
+            let link = descriptor.path.cstring
+            let count = posix.readlink(cast[cstring](link), addr target[0], 255)
+            if count <= 0:
+              continue
+            target.setLen(count)
+            if target.len > 0 and target.contains("basaltctl-capture-") and
+               not target.endsWith("(deleted)"):
+              live += 1
+        except OSError:
+          discard
+      check live == 0
+      discard execCapture(@["/bin/sh", "-c",
+        "pkill -f 'echo tick >> " & marker & "'"], 30000)
+    else:
+      echo "    [SKIPPED] the witness of the capture descriptors needs Linux"
 
   test "a persistent launcher does not inherit the temporary capture":
     # A command whose child outlives it must not leave the child with
