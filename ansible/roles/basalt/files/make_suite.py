@@ -105,12 +105,24 @@ def fit_to_target(tokenizer, tokenizer_dir, head: str, tail: str, target_tokens:
 
 
 def make_case(name, category, head, tail, target_tokens, max_tokens, tokenizer,
-              tokenizer_dir, seed=1, mode=COLD_PREFILL, **extra):
-    """One frozen case: the messages, the exact rendered token count, the hash."""
+              tokenizer_dir, seed=1, mode=COLD_PREFILL, min_rendered_tokens=None,
+              **extra):
+    """One frozen case: the messages, the exact rendered token count, the hash.
+
+    The ``min_rendered_tokens`` is the **minimum** size of the rendered
+    request. A cell whose target is smaller than one cache block would
+    otherwise be a prompt that the engine's block cache always matches,
+    and it would never be a cold prefill measurement. The minimum is
+    enforced by the **same** code path that fits the prompt to its
+    target, and the rendered size is measured, not estimated.
+    """
     if target_tokens is None:
         text = head + tail
     else:
-        words, _ = fit_to_target(tokenizer, tokenizer_dir, head, tail, target_tokens, seed)
+        effective = target_tokens
+        if min_rendered_tokens is not None:
+            effective = max(target_tokens, min_rendered_tokens)
+        words, _ = fit_to_target(tokenizer, tokenizer_dir, head, tail, effective, seed)
         text = head + words + tail
     messages = [{"role": "user", "content": text}]
 
@@ -123,6 +135,7 @@ def make_case(name, category, head, tail, target_tokens, max_tokens, tokenizer,
         "messages": messages,
         "prompt_target_tokens": target_tokens,
         "prompt_actual_tokens": actual,
+        "prompt_min_rendered_tokens": min_rendered_tokens,
         "max_tokens": max_tokens,
         "prompt_sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
         "thinking": False,
@@ -145,8 +158,28 @@ PROMPT_TAIL = (
     "Answer with the sentence only."
 )
 
+# The **minimum** rendered size of a cold prefill cell. It is above the
+# engine's cache block: a prompt that is shorter than one block is
+# matched by the block cache whenever the block is present, and it can
+# therefore never be a cold prefill measurement.
+MIN_RENDERED_COLD_TOKENS = 1536
+
 # The performance matrix. The targets are *rendered* prompt tokens,
 # including the chat template's overhead.
+#
+# The **smallest** cell is 512 tokens, and the engine's cache block is
+# about a thousand tokens: a 512 token prompt is therefore **shorter
+# than one block**, and the engine's block cache matches it whenever
+# the block is present. The live engine served it with ``cached=678``
+# and ``engine_prefill_n=7``: a prompt that is shorter than one block
+# cannot be a cold prefill measurement at all.
+#
+# The smallest cell therefore carries a prompt that is **larger than
+# one block**: the target stays 512 -- it is the label of the cell and
+# the smallest context the ACT asks for -- and the **minimum rendered
+# size** is stated separately. The rendered size of the smallest cell is
+# then above the block size, and the cell is a real cold prefill
+# measurement.
 PERF_MATRIX = [
     ("PP512", 512, 256),
     ("PP4K", 4096, 256),
@@ -226,6 +259,57 @@ SUSTAINED_AGENTIC = (
     "your plan and the calls you would make."
 )
 
+# The **addition** of the incremental cells. It is realistic: it carries
+# the output of a tool and the source of a function, and not merely
+# repetitive filler. The ACT requires that the incremental workload
+# resemble a ClineMM-like conversation rather than a repeated word.
+INCREMENTAL_HEAD = (
+    "\n\nHere is the output of the tool calls you asked for.\n\n"
+    "```\n"
+    "$ pytest -q tests/test_store.py\n"
+    "tests/test_store.py::test_put_and_get FAILED\n"
+    "tests/test_store.py::test_delete FAILED\n"
+    "tests/test_store.py::test_recovery_after_crash PASSED\n"
+    "3 failed, 12 passed, 1 warning in 4.21s\n"
+    "```\n\n"
+    "And here is the function that the failures point at:\n\n"
+    "```python\n"
+    "class Store:\n"
+    "    def __init__(self, path: str) -> None:\n"
+    "        self.path = path\n"
+    "        self.log = WriteAheadLog(path)\n\n"
+    "    def put(self, key: str, value: bytes) -> None:\n"
+    "        self.log.append(Record(key=key, value=value))\n"
+    "        self.log.flush()\n\n"
+    "    def get(self, key: str) -> bytes | None:\n"
+    "        return self.log.latest(key).value\n\n"
+    "    def delete(self, key: str) -> None:\n"
+    "        self.log.append(Tombstone(key=key))\n"
+    "```\n\n"
+)
+
+INCREMENTAL_TAIL = (
+    "\n\nQuestion: given the output above, what is the most likely cause of the "
+    "two failures, and what one-line change would fix them? Answer in one short "
+    "paragraph."
+)
+
+# The **small** addition. The realistic addition above carries the tool
+# output and the source of the function, and it is 259 tokens on its
+# own. The smallest addition that the ACT asks for is approximately 50
+# tokens, and it therefore carries a **short** tool output instead: the
+# point of the cell is the *size* of the addition, not its richness.
+INCREMENTAL_SMALL_HEAD = (
+    "\n\n```\n"
+    "$ pytest -q tests/test_store.py\n"
+    "2 failed, 12 passed in 4.21s\n"
+    "```\n\n"
+)
+
+INCREMENTAL_SMALL_TAIL = (
+    "\n\nQuestion: what one-line change would fix the failure?"
+)
+
 
 def build(tokenizer, tokenizer_dir: str) -> dict:
     cases = []
@@ -241,6 +325,12 @@ def build(tokenizer, tokenizer_dir: str) -> dict:
                 name, "performance", PROMPT_HEAD, PROMPT_TAIL, target, max_tokens,
                 tokenizer, tokenizer_dir, seed=1000 + index * 7919,
                 mode=COLD_PREFILL,
+                # Every cold prefill cell is rendered **larger than one
+                # cache block**, so that the cell is a real cold prefill
+                # measurement. The smallest cell carries the smallest
+                # context that the ACT asks for and a rendered prompt
+                # above the block size.
+                min_rendered_tokens=MIN_RENDERED_COLD_TOKENS,
             )
         )
 
@@ -297,6 +387,28 @@ def build(tokenizer, tokenizer_dir: str) -> dict:
         )
     )
 
+    # The **exact prefix replay** at the three context targets that the
+    # ACT requires: 16384, 65536 and 98304. The 16K cell above is the
+    # historical one of CORR01, and it is **not** regenerated: the two
+    # cells that follow it are new, and they carry a distinct seed so
+    # that no two replay cells share a prefix.
+    #
+    # The replay cell is a **pair**: the priming request establishes the
+    # prefix, and the measured request replays it exactly. The two are
+    # separate requests, and the measured one is the one that carries the
+    # timing.
+    for name, target, seed in (
+        ("REPLAY_64K", 65536, 515001),
+        ("REPLAY_96K", 98304, 626003),
+    ):
+        cases.append(
+            make_case(
+                name, "prefix_reuse",
+                PROMPT_HEAD, PROMPT_TAIL, target, 256, tokenizer, tokenizer_dir,
+                seed=seed, mode=WARM_EXACT_REUSE,
+            )
+        )
+
     # --- the incremental conversation ----------------------------------
     # The workload the predecessor's contaminated benchmark really
     # measured: the conversation grows by one turn, and the engine is
@@ -311,6 +423,49 @@ def build(tokenizer, tokenizer_dir: str) -> dict:
     ]
     cases.append(incremental)
 
+    # The **incremental prefill** at the four additions that the ACT
+    # requires: approximately 50, 512, 4096 and 16384 tokens.
+    #
+    # The addition is **realistic**: it carries tool output and code, and
+    # not merely repetitive filler. The established context is the
+    # 16K document of the historical cell, and the addition is appended
+    # to it.
+    #
+    # The addition is measured with the model's own tokenizer, so that
+    # the **newly processed** token count is the count of the addition
+    # and not an estimate of it.
+    for name, addition_tokens, seed in (
+        ("INCR_50", 50, 880001),
+        ("INCR_512", 512, 880003),
+        ("INCR_4K", 4096, 880005),
+        ("INCR_16K", 16384, 880007),
+    ):
+        # The smallest addition carries a **short** tool output: the point
+        # of that cell is the size of the addition, and the realistic
+        # addition is 259 tokens on its own.
+        if addition_tokens < 256:
+            head, tail = INCREMENTAL_SMALL_HEAD, INCREMENTAL_SMALL_TAIL
+        else:
+            head, tail = INCREMENTAL_HEAD, INCREMENTAL_TAIL
+        addition_words, addition_actual = fit_to_target(
+            tokenizer, tokenizer_dir, head, tail,
+            addition_tokens, seed)
+        cell = make_case(
+            name, "incremental",
+            PROMPT_HEAD, PROMPT_TAIL, 16384, 256, tokenizer, tokenizer_dir,
+            seed=seed, mode=INCREMENTAL_PREFILL,
+        )
+        cell["incremental_turns"] = [
+            {"role": "user", "content": head + addition_words + tail},
+        ]
+        # The **rendered** count of the addition, measured with the
+        # model's own tokenizer. It is the count of the addition alone,
+        # and it is what the engine has to process that it did not
+        # process before.
+        cell["addition_target_tokens"] = addition_tokens
+        cell["addition_actual_tokens"] = addition_actual
+        cases.append(cell)
+
     return {"cases": cases}
 
 
@@ -323,7 +478,7 @@ def main() -> int:
 
     tokenizer = promptlib.load_tokenizer(args.tokenizer_dir, args.gguf)
     suite = build(tokenizer, args.tokenizer_dir)
-    suite["suite_version"] = "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01/suite-v2"
+    suite["suite_version"] = "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01/suite-v3"
     suite["generated_at"] = "frozen before the first measured run"
     suite["tokenizer_dir"] = args.tokenizer_dir
     suite["notes"] = (

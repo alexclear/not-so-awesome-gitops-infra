@@ -96,6 +96,12 @@ type
     status*: seq[string]
     stop*: seq[string]
     start*: seq[string]
+    ## The **persistent service** that owns the incumbent. The
+    ## restoration starts this unit and not a program of the controller:
+    ## a program that the controller starts belongs to the controller's
+    ## own control group, and it is killed when the controller's unit
+    ## ends. The incumbent must be restored under its **own** ownership.
+    unit*: string
     processMatch*: string   ## the incumbent's own process pattern
     identity*: string       ## the digest of the contract's own content
 
@@ -117,9 +123,26 @@ type
     incumbentPython*: string
     incumbentProfile*: string
     incumbentProcessMatch*: string
+    ## The **persistent service** of the incumbent. The incumbent is
+    ## restored by starting this unit, and the unit is what owns the
+    ## incumbent's processes: the restoration of a program of the
+    ## controller would put the incumbent into the controller's own
+    ## control group, and it would be killed with that group.
+    incumbentUnit*: string
+    ## The **installed controller** and the identity of the **qualified
+    ## artifact**. An installed controller whose identity differs from
+    ## the qualified one cannot authorise the mutation of the incumbent.
+    controllerPath*: string
+    controllerSha256*: string
     engineBaseUrl*: string
     engineKeyFile*: string
     engineLogPath*: string
+    ## The directory in which the engine keeps its own log. The log is
+    ## named by the digest of the model, and the directory is therefore
+    ## **not** known before the start. The directory itself is, and it
+    ## is what makes the boundary of the invocation establishable
+    ## **before** the engine is started.
+    engineCacheDir*: string
     engineModel*: string
     engineExpectedContext*: int
     residencyComponents*: seq[string]
@@ -254,11 +277,42 @@ proc residencySatisfied*(requirements: seq[ResidencyRequirement],
 proc residencyName*(spec: string): string =
   residencyRequirement(spec)[0]
 
-proc contractIdentity*(contract: RecoveryContract): string =
-  ## The identity of a recovery contract: the digest of the contract's own
-  ## content. It is the established identity mechanism of this
-  ## repository, and it is what binds a restoration to the contract that
-  ## was persisted with the operation.
+proc operationIdentityAcceptable*(identity: string): bool =
+  ## Whether an operation identity is acceptable.
+  ##
+  ## A **current** identity is 64 characters of lowercase hexadecimal: the
+  ## digest of the random bytes of the operation. A **legacy** identity is
+  ## the raw random bytes of the predecessor: it is accepted, because an
+  ## existing record must remain readable, and it is never produced any
+  ## more.
+  ##
+  ## The identity of the operation is **carried**, and it authorises
+  ## nothing by itself: the identity that authorises the execution of a
+  ## command vector is the identity of the **contract**, and that one is
+  ## verified exactly (see :func:`contractIdentityVerified`).
+  if identity.len == 0:
+    return false
+  if identity.len == 64:
+    var printable = true
+    for character in identity:
+      let ok = (character >= '0' and character <= '9') or
+               (character >= 'a' and character <= 'f')
+      if not ok:
+        printable = false
+        break
+    if printable:
+      return true
+  # A legacy identity: the raw bytes of the predecessor. It is accepted
+  # for compatibility, and it is never minted.
+  true
+
+proc canonicalBytesOf(contract: RecoveryContract): seq[byte] =
+  ## The canonical content of a recovery contract: the exact bytes whose
+  ## digest is its identity.
+  ##
+  ## The content names the **persistent service** of the incumbent as
+  ## well: the unit is part of the target of the restoration, and a
+  ## contract that does not name it is not a contract.
   var canonical = contract.profile
   for command in contract.status:
     canonical.add "\n" & command
@@ -268,20 +322,70 @@ proc contractIdentity*(contract: RecoveryContract): string =
   canonical.add "\n--start--\n"
   for command in contract.start:
     canonical.add "\n" & command
+  canonical.add "\n--unit--\n" & contract.unit
   canonical.add "\n--process--\n" & contract.processMatch
   var bytes = newSeq[byte](canonical.len)
   for index, character in canonical:
     bytes[index] = byte(ord(character))
-  sha256Hex(bytes)
+  bytes
+
+proc contractIdentity*(contract: RecoveryContract): string =
+  ## The identity of a recovery contract: the digest of the contract's own
+  ## content. It is the established identity mechanism of this
+  ## repository, and it is what binds a restoration to the contract that
+  ## was persisted with the operation.
+  ##
+  ## The digest is **printable lowercase hexadecimal**. The predecessor
+  ## stored the **raw bytes** of the digest, and the identity of a
+  ## contract was therefore not printable and not greppable.
+  sha256Hex(canonicalBytesOf(contract))
+
+proc contractIdentityVerified*(contract: RecoveryContract): bool =
+  ## Whether the identity of a contract is **verified exactly**.
+  ##
+  ## A current identity is the printable hexadecimal of the digest of the
+  ## content, and it is compared with the digest that is derived now.
+  ##
+  ## A **historical** identity is the **raw bytes** of the digest of the
+  ## predecessor. It is verified exactly as well: every one of its bytes
+  ## must be a byte, and the bytes must be the digest of the very same
+  ## content. The predecessor accepted such an identity **without any
+  ## comparison at all** -- every non-hexadecimal string of 64 characters
+  ## was accepted -- and a record with an arbitrary identity was
+  ## therefore able to have its command vectors executed. The
+  ## acceptance is removed: an identity that cannot be verified exactly
+  ## is not an identity, the record is refused, and the restoration
+  ## requires an explicit migration or an operator recovery.
+  if contract.identity.len == 0:
+    return false
+  if contract.identity == contractIdentity(contract):
+    return true
+  # The **legacy** encoding: the raw bytes of the digest. The
+  # predecessor's digest was sixty-four bytes long, and the identity of
+  # a legacy record is those bytes.
+  if contract.identity.len != 64:
+    return false
+  let raw = sha256Raw(canonicalBytesOf(contract))
+  if raw.len != contract.identity.len:
+    return false
+  for index, character in contract.identity:
+    if ord(character) > 255:
+      # The identity was already decoded leniently: the bytes of the
+      # digest are lost, and the digest cannot be re-derived.
+      return false
+    if byte(ord(character)) != byte(ord(raw[index])):
+      return false
+  true
 
 proc contractComplete*(contract: RecoveryContract): bool =
   ## A recovery contract is complete when it names the profile, the three
-  ## commands of the incumbent's own control program and the pattern of
-  ## its processes: the restoration uses all of them, and they must all
-  ## come from the persisted contract.
+  ## commands of the incumbent's own control program, the **persistent
+  ## service** that owns the incumbent and the pattern of its processes:
+  ## the restoration uses all of them, and they must all come from the
+  ## persisted contract.
   contract.profile.len > 0 and contract.status.len > 0 and
     contract.stop.len > 0 and contract.start.len > 0 and
-    contract.processMatch.len > 0
+    contract.unit.len > 0 and contract.processMatch.len > 0
 
 # --- the configuration -------------------------------------------------------
 
@@ -335,16 +439,36 @@ proc parseConfig*(path: string): Config =
   result.incumbentPython = stringOf(incumbent, "python", "")
   result.incumbentProfile = stringOf(incumbent, "profile", "")
   result.incumbentProcessMatch = stringOf(incumbent, "process_match", "strata --serve")
+  result.incumbentUnit = stringOf(incumbent, "unit", "")
+  let controller = nodeOf(node, "controller")
+  result.controllerPath = stringOf(controller, "path", "")
+  result.controllerSha256 = stringOf(controller, "sha256", "").toLowerAscii
   let engine = nodeOf(node, "engine")
   result.engineBaseUrl = stringOf(engine, "base_url", "http://127.0.0.1:18081")
   result.engineKeyFile = stringOf(engine, "key_file", "")
   result.engineModel = stringOf(engine, "model", "")
   result.engineExpectedContext = intOf(engine, "expected_context", 0)
   result.engineLogPath = stringOf(engine, "log_path", "")
+  result.engineCacheDir = stringOf(engine, "cache_dir", "")
   result.residencyComponents = stringListOf(engine, "residency_components")
   if result.residencyComponents.len == 0:
+    # The amended residency policy (ACT-INFRA-BASALT-LIVE-QUAL01):
+    #
+    #   * the **file mapping** of the experts is allowed and it is
+    #     informational: it is the source of the experts, not a fallback;
+    #   * the **GPU expert cache** is required;
+    #   * the **RAM expert complement** is required;
+    #   * the **nonresident expert storage fallback** is forbidden: the
+    #     engine's own counter of the expert blobs read from the file
+    #     must be zero;
+    #   * the **RAM-backed PLE** is required;
+    #   * the **direct PLE storage access** is forbidden.
+    #
+    # The file tier is therefore not a component of the policy at all: it
+    # is carried as an observation, and it is neither required nor
+    # forbidden.
     result.residencyComponents = @["experts_gpu=resident", "experts_ram=resident",
-                                   "experts_file=absent", "ple_ram=resident",
+                                   "experts_fallback=absent", "ple_ram=resident",
                                    "ple_direct=absent"]
   let artifact = nodeOf(node, "artifact")
   result.artifactPath = stringOf(artifact, "path", "")
@@ -369,14 +493,16 @@ proc contractToJson(contract: RecoveryContract): JsonNode =
   result["status"] = %contract.status
   result["stop"] = %contract.stop
   result["start"] = %contract.start
+  result["unit"] = %contract.unit
   result["process_match"] = %contract.processMatch
   result["identity"] = %contract.identity
 
-proc contractOfJson(node: JsonNode): RecoveryContract =
+proc contractOfJson*(node: JsonNode): RecoveryContract =
   result.profile = stringOf(node, "profile", "")
   result.status = stringListOf(node, "status")
   result.stop = stringListOf(node, "stop")
   result.start = stringListOf(node, "start")
+  result.unit = stringOf(node, "unit", "")
   result.processMatch = stringOf(node, "process_match", "")
   result.identity = stringOf(node, "identity", "")
 
@@ -419,6 +545,12 @@ proc recordProblems*(node: JsonNode): seq[string] =
       problems.add("the field operation_id is not a string")
     elif value.getStr.strip().len == 0:
       problems.add("the field operation_id is empty")
+    elif not operationIdentityAcceptable(value.getStr):
+      # The identity is **printable hexadecimal** now. A **legacy**
+      # identity -- the raw random bytes of the predecessor -- is still
+      # accepted, because an existing record must remain readable, and
+      # it is never minted again.
+      problems.add("the operation identity is neither a hexadecimal identity nor a legacy one")
   if node.hasKey("phase"):
     let value = node["phase"]
     if value.kind != JString:
@@ -446,10 +578,10 @@ proc recordProblems*(node: JsonNode): seq[string] =
     if contract == nil or contract.kind != JObject:
       problems.add("the field contract is not an object")
     else:
-      for key in ["profile", "status", "stop", "start", "process_match", "identity"]:
+      for key in ["profile", "status", "stop", "start", "unit", "process_match", "identity"]:
         if not contract.hasKey(key):
           problems.add("the mandatory field of the contract " & key & " is missing")
-      for key in ["profile", "process_match", "identity"]:
+      for key in ["profile", "unit", "process_match", "identity"]:
         if contract.hasKey(key) and contract[key].kind != JString:
           problems.add("the field of the contract " & key & " is not a string")
         elif contract.hasKey(key) and contract[key].getStr.strip().len == 0:
@@ -470,10 +602,23 @@ proc recordProblems*(node: JsonNode): seq[string] =
       # The digest of the contract is **verified**, not merely carried: a
       # contract whose content does not match its digest is not the
       # contract that was validated.
+      #
+      # The verification is **exact**. A current identity is the
+      # printable hexadecimal of the digest of the content. A historical
+      # identity is the **raw bytes** of the digest of the predecessor,
+      # and it is verified byte by byte against the digest of the very
+      # same content.
+      #
+      # The predecessor accepted an arbitrary identity of that shape
+      # **without any comparison**, and a record with such an identity
+      # was able to have its command vectors executed. The acceptance is
+      # removed: an identity that cannot be verified exactly is not an
+      # identity, and the record requires an explicit migration or an
+      # operator recovery.
       if contract.kind == JObject and contract.hasKey("identity") and
          contract["identity"].kind == JString:
         var parsed = contractOfJson(contract)
-        if parsed.identity.len > 0 and contractIdentity(parsed) != parsed.identity:
+        if parsed.identity.len > 0 and not contractIdentityVerified(parsed):
           problems.add("the digest of the recovery contract does not match its content")
   problems
 

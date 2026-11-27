@@ -242,6 +242,53 @@ class TestMarkerPlacement(unittest.TestCase):
         self.assertTrue(marked[0]["content"].startswith("hello world"))
 
 
+class TestMarkerPlacement(unittest.TestCase):
+    """The marker, and the distinct material that goes with it."""
+
+    def test_the_marker_is_at_the_beginning(self):
+        messages = [{"role": "user", "content": "the body"}]
+        marked = harness.promptlib.apply_marker(messages, "CASE-r-0-NONCE")
+        self.assertTrue(marked[0]["content"].startswith("[request marker: CASE-r-0-NONCE]"))
+        self.assertTrue(marked[0]["content"].endswith("the body"))
+
+    def test_the_legacy_marker_is_at_the_end(self):
+        messages = [{"role": "user", "content": "the body"}]
+        marked = harness.promptlib.apply_marker_legacy(messages, "CASE-r-0-NONCE")
+        self.assertTrue(marked[0]["content"].startswith("the body"))
+        self.assertTrue(marked[0]["content"].endswith("[request marker: CASE-r-0-NONCE]"))
+
+    def test_the_distinct_material_breaks_the_shared_runs(self):
+        """The defect that the live engine exposed.
+
+        The marker at the beginning leaves the rest of the prompt
+        byte-identical, and the engine's block cache reuses that
+        material wherever it finds it. The distinct material is
+        distributed through the whole prompt, and no run of tokens
+        between two bands is longer than one cache block.
+        """
+        body = " ".join("word%04d" % index for index in range(4000))
+        first = harness.promptlib.apply_marker(
+            [{"role": "user", "content": body}], "CASE-r-0-NONCE")
+        second = harness.promptlib.apply_marker(
+            [{"role": "user", "content": body}], "CASE-r-1-NONCE")
+        a = harness.promptlib.apply_distinct_material(
+            first[0]["content"], "CASE-r-0-NONCE", 6)
+        b = harness.promptlib.apply_distinct_material(
+            second[0]["content"], "CASE-r-1-NONCE", 6)
+        self.assertNotEqual(a, b)
+        # The material is **deterministic**: the same marker gives the
+        # same prompt on every host and for every engine.
+        self.assertEqual(
+            a,
+            harness.promptlib.apply_distinct_material(
+                first[0]["content"], "CASE-r-0-NONCE", 6))
+        # The bands are distributed: the material is present in the
+        # middle of the prompt and not only at its beginning.
+        self.assertGreater(a.count("[material "), 4)
+        # And the prompt grows only by the material itself.
+        self.assertLess(len(a) - len(first[0]["content"]), 2000)
+
+
 class TestColdContract(unittest.TestCase):
     """A cold cell with a reused prefix must be rejected."""
 
@@ -268,6 +315,10 @@ class TestColdContract(unittest.TestCase):
             "case": "PP32K",
             "prompt_rendered_tokens": 32780,
             "common_prefix_tokens_max": 70,
+            # The shared run is the chat template's own fixed prefix: it
+            # is shorter than one cache block, and it cannot be reused
+            # as a cached block.
+            "longest_shared_run_tokens_max": 40,
             "runs": [{
                 "status": harness.OK,
                 "prompt_tokens": 32780,
@@ -284,6 +335,7 @@ class TestColdContract(unittest.TestCase):
             "case": "PP32K",
             "prompt_rendered_tokens": 32780,
             "common_prefix_tokens_max": 70,
+            "longest_shared_run_tokens_max": 70,
             "runs": [{
                 "status": harness.OK,
                 "prompt_tokens": 32780,
@@ -294,6 +346,158 @@ class TestColdContract(unittest.TestCase):
         }
         report = harness.validate_cold_cell(cell)
         self.assertFalse(report["accepted"])
+
+    def test_a_cell_that_shared_its_material_is_rejected(self):
+        """The defect that the live engine exposed.
+
+        The CORR01 contract checked the **common prefix** of the
+        repetitions. The engine's block cache is not only
+        prefix-sensitive: it matches the **material** of the prompt
+        wherever it finds it. A repetition whose first tokens differ
+        and whose remaining tokens are byte-identical therefore passed
+        the prefix check -- 13 shared tokens of a 512 token prompt --
+        while the engine had read only 7 tokens of the prompt and had
+        served 98.7 % of it from its cache.
+
+        The cell is rejected when the repetitions share a run of tokens
+        that is longer than one cache block, even when the prefix is
+        short and even when the engine's own counters say that it read
+        the whole prompt.
+        """
+        cell = {
+            "case": "PP512",
+            "prompt_rendered_tokens": 512,
+            # The prefix is short: the marker is at the beginning.
+            "common_prefix_tokens_max": 13,
+            # The **material** is shared: the tail of the prompt is
+            # byte-identical and it is longer than one cache block.
+            "longest_shared_run_tokens_max": 300,
+            "runs": [{
+                "status": harness.OK,
+                "prompt_tokens": 534,
+                "cached_tokens": 0,
+                "cache_counter_known": True,
+                "engine_prefill_n": 534,
+            }],
+        }
+        report = harness.validate_cold_cell(cell)
+        self.assertFalse(report["accepted"])
+        self.assertEqual(report["checks"]["shared_material_run"]["verdict"], "fail")
+        # The prefix check still passed: the two checks are independent.
+        self.assertEqual(report["checks"]["common_prefix"]["verdict"], "pass")
+
+
+    def test_a_prompt_shorter_than_one_block_cannot_be_cold(self):
+        """The structural limit that the live engine exposed.
+
+        A prompt that hashes into a single cache block is matched by the
+        engine's block cache whenever that block is present. The live
+        engine served a 685 token prompt with ``cached=678`` and
+        ``engine_prefill_n=7`` on every repetition.
+
+        The cell is reported as **structurally incapable** of a cold
+        prefill: it is neither a failure nor a success, and the reason
+        is disclosed.
+        """
+        cell = {
+            "case": "PP512",
+            "prompt_rendered_tokens": 512,
+            "common_prefix_tokens_max": 13,
+            "longest_shared_run_tokens_max": 16,
+            "runs": [{
+                "status": harness.OK,
+                "prompt_tokens": 685,
+                "cached_tokens": 678,
+                "cache_counter_known": True,
+                "engine_prefill_n": 7,
+            }],
+        }
+        report = harness.validate_cold_cell(cell)
+        self.assertFalse(report["accepted"])
+        structural = report["checks"]["structural_coldness"]
+        self.assertEqual(structural["verdict"], "incapable")
+        self.assertIn("shorter than one cache block", structural["reason"])
+
+    def test_a_prompt_longer_than_one_block_can_be_cold(self):
+        """The structural check is a property of the size, not a verdict."""
+        cell = {
+            "case": "PP4K",
+            "prompt_rendered_tokens": 4096,
+            "common_prefix_tokens_max": 13,
+            "longest_shared_run_tokens_max": 40,
+            "runs": [{
+                "status": harness.OK,
+                "prompt_tokens": 4273,
+                "cached_tokens": 0,
+                "cache_counter_known": True,
+                "engine_prefill_n": 4273,
+            }],
+        }
+        report = harness.validate_cold_cell(cell)
+        self.assertTrue(report["accepted"], report["reasons"])
+        self.assertEqual(report["checks"]["structural_coldness"]["verdict"], "possible")
+
+    def test_a_long_prompt_may_cycle_its_vocabulary(self):
+        """A long prompt repeats its vocabulary, and that is not contamination.
+
+        The frozen filler of the suite has a hundred words, and a
+        ninety-six-thousand token prompt cycles it about a thousand
+        times. The live engine read the whole of that prompt, and the
+        shared run of fourteen thousand tokens was the vocabulary
+        cycling and not a reused prefix.
+        """
+        cell = {
+            "case": "PP96K",
+            "prompt_rendered_tokens": 98304,
+            "common_prefix_tokens_max": 13,
+            "longest_shared_run_tokens_max": 14089,
+            "runs": [{
+                "status": harness.OK,
+                "prompt_tokens": 98491,
+                "cached_tokens": 0,
+                "cache_counter_known": True,
+                "engine_prefill_n": 98491,
+            }],
+        }
+        report = harness.validate_cold_cell(cell)
+        self.assertTrue(report["accepted"], report["reasons"])
+        self.assertEqual(report["checks"]["shared_material_run"]["verdict"], "pass")
+
+
+    def test_a_decode_cell_is_not_a_cold_prefill_measurement(self):
+        """The cold contract is about the prefill, not about the decode.
+
+        A sustained-decode cell has a short prompt by construction, and
+        the prompt is not what the cell measures. The predecessor applied
+        the contract to every cell of the mode ``COLD_PREFILL``, and a
+        decode cell therefore failed it for a reason that had nothing to
+        do with the decode it measured.
+        """
+        performance = {"case": "PP4K", "category": "performance"}
+        decode = {"case": "DECODE_CODE", "category": "decode"}
+        toolcall = {"case": "TOOLCALL", "category": "toolcall"}
+        self.assertTrue(harness.cell_measures_cold_prefill(performance))
+        self.assertFalse(harness.cell_measures_cold_prefill(decode))
+        self.assertFalse(harness.cell_measures_cold_prefill(toolcall))
+
+    def test_a_cell_without_a_measured_material_is_rejected(self):
+        """An unmeasured shared material is never an absence."""
+        cell = {
+            "case": "PP512",
+            "prompt_rendered_tokens": 512,
+            "common_prefix_tokens_max": 13,
+            "longest_shared_run_tokens_max": None,
+            "runs": [{
+                "status": harness.OK,
+                "prompt_tokens": 534,
+                "cached_tokens": 0,
+                "cache_counter_known": True,
+                "engine_prefill_n": 534,
+            }],
+        }
+        report = harness.validate_cold_cell(cell)
+        self.assertFalse(report["accepted"])
+        self.assertEqual(report["checks"]["shared_material_run"]["verdict"], "not_measured")
 
 
 class TestGate(unittest.TestCase):

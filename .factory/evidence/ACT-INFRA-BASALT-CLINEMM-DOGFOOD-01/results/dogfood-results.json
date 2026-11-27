@@ -1,0 +1,141 @@
+{
+ "acceptance_oracle_baseline": {
+  "command": "go test ./cmd/leamas/... -count=1",
+  "frozen_commit": "e1b54b3",
+  "log": "raw/dogfood-pristine-acceptance.log",
+  "note": "the acceptance oracle is **red at the frozen commit itself**: the baseline suite already fails before any agent acts, so an acceptance failure is not attributable to the agent alone and the oracle cannot discriminate between the two engines",
+  "pristine_exit_code": 1,
+  "pristine_failing_tests": [
+   "TestClosureCLIEndToEndSubprocess"
+  ],
+  "repository": "/tmp/dogfood-repo/leamas"
+ },
+ "act": "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01",
+ "arms_executed": [
+  "B:basalt"
+ ],
+ "arms_not_executed": [
+  "A:strata"
+ ],
+ "cancellation": "INDETERMINATE",
+ "capture": {
+  "driver": "/tmp/dogfood-driver2.py",
+  "driver_log": "raw/dogfood-B-driver.log",
+  "events": "raw/dogfood-B-T1.ndjson, raw/dogfood-B-T2.ndjson, raw/dogfood-B-T3.ndjson",
+  "profile": "/tmp/dogfood-cline-b/data (a separate ClineMM data directory for the arm B)",
+  "route": "ssh -L 18081:127.0.0.1:18081 (the engine listens on the loopback of the inference host only)"
+ },
+ "dogfood_qualification": "PARTIAL",
+ "tasks": [
+  {
+   "acceptance": {
+    "elapsed_s": 27.382,
+    "exit_code": 1,
+    "passed": false,
+    "test": "go test ./cmd/leamas/... -count=1"
+   },
+   "acceptance_tail_head": "root string\n    \troot directory for run bundles (default \".leamas/runs\")\n  -run-id string\n    \trun bundle ID (required)\n  -summary string\n    \tevidence summary\n  -title string\n    \tevidence title (required)\ncreated run bundle: /tmp/TestRunWitnessEvidenceCreate_RequiresKind3873222790/001/run-test-20260101T000000Z-evcreate02\nERROR: evidence create requires --kind\nUsage of create:\n  -id string\n    \te",
+   "active_execution_time_s": null,
+   "active_time_available": false,
+   "arm": "B",
+   "cli_exit_code": -1,
+   "compaction_observed": false,
+   "disposition": "timeout",
+   "elapsed_s": 720.053,
+   "engine": "basalt",
+   "files_changed": 2,
+   "frozen_commit": "e1b54b3",
+   "inference_requests": 31,
+   "iterations": 31,
+   "output_budget_exhausted": false,
+   "redundant_generation": false,
+   "task_id": "T1",
+   "task_name": "reconnaissance and a small functional implementation",
+   "tool_calls": {
+    "count": 47,
+    "failures": 1,
+    "tools": [
+     "editor",
+     "read_files",
+     "run_commands",
+     "search_codebase"
+    ]
+   },
+   "waiting_time_s": null,
+   "worktree": "/tmp/dogfood-worktrees/B-T1-reconnaissance-a"
+  },
+  {
+   "acceptance": {
+    "elapsed_s": 0.691,
+    "exit_code": 1,
+    "passed": false,
+    "test": "go test ./internal/factory/closure/ -count=1 -run TestClosurePlanAuthorityRejects"
+   },
+   "acceptance_tail_head": "--- FAIL: TestClosurePlanAuthorityRejectsUnknownProfile (0.00s)\n    plan_authority_test.go:16: error = <nil>\n--- FAIL: TestClosurePlanAuthorityRejectsDisabledProfile (0.00s)\n    plan_authority_test.go:24: error = <nil>\n--- FAIL: TestClosurePlanAuthorityRejectsTrailingArgvMutation (0.00s)\n    plan_authority_test.go:45: error = <nil>\n--- FAIL: TestClosurePlanAuthorityRejectsShortMutation (0.00s)\n   ",
+   "active_execution_time_s": null,
+   "active_time_available": false,
+   "arm": "B",
+   "cli_exit_code": -1,
+   "compaction_observed": false,
+   "disposition": "timeout",
+   "elapsed_s": 720.053,
+   "engine": "basalt",
+   "files_changed": 0,
+   "frozen_commit": "e1b54b3",
+   "inference_requests": 41,
+   "iterations": 41,
+   "output_budget_exhausted": false,
+   "redundant_generation": false,
+   "task_id": "T2",
+   "task_name": "tool-heavy debugging with actual test execution",
+   "tool_calls": {
+    "count": 58,
+    "failures": 1,
+    "tools": [
+     "read_files",
+     "run_commands",
+     "search_codebase"
+    ]
+   },
+   "waiting_time_s": null,
+   "worktree": "/tmp/dogfood-worktrees/B-T2-tool-heavy-debug"
+  },
+  {
+   "acceptance": {
+    "elapsed_s": 31.212,
+    "exit_code": 1,
+    "passed": false,
+    "test": "go test ./cmd/leamas/... -count=1"
+   },
+   "acceptance_tail_head": "-root string\n    \troot directory for run bundles (default \".leamas/runs\")\n  -run-id string\n    \trun bundle ID (required)\n  -summary string\n    \tevidence summary\n  -title string\n    \tevidence title (required)\ncreated run bundle: /tmp/TestRunWitnessEvidenceCreate_RequiresKind1657197961/001/run-test-20260101T000000Z-evcreate02\nERROR: evidence create requires --kind\nUsage of create:\n  -id string\n    \t",
+   "active_execution_time_s": null,
+   "active_time_available": false,
+   "arm": "B",
+   "cli_exit_code": 1,
+   "compaction_observed": false,
+   "disposition": "error",
+   "elapsed_s": 66.206,
+   "engine": "basalt",
+   "files_changed": 0,
+   "frozen_commit": "e1b54b3",
+   "inference_requests": 8,
+   "iterations": 8,
+   "output_budget_exhausted": false,
+   "redundant_generation": false,
+   "task_id": "T3",
+   "task_name": "a longer multi-turn task with meaningful context accumulation",
+   "tool_calls": {
+    "count": 9,
+    "failures": 1,
+    "tools": [
+     "read_files",
+     "run_commands",
+     "search_codebase"
+    ]
+   },
+   "waiting_time_s": null,
+   "worktree": "/tmp/dogfood-worktrees/B-T3-a-longer-multi-t"
+  }
+ ],
+ "why_only_one_arm": "The arm a dogfood of the predecessor run could not approve an escalated command without a terminal, and the arm a window had already been spent on the benchmark and on the restoration; a one-armed dogfood cannot compare the productivity of the two engines, so the dogfood is reported as a single-arm observation"
+}

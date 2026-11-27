@@ -109,6 +109,53 @@ class TestTheRoleOfTheController(unittest.TestCase):
                      "activate_basalt.sh"):
             self.assertFalse(os.path.exists(os.path.join(files, name)), name)
 
+    def test_the_role_installs_the_persistent_service_of_the_incumbent(self):
+        # The incumbent is restored by starting **its own** unit. A
+        # program of the controller belongs to the controller's own
+        # control group, and the service manager kills it with that group
+        # when the controller's unit ends.
+        tasks = read("roles", "basalt", "tasks", "main.yml")
+        self.assertIn("basalt_incumbent.service.j2", tasks)
+        self.assertIn("basalt_incumbent_unit_name", tasks)
+
+    def test_the_deployment_pins_the_identity_of_the_controller(self):
+        # An installed controller whose identity differs from the
+        # qualified artifact may not authorise the mutation of the
+        # incumbent, and the deployment refuses to install one.
+        tasks = read("roles", "basalt", "tasks", "main.yml")
+        self.assertIn("basaltctl_binary_sha256", tasks)
+        self.assertIn("checksum_algorithm: sha256", tasks)
+
+    def test_the_operator_restoration_starts_the_persistent_unit(self):
+        # The out-of-band path is closed as well: it starts the unit, and
+        # it never starts the incumbent with a program of its own.
+        script = read("roles", "basalt", "files", "restore-incumbent.sh")
+        self.assertIn('systemctl start "$UNIT"', script)
+        self.assertNotIn("runtime start", script)
+
+
+class TestTheIncumbentsUnit(unittest.TestCase):
+    """The incumbent has an ownership of its own."""
+
+    def test_the_unit_owns_the_incumbent(self):
+        unit = read("roles", "basalt", "templates", "basalt_incumbent.service.j2")
+        self.assertIn("RemainAfterExit=yes", unit)
+        self.assertIn("runtime start", unit)
+        self.assertIn("runtime stop", unit)
+
+    def test_the_unit_cleans_its_own_control_group(self):
+        # The cleanup of the control group is **not** weakened: the
+        # incumbent's processes belong to the unit, and they must not
+        # survive it.
+        unit = read("roles", "basalt", "templates", "basalt_incumbent.service.j2")
+        self.assertIn("KillMode=control-group", unit)
+
+    def test_the_unit_is_not_enabled_at_boot(self):
+        # The ownership of the incumbent belongs to the lifecycle
+        # controller, and the controller is the only authority.
+        unit = read("roles", "basalt", "templates", "basalt_incumbent.service.j2")
+        self.assertNotIn("Restart=always", unit)
+
 
 class TestTheUnits(unittest.TestCase):
     """The service manager supervises; it does not decide."""
@@ -190,6 +237,10 @@ class TestTheConfiguration(unittest.TestCase):
             "basalt_max_restore_attempts": 3,
             "basalt_command_timeout": 120,
             "basalt_http_timeout_ms": 30000,
+            "basalt_engine_cache_dir": "/root/.cache/basalt",
+            "basalt_incumbent_unit_name": "basalt-incumbent",
+            "basaltctl_binary": "/opt/basalt/bin/basaltctl",
+            "basaltctl_binary_sha256": "0" * 64,
         }
         self.assertIn("basaltctl_expected_pack_sha256", defaults)
         template = read("roles", "basalt", "templates", "basaltctl.json.j2")
@@ -197,6 +248,14 @@ class TestTheConfiguration(unittest.TestCase):
         document = json.loads(rendered) if isinstance(rendered, str) else rendered
         self.assertEqual(document["engine_unit"], "basalt")
         self.assertEqual(document["incumbent"]["profile"], "launch-iq3_s-128k")
+        # The incumbent's **own** persistent service is named by the
+        # configuration: it is the ownership of the restoration.
+        self.assertEqual(document["incumbent"]["unit"], "basalt-incumbent")
+        # The identity of the qualified controller is pinned by the
+        # configuration: it is the gate of the deployment.
+        self.assertEqual(document["controller"]["sha256"], "0" * 64)
+        self.assertEqual(document["controller"]["path"],
+                         "/opt/basalt/bin/basaltctl")
         self.assertEqual(document["engine"]["expected_context"], 131072)
         self.assertEqual(document["artifact"]["sha256"], "0" * 64)
         self.assertEqual(document["budgets"]["max_restore_attempts"], 3)
@@ -204,7 +263,16 @@ class TestTheConfiguration(unittest.TestCase):
         self.assertEqual(document["engine"]["log_path"], "/opt/basalt/logs/engine.log")
         self.assertIn("experts_gpu=resident", document["engine"]["residency_components"])
         self.assertIn("ple_ram=resident", document["engine"]["residency_components"])
-        self.assertIn("experts_file=absent", document["engine"]["residency_components"])
+        self.assertIn("experts_fallback=absent", document["engine"]["residency_components"])
+        # The file mapping of the experts is allowed and it is
+        # informational: the policy does not name it, and it does not
+        # forbid it either.
+        self.assertNotIn("experts_file=absent", document["engine"]["residency_components"])
+        # The **cache directory** of the engine is the seam that makes
+        # the boundary of the invocation establishable **before** the
+        # start: the log of the engine is inside it, and the size of the
+        # log before the start is the boundary.
+        self.assertEqual(document["engine"]["cache_dir"], "/root/.cache/basalt")
 
 
 class TestTheController(unittest.TestCase):
@@ -257,8 +325,39 @@ class TestTheController(unittest.TestCase):
         self.assertIn("is not a known state", model)
 
     def test_the_restoration_executes_the_persisted_contract(self):
+        # The restoration executes the **persisted** contract: the unit
+        # of the persisted contract is started, and the unit is what owns
+        # the incumbent's processes.
         lifecycle = read_repository("nim", "basaltctl", "src", "lifecycle.nim")
-        self.assertIn("incumbentStartCommand(record.contract.start)", lifecycle)
+        self.assertIn("incumbentUnitStart(record.contract.unit)", lifecycle)
+
+    def test_the_restoration_never_starts_the_incumbent_with_a_program(self):
+        # A program of the controller belongs to the controller's own
+        # control group, and the service manager kills it with that group
+        # when the controller's unit ends.
+        lifecycle = read_repository("nim", "basaltctl", "src", "lifecycle.nim")
+        self.assertNotIn("incumbentStartCommand(record.contract.start)", lifecycle)
+
+    def test_the_restoration_requires_the_ownership_of_the_incumbent(self):
+        # RESTORED is published only when the durable postcondition is
+        # established, and the ownership of the incumbent is part of it.
+        lifecycle = read_repository("nim", "basaltctl", "src", "lifecycle.nim")
+        self.assertIn("incumbentUnitOwns", lifecycle)
+        self.assertIn("rpRestored", lifecycle)
+
+    def test_the_deployment_gate_is_before_every_mutation(self):
+        # A controller whose identity differs from the qualified artifact
+        # may not authorise the mutation of the incumbent.
+        lifecycle = read_repository("nim", "basaltctl", "src", "lifecycle.nim")
+        self.assertIn("deploymentGate", lifecycle)
+        self.assertIn("ExitControllerMismatch", lifecycle)
+
+    def test_the_capture_of_a_command_is_bounded(self):
+        # The read of a capture is bounded, and the capture file does not
+        # grow without a bound.
+        execution = read_repository("nim", "basaltctl", "src", "exec.nim")
+        self.assertNotIn("handle.readAll()", execution)
+        self.assertIn("truncateCapture", execution)
 
     def test_the_role_adopts_the_pack_and_converts_nothing(self):
         tasks = read("roles", "basalt", "tasks", "main.yml")

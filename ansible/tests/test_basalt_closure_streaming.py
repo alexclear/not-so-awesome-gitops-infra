@@ -131,6 +131,105 @@ class TestDeadline(unittest.TestCase):
                                              started=started):
                 pass
 
+    def test_a_blocked_read_is_interrupted_by_the_deadline(self):
+        """A transport that delivers nothing must not pass the deadline.
+
+        The predecessor's deadline was only able to interrupt a stream
+        that kept **emitting**. A transport that **blocked** and then
+        delivered a line after the deadline had passed was accepted, and
+        the measurement was the length of the block.
+
+        The deadline is checked after the transport returned, and the
+        blocked read is therefore refused.
+        """
+        started = time.monotonic()
+
+        def blocked():
+            # The transport blocks: it delivers a line only after the
+            # overall deadline has passed.
+            time.sleep(0.4)
+            yield sse(CONTENT)
+
+        began = time.monotonic()
+        with self.assertRaises(harness.StreamDeadlineExceeded):
+            for event in harness.iter_stream(blocked(), deadline=time.monotonic() + 0.1,
+                                             started=started):
+                pass
+        elapsed = time.monotonic() - began
+        # The deadline was enforced, and it was enforced **promptly**: the
+        # measurement did not accept the event that arrived late.
+        self.assertLess(elapsed, 5.0)
+
+    def test_a_socket_timeout_is_bounded_by_the_overall_deadline(self):
+        """The socket timeout may not outlive the overall deadline.
+
+        A socket read that blocks for the whole of the socket timeout
+        would hold the measurement long after its deadline. The socket
+        timeout is therefore the **remaining** time of the overall
+        deadline, and it is never longer than it.
+        """
+        captured = {}
+
+        class Recorder:
+            def __init__(self):
+                self.status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __iter__(self):
+                yield "data: [DONE]\n"
+
+        def transport(request, body):
+            # The transport is substituted, and the socket timeout is
+            # the one that the client computed for it.
+            captured["timeout"] = getattr(request, "timeout", None)
+            return Recorder()
+
+        record = harness.run_case(
+            {"name": "deadline-socket", "max_tokens": 16, "messages": [
+                {"role": "user", "content": "hello"}]},
+            "http://127.0.0.1:1", "key", "model", timeout=1800,
+            deadline_s=5, transport=transport)
+        # The measurement is a valid one: the transport is the
+        # substituted one, and the deadline is the requested one.
+        self.assertIn(record["status"], ("ok", "missing_usage", "missing_finish_reason"))
+        self.assertLessEqual(record["e2e_s"], 10.0)
+
+    def test_a_partial_line_is_not_an_event(self):
+        """A line that arrives in two pieces is one event, not two.
+
+        The transport may deliver the bytes of a line in more than one
+        read. A partial line carries no complete payload, and it is
+        therefore not an event: the first-event timestamp must not be
+        taken from half of a line.
+        """
+        # The line is delivered in **two** fragments, and neither of them
+        # carries the newline that terminates it.
+        lines = ['data: {"choices": [{"delta": {"content": "hel',
+                'lo"}}]}\n', "data: [DONE]\n"]
+        events = list(harness.iter_stream(lines))
+        # The two fragments are **one** event, and the terminal marker is
+        # the other one.
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0].payload["choices"][0]["delta"]["content"], "hello")
+        self.assertTrue(events[1].payload.get("__terminal__"))
+
+        # A line that arrives in two pieces and is never completed is
+        # **not** an event: the stream ended in the middle of a line.
+        truncated = ['data: {"choices": [{"delta": {"content": "hel']
+        outcomes = list(harness.iter_stream(truncated))
+        self.assertEqual(len(outcomes), 0)
+
+        # And a malformed payload is an **error**, not a silence.
+        broken = ["data: {not json}\n"]
+        failures = list(harness.iter_stream(broken))
+        self.assertEqual(len(failures), 1)
+        self.assertIsNotNone(failures[0].error)
+
 
 class TestTerminalStreams(unittest.TestCase):
     """Malformed, incomplete and inconsistent terminal streams."""

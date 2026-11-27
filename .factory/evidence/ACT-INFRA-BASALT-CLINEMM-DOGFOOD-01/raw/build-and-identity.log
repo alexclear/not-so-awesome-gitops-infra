@@ -1,0 +1,13 @@
+compiler: Nim Compiler Version 2.2.4
+cross_compiler: zig cc 0.16.0 (x86_64-linux-gnu)
+build_command: nim/basaltctl/build.sh
+options: --os:linux --cpu:amd64 --hints:off -d:release
+target: linux/amd64
+executable_sha256: e3524075c469d85af2d61d751db4aec32d078ff8970e85db33d460f98d3be152
+fixture_sha256: 
+elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.0.0, with debug_info, not stripped
+fixture_executed_on: 192.168.50.111
+fixture_scenarios: 62
+fixture_passes: 62
+fixture_failures: 0
+no_compiler_installed_on_the_inference_host: true

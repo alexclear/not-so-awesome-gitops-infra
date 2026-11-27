@@ -1,0 +1,43 @@
+=== the host of the live qualification ===
+Host 192.168.50.111, asus-x99-deluxe-ii, kernel 6.17.0-19-generic
+GPU: NVIDIA GeForce RTX 5060 Ti, 16311 MiB
+RAM: 94.2 GiB total, no swap
+The kernel OOM events: 4
+
+--- the incumbent (Strata 0.1.60-linux-x86_64-cuda-cuda13, control 0.1.61) ---
+profile: launch-iq3_s-128k
+before the qualification: ready, instance 24759064b7b44a82ba15ba7147793f00, PID 1945504, 15102 MiB
+after  the qualification: ready, instance 9870893828e44c6693ad3633a5c0b812, PID 1979192, 15102 MiB
+context 131072, kv int8, the same profile and the same GPU footprint
+
+--- the engine (Basalt v0.5.7, pinned, not upgraded and not patched) ---
+/opt/basalt/basalt-v0.5.7-linux-x64/bin/basalt
+sha256 b7e34954b4dce448fd3f1ada2f15eda5b1b4670ba741eca8a64ccaed14230a41
+mtime  2026-11-24 05:42:44.264857000 +0300 (unchanged)
+the configuration: max-context 131072, kv int8, resident-experts true, mmap-experts false,
+expert-cache auto, ram-reserve-mib 8192, prefill auto, spec 8, ple-io ram
+the readiness patch is preserved: basalt.service carries Environment=BASALT_ENGINE_READY_S=3600
+the systemd deadline of the engine's unit: TimeoutStartUSec=1h (3600 s)
+
+--- the three deadlines ---
+the engine's internal readiness:  3600 s
+the systemd start deadline:          3600 s
+the controller's external wait:      4200 s
+the activation unit's deadline:      7200 s
+
+--- the model pack (never hashed during the cycle) ---
+/opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt
+size 87643882440, mtime 2026-11-24 21:27:58.409113001 +0300 (the adoption time, unchanged)
+the recorded digest: c06315f6fb4ebc1c9fa577e5227743df244558ed023a9fc6c741bd06e68f00b0
+the controller's own verification cache is bound to the device, the inode, the size and the
+nanosecond modification time, so the pack is verified without a full hash
+
+--- the clients and the recovery path ---
+no established connection on the incumbent's port 8080 before the activation
+the engine's port 18081 was free before the activation
+the out-of-band recovery path: /opt/basalt/restore-incumbent.sh
+  the previous rendering tested an empty string against the pattern '*ready*', so it always
+  printed RESTORE_EXHAUSTED even when the incumbent was ready; the 'state=' line was a
+  command and not an assignment ("sh: 1: stopped: not found")
+  the corrected script reads the state back from the incumbent's own status command and
+  prints RESTORED and exits 0 in 12.9 s

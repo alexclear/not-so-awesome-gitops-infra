@@ -1,0 +1,82 @@
+[basalt] PP512 warm-up 0: status=ok
+[basalt] PP512 rep 0: status=ok terminal=done_marker finish=stop ttft=2.024928 e2e=2.382807 prompt_tok=1711 cached=0 new_tok=1711 completion_tok=21 prefill_tps=889.0 decode_tps=63.8
+[basalt] PP512 rep 1: status=ok terminal=done_marker finish=stop ttft=1.990149 e2e=2.327519 prompt_tok=1719 cached=0 new_tok=1719 completion_tok=21 prefill_tps=881.0 decode_tps=65.7
+[basalt] PP512 rep 2: status=ok terminal=done_marker finish=stop ttft=2.006023 e2e=2.351617 prompt_tok=1719 cached=0 new_tok=1719 completion_tok=21 prefill_tps=874.7 decode_tps=69.7
+[basalt] PP4K warm-up 0: status=ok
+[basalt] PP4K rep 0: status=ok terminal=done_marker finish=stop ttft=2.982701 e2e=3.227242 prompt_tok=4273 cached=0 new_tok=4273 completion_tok=11 prefill_tps=1452.7 decode_tps=45.6
+[basalt] PP4K rep 1: status=ok terminal=done_marker finish=stop ttft=2.936593 e2e=3.168025 prompt_tok=4273 cached=0 new_tok=4273 completion_tok=11 prefill_tps=1474.7 decode_tps=54.6
+[basalt] PP4K rep 2: status=ok terminal=done_marker finish=stop ttft=2.954872 e2e=3.259104 prompt_tok=4265 cached=0 new_tok=4265 completion_tok=21 prefill_tps=1462.5 decode_tps=73.6
+[basalt] PP16K warm-up 0: status=ok
+[basalt] PP16K rep 0: status=ok terminal=done_marker finish=stop ttft=8.134281 e2e=8.440021 prompt_tok=16564 cached=0 new_tok=16564 completion_tok=21 prefill_tps=2047.2 decode_tps=72.9
+[basalt] PP16K rep 1: status=ok terminal=done_marker finish=stop ttft=8.121013 e2e=8.458151 prompt_tok=16564 cached=0 new_tok=16564 completion_tok=21 prefill_tps=2050.7 decode_tps=65.0
+[basalt] PP16K rep 2: status=ok terminal=done_marker finish=stop ttft=8.111918 e2e=8.428876 prompt_tok=16572 cached=0 new_tok=16572 completion_tok=21 prefill_tps=2054.4 decode_tps=65.9
+[basalt] PP32K warm-up 0: status=ok
+[basalt] PP32K rep 0: status=ok terminal=done_marker finish=stop ttft=17.576243 e2e=17.886404 prompt_tok=32951 cached=0 new_tok=32951 completion_tok=18 prefill_tps=1880.0 decode_tps=56.9
+[basalt] PP32K rep 1: status=ok terminal=done_marker finish=stop ttft=17.583652 e2e=17.934343 prompt_tok=32951 cached=0 new_tok=32951 completion_tok=21 prefill_tps=1879.3 decode_tps=59.9
+[basalt] PP32K rep 2: status=ok terminal=done_marker finish=stop ttft=17.568647 e2e=17.957279 prompt_tok=32943 cached=0 new_tok=32943 completion_tok=18 prefill_tps=1880.3 decode_tps=52.9
+[basalt] PP64K warm-up 0: status=ok
+[basalt] PP64K rep 0: status=ok terminal=done_marker finish=stop ttft=33.099607 e2e=33.461834 prompt_tok=65710 cached=0 new_tok=65710 completion_tok=21 prefill_tps=1988.7 decode_tps=65.1
+[basalt] PP64K rep 1: status=ok terminal=done_marker finish=stop ttft=33.106576 e2e=33.445671 prompt_tok=65718 cached=0 new_tok=65718 completion_tok=21 prefill_tps=1989.0 decode_tps=64.3
+[basalt] PP64K rep 2: status=ok terminal=done_marker finish=stop ttft=33.105856 e2e=33.429511 prompt_tok=65718 cached=0 new_tok=65718 completion_tok=21 prefill_tps=1988.7 decode_tps=68.4
+[basalt] PP96K warm-up 0: status=ok
+[basalt] PP96K rep 0: status=ok terminal=done_marker finish=stop ttft=49.294028 e2e=49.659934 prompt_tok=98491 cached=0 new_tok=98491 completion_tok=21 prefill_tps=2001.0 decode_tps=60.8
+[basalt] PP96K rep 1: status=ok terminal=done_marker finish=stop ttft=49.295271 e2e=49.62714 prompt_tok=98491 cached=0 new_tok=98491 completion_tok=21 prefill_tps=2001.1 decode_tps=64.8
+[basalt] PP96K rep 2: status=ok terminal=done_marker finish=stop ttft=49.268774 e2e=49.602137 prompt_tok=98491 cached=0 new_tok=98491 completion_tok=21 prefill_tps=2002.1 decode_tps=65.6
+[basalt] PP127K warm-up 0: status=ok
+[basalt] PP127K rep 0: status=ok terminal=done_marker finish=stop ttft=65.717752 e2e=66.138627 prompt_tok=130232 cached=0 new_tok=130232 completion_tok=21 prefill_tps=1984.3 decode_tps=58.3
+[basalt] PP127K rep 1: status=ok terminal=done_marker finish=stop ttft=65.722757 e2e=66.05175 prompt_tok=130232 cached=0 new_tok=130232 completion_tok=21 prefill_tps=1984.2 decode_tps=60.5
+[basalt] PP127K rep 2: status=ok terminal=done_marker finish=stop ttft=65.738278 e2e=66.095135 prompt_tok=130224 cached=0 new_tok=130224 completion_tok=19 prefill_tps=1983.6 decode_tps=50.2
+[basalt] DECODE_PROSE warm-up 0: status=ok
+[basalt] DECODE_PROSE rep 0: status=ok terminal=done_marker finish=stop ttft=1.712486 e2e=14.399584 prompt_tok=266 cached=0 new_tok=266 completion_tok=896 prefill_tps=169.2 decode_tps=70.2
+[basalt] DECODE_PROSE rep 1: status=ok terminal=done_marker finish=stop ttft=1.68116 e2e=13.487923 prompt_tok=266 cached=0 new_tok=266 completion_tok=898 prefill_tps=170.7 decode_tps=75.7
+[basalt] DECODE_PROSE rep 2: status=ok terminal=done_marker finish=stop ttft=1.716201 e2e=12.901044 prompt_tok=266 cached=0 new_tok=266 completion_tok=823 prefill_tps=168.0 decode_tps=73.0
+[basalt] DECODE_CODE warm-up 0: status=ok
+[basalt] DECODE_CODE rep 0: status=ok terminal=done_marker finish=stop ttft=1.901206 e2e=28.516887 prompt_tok=280 cached=0 new_tok=280 completion_tok=2008 prefill_tps=157.8 decode_tps=75.3
+[basalt] DECODE_CODE rep 1: status=ok terminal=done_marker finish=length ttft=1.913223 e2e=29.129258 prompt_tok=280 cached=0 new_tok=280 completion_tok=2048 prefill_tps=158.0 decode_tps=75.0
+[basalt] DECODE_CODE rep 2: status=ok terminal=done_marker finish=stop ttft=1.897729 e2e=29.309997 prompt_tok=272 cached=0 new_tok=272 completion_tok=1992 prefill_tps=154.5 decode_tps=72.5
+[basalt] DECODE_JSON warm-up 0: status=ok
+[basalt] DECODE_JSON rep 0: status=ok terminal=done_marker finish=stop ttft=2.008839 e2e=17.73313 prompt_tok=321 cached=0 new_tok=321 completion_tok=1365 prefill_tps=171.3 decode_tps=86.4
+[basalt] DECODE_JSON rep 1: status=ok terminal=done_marker finish=stop ttft=1.832675 e2e=16.984788 prompt_tok=321 cached=0 new_tok=321 completion_tok=1375 prefill_tps=188.0 decode_tps=90.1
+[basalt] DECODE_JSON rep 2: status=ok terminal=done_marker finish=stop ttft=1.799401 e2e=16.667757 prompt_tok=297 cached=0 new_tok=297 completion_tok=1376 prefill_tps=178.2 decode_tps=92.1
+[basalt] DECODE_AGENTIC warm-up 0: status=ok
+[basalt] DECODE_AGENTIC rep 0: status=ok terminal=done_marker finish=length ttft=1.66674 e2e=35.983393 prompt_tok=293 cached=0 new_tok=293 completion_tok=2048 prefill_tps=190.1 decode_tps=59.7
+[basalt] DECODE_AGENTIC rep 1: status=ok terminal=done_marker finish=length ttft=1.72744 e2e=36.924334 prompt_tok=301 cached=0 new_tok=301 completion_tok=2048 prefill_tps=187.3 decode_tps=58.1
+[basalt] DECODE_AGENTIC rep 2: status=ok terminal=done_marker finish=length ttft=1.645915 e2e=36.529028 prompt_tok=301 cached=0 new_tok=301 completion_tok=2048 prefill_tps=196.3 decode_tps=58.6
+[basalt] TOOLCALL warm-up 0: status=ok
+[basalt] TOOLCALL rep 0: status=ok terminal=done_marker finish=tool_calls ttft=2.507728 e2e=3.816486 prompt_tok=524 cached=0 new_tok=524 completion_tok=74 prefill_tps=215.6 decode_tps=58.0
+[basalt] TOOLCALL rep 1: status=ok terminal=done_marker finish=tool_calls ttft=2.415836 e2e=3.123187 prompt_tok=524 cached=0 new_tok=524 completion_tok=48 prefill_tps=218.6 decode_tps=66.6
+[basalt] TOOLCALL rep 2: status=ok terminal=done_marker finish=tool_calls ttft=2.377997 e2e=2.999212 prompt_tok=524 cached=0 new_tok=524 completion_tok=39 prefill_tps=222.0 decode_tps=69.2
+[basalt] WARM_REUSE_16K warm-up 0: status=ok
+[basalt] WARM_REUSE_16K rep 0: status=ok terminal=done_marker finish=stop ttft=0.082039 e2e=0.423806 prompt_tok=16384 cached=16377 new_tok=7 completion_tok=21 prefill_tps=402.3 decode_tps=58.2
+[basalt] WARM_REUSE_16K rep 1: status=ok terminal=done_marker finish=stop ttft=0.058936 e2e=0.36497 prompt_tok=16384 cached=16377 new_tok=7 completion_tok=21 prefill_tps=402.3 decode_tps=69.3
+[basalt] WARM_REUSE_16K rep 2: status=ok terminal=done_marker finish=stop ttft=0.058353 e2e=0.359229 prompt_tok=16384 cached=16377 new_tok=7 completion_tok=21 prefill_tps=402.3 decode_tps=69.5
+[basalt] REPLAY_64K warm-up 0: status=ok
+[basalt] REPLAY_64K rep 0: status=ok terminal=done_marker finish=stop ttft=0.079163 e2e=0.348947 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=19 prefill_tps=397.7 decode_tps=62.4
+[basalt] REPLAY_64K rep 1: status=ok terminal=done_marker finish=stop ttft=0.077465 e2e=0.390237 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=400.0 decode_tps=65.3
+[basalt] REPLAY_64K rep 2: status=ok terminal=done_marker finish=stop ttft=0.077102 e2e=0.36475 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=400.0 decode_tps=70.9
+[basalt] REPLAY_96K warm-up 0: status=ok
+[basalt] REPLAY_96K rep 0: status=ok terminal=done_marker finish=stop ttft=0.089584 e2e=0.366638 prompt_tok=98304 cached=98297 new_tok=7 completion_tok=19 prefill_tps=397.7 decode_tps=61.0
+[basalt] REPLAY_96K rep 1: status=ok terminal=done_marker finish=stop ttft=0.090673 e2e=0.38443 prompt_tok=98304 cached=98297 new_tok=7 completion_tok=19 prefill_tps=395.5 decode_tps=62.5
+[basalt] REPLAY_96K rep 2: status=ok terminal=done_marker finish=stop ttft=0.09034 e2e=0.426962 prompt_tok=98304 cached=98297 new_tok=7 completion_tok=19 prefill_tps=397.7 decode_tps=62.5
+[basalt] INCREMENTAL_16K warm-up 0: status=ok
+[basalt] INCREMENTAL_16K rep 0: status=ok terminal=done_marker finish=stop ttft=0.564335 e2e=0.825094 prompt_tok=16427 cached=16377 new_tok=50 completion_tok=12 prefill_tps=96.2 decode_tps=44.8
+[basalt] INCREMENTAL_16K rep 1: status=ok terminal=done_marker finish=stop ttft=0.438484 e2e=0.668512 prompt_tok=16427 cached=16377 new_tok=50 completion_tok=12 prefill_tps=126.2 decode_tps=52.3
+[basalt] INCREMENTAL_16K rep 2: status=ok terminal=done_marker finish=stop ttft=0.402264 e2e=0.592366 prompt_tok=16427 cached=16377 new_tok=50 completion_tok=12 prefill_tps=140.2 decode_tps=59.1
+[basalt] INCR_50 warm-up 0: status=ok
+[basalt] INCR_50 rep 0: status=ok terminal=done_marker finish=stop ttft=0.78714 e2e=1.365692 prompt_tok=16451 cached=16377 new_tok=74 completion_tok=34 prefill_tps=102.7 decode_tps=58.4
+[basalt] INCR_50 rep 1: status=ok terminal=done_marker finish=stop ttft=0.760574 e2e=1.273384 prompt_tok=16451 cached=16377 new_tok=74 completion_tok=29 prefill_tps=103.9 decode_tps=55.0
+[basalt] INCR_50 rep 2: status=ok terminal=done_marker finish=stop ttft=0.745995 e2e=1.309357 prompt_tok=16451 cached=16377 new_tok=74 completion_tok=31 prefill_tps=105.9 decode_tps=59.3
+[basalt] INCR_512 warm-up 0: status=ok
+[basalt] INCR_512 rep 0: status=ok terminal=done_marker finish=stop ttft=2.087559 e2e=3.973051 prompt_tok=16913 cached=16377 new_tok=536 completion_tok=117 prefill_tps=267.9 decode_tps=61.1
+[basalt] INCR_512 rep 1: status=ok terminal=done_marker finish=stop ttft=2.097665 e2e=3.542102 prompt_tok=16913 cached=16377 new_tok=536 completion_tok=102 prefill_tps=268.6 decode_tps=67.9
+[basalt] INCR_512 rep 2: status=ok terminal=done_marker finish=stop ttft=2.099824 e2e=3.681592 prompt_tok=16913 cached=16377 new_tok=536 completion_tok=104 prefill_tps=267.2 decode_tps=64.5
+[basalt] INCR_4K warm-up 0: status=ok
+[basalt] INCR_4K rep 0: status=ok terminal=done_marker finish=stop ttft=3.960499 e2e=5.848781 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=113 prefill_tps=1080.3 decode_tps=59.4
+[basalt] INCR_4K rep 1: status=ok terminal=done_marker finish=stop ttft=3.925896 e2e=5.387291 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=98 prefill_tps=1077.6 decode_tps=63.1
+[basalt] INCR_4K rep 2: status=ok terminal=done_marker finish=stop ttft=3.925542 e2e=5.057518 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=72 prefill_tps=1078.2 decode_tps=61.1
+[basalt] INCR_16K warm-up 0: status=ok
+[basalt] INCR_16K rep 0: status=ok terminal=done_marker finish=stop ttft=8.832456 e2e=10.539333 prompt_tok=32785 cached=16377 new_tok=16408 completion_tok=112 prefill_tps=1877.1 decode_tps=64.0
+[basalt] INCR_16K rep 1: status=ok terminal=done_marker finish=stop ttft=8.841481 e2e=10.788651 prompt_tok=32785 cached=16377 new_tok=16408 completion_tok=112 prefill_tps=1876.7 decode_tps=57.8
+[basalt] INCR_16K rep 2: status=ok terminal=done_marker finish=stop ttft=8.840274 e2e=10.386765 prompt_tok=32785 cached=16377 new_tok=16408 completion_tok=97 prefill_tps=1878.8 decode_tps=59.9
+wrote /root/act/dogfood01/results/B.json
+harness rc=0

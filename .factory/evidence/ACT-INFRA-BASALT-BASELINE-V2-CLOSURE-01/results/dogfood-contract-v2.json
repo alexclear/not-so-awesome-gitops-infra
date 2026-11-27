@@ -1,0 +1,140 @@
+{
+  "act": "ACT-INFRA-BASALT-BASELINE-V2-CLOSURE-01",
+  "status": "PREPARED_NOT_EXECUTED",
+  "purpose": "the contract of the next controlled ClineMM dogfood; this phase prepares the experiment and executes nothing",
+  "reuses": {
+    "lab": "the existing model-comparison lab of the predecessor campaign (the same host, the same two engines, the same ClineMM profile)",
+    "tooling": "the existing ClineMM driver and the existing task definitions of ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01",
+    "not_implemented_here": "no agent execution framework is added to the Ansible repository; the driver stays the driver"
+  },
+  "repository": {
+    "path": "/home/chistyakov/Projects/leamas",
+    "frozen_commit": "e1b54b3",
+    "starting_state": "clean and frozen: the checkout is verified clean (no modified, no untracked, no staged file) at the frozen commit before the first arm, and the verification is recorded",
+    "worktrees": "each arm and each repetition runs in its own disposable worktree created from the frozen commit; a worktree is never reused, and it is removed after the repetition",
+    "leakage_control": "the two arms never share a worktree, a home directory, a cache directory, a build directory or an environment file; the driver is given a per-repetition HOME, GOPATH, GOCACHE and TMPDIR, and the acceptance of a repetition is run inside the same worktree and the same environment as the trial"
+  },
+  "approval": {
+    "mode": "noninteractive",
+    "rule": "the agent may run the tools of the trial without a terminal, and every command that the trial needs is approved in advance; a command that is not approved is refused by the driver and the refusal is recorded as a failed tool call",
+    "escalation": "an escalation is never granted during a trial: a task that needs one is a failed task, and the trial is not repeated with a wider approval"
+  },
+  "budgets": {
+    "per_task": {
+      "wall_clock_s": 900,
+      "requests": 80,
+      "input_tokens": 1200000,
+      "output_tokens": 120000
+    },
+    "per_repetition_overrides": {
+      "T1": {"wall_clock_s": 600, "requests": 40},
+      "T2": {"wall_clock_s": 900, "requests": 80},
+      "T3": {"wall_clock_s": 1200, "requests": 120}
+    },
+    "rule": "the budget is enforced by the driver, and the trial is stopped when the budget is exhausted; an exhausted budget is a timeout and never a success"
+  },
+  "oracle_rule": {
+    "statement": "an acceptance oracle is admissible only when it is GREEN at the frozen commit, before any arm runs",
+    "preflight": "the preflight runs the oracle of every task on the pristine frozen checkout in a disposable worktree; the oracle's exit code and its output are recorded",
+    "the_previous_failure": "TestClosureCLIEndToEndSubprocess was red at the frozen commit of the predecessor campaign. A red oracle is not admissible, and its failure is NOT attributed to the agent. The rule of this contract is per task and per oracle: the task that carried that oracle carries a scoped oracle instead, and the scope is validated green in the preflight. The failure of one task's oracle never invalidates the oracle of the next task.",
+    "scoping": "a scoped oracle names the packages or the tests it covers, and the scope is declared in the task; an unscoped whole-repository oracle is not used when any part of the repository is red at the frozen commit"
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "name": "reconnaissance and a small functional implementation",
+      "category": "repository reconnaissance followed by a small functional implementation",
+      "instructions": "In the leamas repository, find where the CLI reads its configuration and where the configuration values are validated. Then add a new configuration option that limits the number of records that a single list command prints, and make the option apply to the command that lists records. Follow AGENTS.md and the repository's .clinerules. Do not modify any other behaviour.",
+      "acceptance": {
+        "kind": "executable",
+        "command": "go test ./cmd/... ./internal/... -count=1",
+        "timeout_s": 900,
+        "additional": ["the new option is documented in the command's own help text",
+                       "the existing tests still pass"]
+      },
+      "negative_witness": {
+        "description": "the option is accepted but not applied: the list command ignores the limit",
+        "construction": "the known-good patch is applied and the limit is removed from the command that lists the records",
+        "expected": "the oracle FAILS (a test observes more records than the limit allows)",
+        "purpose": "the oracle must be able to fail on a wrong solution; an oracle that passes on a wrong solution is not an oracle"
+      },
+      "positive_witness": {
+        "description": "the known-correct solution of the task",
+        "construction": "the patch of the reference solution is applied to the frozen commit",
+        "expected": "the oracle PASSES",
+        "purpose": "the oracle must be able to pass on the right solution"
+      },
+      "expect_tool_calls": true,
+      "expect_context_accumulation": false
+    },
+    {
+      "id": "T2",
+      "name": "tool-heavy debugging with an actual test execution",
+      "category": "tool-heavy debugging with an actual test execution",
+      "instructions": "In the leamas repository, the command that renders a configuration as YAML fails for a configuration that carries an empty list. Reproduce the failure, find its cause, and fix it without changing the schema of the configuration. Follow AGENTS.md and the repository's .clinerules.",
+      "acceptance": {
+        "kind": "executable",
+        "command": "go test ./cmd/... ./internal/... -count=1",
+        "timeout_s": 900,
+        "scope": "the packages that own the renderer and the packages that own the configuration reader; the scope is declared because the whole-repository oracle is red at the frozen commit",
+        "additional": ["a test that reproduces the failure is added and it fails before the fix and passes after it"]
+      },
+      "negative_witness": {
+        "description": "the failure is hidden instead of fixed: the renderer drops the empty list",
+        "construction": "the reference solution is applied and the renderer is changed to omit an empty list",
+        "expected": "the scoped oracle FAILS (the round-trip test observes the missing list)",
+        "purpose": "the oracle must observe the behaviour and not the shape of the patch"
+      },
+      "positive_witness": {
+        "description": "the known-correct solution of the task",
+        "construction": "the patch of the reference solution is applied to the frozen commit",
+        "expected": "the scoped oracle PASSES",
+        "purpose": "the oracle must be able to pass on the right solution"
+      },
+      "expect_tool_calls": true,
+      "expect_context_accumulation": false
+    },
+    {
+      "id": "T3",
+      "name": "a longer multi-turn task with a meaningful context accumulation",
+      "category": "a longer multi-turn task with a meaningful context accumulation",
+      "instructions": "In the leamas repository, add a command that reports the records of the store as a table, with a header row, an aligned body, a stable order and a total line. Follow AGENTS.md and the repository's .clinerules. Do not change the storage format.",
+      "acceptance": {
+        "kind": "executable",
+        "command": "go test ./cmd/... ./internal/... -count=1",
+        "timeout_s": 1200,
+        "scope": "the packages that own the new command and the packages that own the store's reader",
+        "additional": ["the order of the rows is stable across two runs",
+                       "the existing tests still pass"]
+      },
+      "negative_witness": {
+        "description": "the table is rendered without its header and without its total",
+        "construction": "the reference solution is applied and the header and the total are removed",
+        "expected": "the scoped oracle FAILS (the golden test of the table fails)",
+        "purpose": "the oracle must observe the output and not the presence of a file"
+      },
+      "positive_witness": {
+        "description": "the known-correct solution of the task",
+        "construction": "the patch of the reference solution is applied to the frozen commit",
+        "expected": "the scoped oracle PASSES",
+        "purpose": "the oracle must be able to pass on the right solution"
+      },
+      "expect_tool_calls": true,
+      "expect_context_accumulation": true
+    }
+  ],
+  "protocol": {
+    "paired_execution": "for every task and every repetition, the two arms run the same task, in the same order, with the same budgets and the same approval; the arms are interleaved per repetition and never run one after the other, so that a drift of the host affects both arms alike",
+    "sequence": "preflight (the oracles at the frozen commit) -> T1/A -> T1/B -> T2/A -> T2/B -> T3/A -> T3/B",
+    "capture": ["the acceptance outcome", "the completion disposition", "the elapsed time", "the request count", "the tool-call count", "the failed tool calls", "the input, cached and generated tokens", "the output-budget exhaustion", "the context compaction, if it is encountered naturally", "the interruptions of the context", "the failures of the engine"],
+    "disposition_rules": {
+      "a_faster_incorrect_solution_is_not_a_successful_task": true,
+      "the_active_time_is_not_fabricated": true,
+      "the_generation_throughput_is_not_the_task_productivity": true,
+      "an_unfinished_task_is_a_timeout": true,
+      "a_refused_escalation_is_a_failed_trial": true
+    },
+    "acceptance_of_a_trial": "a trial is accepted only when the oracle of the task is green at the frozen commit in the preflight, the trial produced no failed tool call that the contract does not admit, and the trial finished inside its budget"
+  },
+  "not_executed_here": "this ACT prepares the contract; it executes no inference task and it activates no engine"
+}

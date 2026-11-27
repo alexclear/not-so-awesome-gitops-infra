@@ -22,6 +22,7 @@ const
   ExitRollbackFailed* = 7
   ExitArtifactMismatch* = 8
   ExitPersistenceFailed* = 9
+  ExitControllerMismatch* = 10  ## the installed controller is not the qualified artifact
 
 type
   LifecycleError* = object of CatchableError
@@ -50,7 +51,45 @@ proc contractOf*(config: Config): RecoveryContract =
   result.start = @[config.incumbentPython, config.incumbentControl, "runtime",
                    "start", "--profile", config.incumbentProfile, "--wait", "1800"]
   result.processMatch = config.incumbentProcessMatch
+  # The **persistent service** of the incumbent is part of the contract:
+  # the restoration starts that unit, and the unit is what owns the
+  # incumbent's processes.
+  result.unit = config.incumbentUnit
   result.identity = contractIdentity(result)
+
+proc deploymentGate*(lifecycle: Lifecycle): (bool, string, JsonNode) =
+  ## The **deployment gate**: the installed controller must be the
+  ## qualified artifact before it may authorise the mutation of the
+  ## incumbent.
+  ##
+  ## The gate is **hard**: the identity of the installed controller is
+  ## the digest of the executable that is running, and it must be the
+  ## identity of the qualified artifact. A controller whose identity
+  ## differs is refused, and a controller whose identity cannot be
+  ## established is refused as well: an unknown identity never
+  ## authorises anything.
+  ##
+  ## The gate is evaluated **before** the lock is taken and before the
+  ## incumbent is touched, and it is evaluated by the **same** authority
+  ## for the activation, for the restoration and for the reconciliation.
+  let config = lifecycle.config
+  var detail = %* {"expected_sha256": config.controllerSha256,
+                    "installed_sha256": "", "path": config.controllerPath}
+  if config.controllerSha256.len == 0:
+    detail["reason"] = %"the identity of the qualified controller is not configured"
+    return (false, "the identity of the qualified controller is not configured", detail)
+  let (known, digest, reason) = lifecycle.backend.controllerIdentity()
+  if not known:
+    detail["reason"] = %reason
+    return (false, "the identity of the installed controller could not be established: " & reason,
+            detail)
+  detail["installed_sha256"] = %digest
+  if digest != config.controllerSha256:
+    detail["reason"] = %"the installed controller is not the qualified artifact"
+    return (false, "the installed controller has the identity " & digest &
+            " and the qualified artifact has the identity " & config.controllerSha256,
+            detail)
+  (true, "", detail)
 
 proc fail(message: string, exitCode: int, detail: JsonNode = nil) {.noreturn.} =
   var error = newException(LifecycleError, message)
@@ -164,6 +203,8 @@ proc validate*(lifecycle: Lifecycle): JsonNode =
     problems.add "the incumbent's control program is not configured"
   if config.incumbentProfile.len == 0:
     problems.add "the incumbent's profile is not configured"
+  if config.incumbentUnit.len == 0:
+    problems.add "the persistent service of the incumbent is not configured"
   if config.engineUnit.len == 0:
     problems.add "the engine's unit is not configured"
   if config.engineModel.len == 0:
@@ -189,8 +230,15 @@ proc validate*(lifecycle: Lifecycle): JsonNode =
   let artifact = lifecycle.backend.artifactState()
   if not artifact.verified:
     problems.add("the model pack is not verified: " & artifact.reason)
+  # The **deployment gate** is reported by the validation as well: the
+  # operator must be able to see that the installed controller is not the
+  # qualified artifact before anything is started.
+  let (gated, why, gateDetail) = deploymentGate(lifecycle)
+  if not gated:
+    problems.add("the deployment gate: " & why)
   result = %* {"command": "validate", "ok": problems.len == 0,
                "problems": @[], "artifact": artifactJson(artifact),
+               "deployment_gate": gateDetail,
                "state_dir": config.stateDir, "engine_unit": config.engineUnit}
   for problem in problems:
     result["problems"].add %problem
@@ -260,6 +308,17 @@ proc incumbentEstablished(lifecycle: Lifecycle,
     if allocation.pid notin pids.pids:
       return (false, "the GPU allocation of the process " & $allocation.pid &
                    " does not belong to the incumbent")
+  # The **ownership** of the incumbent is part of its establishment. The
+  # incumbent must run under **its own** persistent service: a process
+  # that belongs to the control group of the controller's unit is killed
+  # when that unit ends, and the restoration would then publish a state
+  # that does not survive.
+  let unitState = lifecycle.backend.incumbentUnitState(contract.unit)
+  if unitState != engActive:
+    return (false, "the persistent service of the incumbent is not active")
+  let (owned, why) = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
+  if not owned:
+    return (false, "the incumbent is not owned by its own persistent service: " & why)
   (true, "")
 
 type
@@ -319,6 +378,17 @@ proc restorationDecision(lifecycle: Lifecycle,
         return (rdForbidden,
                 "the GPU allocation of the process " & $allocation.pid &
                 " does not belong to the incumbent")
+    # The incumbent that runs but is **not owned by its own persistent
+    # service** is not a restoration: it belongs to the control group
+    # of the controller, and the service manager kills it with that
+    # group.
+    let unitState = lifecycle.backend.incumbentUnitState(contract.unit)
+    if unitState != engActive:
+      return (rdForbidden, "the persistent service of the incumbent is not active")
+    let (owned, why) = lifecycle.backend.incumbentUnitOwns(contract.unit, pids.pids)
+    if not owned:
+      return (rdForbidden,
+              "the incumbent is not owned by its own persistent service: " & why)
     return (rdAlreadyRestored, "")
   if status == incStopped:
     if pids.pids.len > 0:
@@ -386,7 +456,19 @@ proc performRestore*(lifecycle: Lifecycle, reason: string): (bool, string) =
       lifecycle.persist(record)
       return (true, "")
     else:
-      let error = lifecycle.backend.incumbentStartCommand(record.contract.start)
+      # The incumbent is restored by **starting its own persistent
+      # service**. The predecessor started a program of the incumbent's
+      # control program: the program was a child of the controller, it
+      # belonged to the control group of the controller's unit, and the
+      # service manager killed it with that group when the unit ended.
+      # The restored incumbent did not survive its own restoration.
+      #
+      # The unit is the incumbent's **own** ownership, and the
+      # postcondition of the restoration includes the ownership: the
+      # record reaches RESTORED only when the incumbent is running, when
+      # its processes belong to its own unit, and when the record itself
+      # is durable.
+      let error = lifecycle.backend.incumbentUnitStart(record.contract.unit)
       if error.len == 0:
         while monotonicSeconds() < deadline:
           let ready = incumbentEstablished(lifecycle, record.contract)
@@ -453,6 +535,13 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
   ## fail-closed, the recovery contract and the operation identity are
   ## persisted, and only then is the incumbent interrupted.
   let config = lifecycle.config
+  # The **deployment gate** comes before the lock and before every
+  # mutation: a controller that is not the qualified artifact may not
+  # touch the incumbent.
+  let (gated, why, gateDetail) = deploymentGate(lifecycle)
+  if not gated:
+    fail("the deployment gate refused the activation: " & why,
+         ExitControllerMismatch, gateDetail)
   if not lifecycle.store.acquireLock():
     fail("another lifecycle operation holds the lock " & lifecycle.store.lockPath, ExitLockBusy)
   try:
@@ -494,7 +583,50 @@ proc activate*(lifecycle: Lifecycle): (int, JsonNode) =
            ExitPersistenceFailed)
     try:
       if incumbent == incRunning:
-        let stopError = lifecycle.backend.incumbentStopCommand(record.contract.stop)
+        # The **adoption**: the incumbent must belong to its **own**
+        # persistent service before it is interrupted. The restoration
+        # restores it under that unit, and the unit is the ownership
+        # that survives the end of the controller's unit. An incumbent
+        # that runs outside its own unit is moved into it: the
+        # incumbent's own control program stops it, the unit starts it,
+        # and the ownership is established before the interruption.
+        let observed = lifecycle.backend.incumbentPidsCommand(record.contract.processMatch)
+        var pids: seq[int] = @[]
+        if observed.known:
+          pids = observed.pids
+        let (owned, why) = lifecycle.backend.incumbentUnitOwns(record.contract.unit, pids)
+        if not owned:
+          let adoptStop = lifecycle.backend.incumbentStopCommand(record.contract.stop)
+          if adoptStop.len > 0:
+            fail("the incumbent could not be adopted into its own persistent service: " &
+                 adoptStop, ExitIncumbentUnknown)
+          let adoptDeadline = monotonicSeconds() + float(config.stopTimeoutS)
+          var adopted = releaseConfirmed(lifecycle, false)
+          while not adopted.ok and monotonicSeconds() < adoptDeadline:
+            sleepMilliseconds(1000)
+            adopted = releaseConfirmed(lifecycle, false)
+          if not adopted.ok:
+            fail("the incumbent was not released for the adoption: " & adopted.message,
+                 ExitIncumbentUnknown)
+          let adoptStart = lifecycle.backend.incumbentUnitStart(record.contract.unit)
+          if adoptStart.len > 0:
+            fail("the incumbent could not be adopted into its own persistent service: " &
+                 adoptStart, ExitIncumbentUnknown)
+          var established = false
+          while monotonicSeconds() < adoptDeadline:
+            let ready = incumbentEstablished(lifecycle, record.contract)
+            if ready.ok:
+              established = true
+              break
+            sleepMilliseconds(config.pollS * 1000)
+          if not established:
+            fail("the incumbent is not owned by its own persistent service: " & why,
+                 ExitIncumbentUnknown)
+        # The incumbent is stopped through **its own unit**, so that the
+        # unit is inactive again and the restoration can start it. A
+        # stop of the engine alone would leave the unit active, and the
+        # restoration would then start nothing.
+        let stopError = lifecycle.backend.incumbentUnitStop(record.contract.unit)
         if stopError.len > 0:
           fail(stopError, ExitIncumbentUnknown)
       let stopDeadline = monotonicSeconds() + float(config.stopTimeoutS)
@@ -563,6 +695,13 @@ proc restore*(lifecycle: Lifecycle): (int, JsonNode) =
   ## The lock is acquired with a **bounded wait**: the operation that
   ## triggered this one may still hold it, and an operation that gives
   ## up at once would leave the recovery obligation unexecuted.
+  ##
+  ## The **deployment gate** comes first: the restoration mutates the
+  ## incumbent, and only the qualified artifact may do it.
+  let (gated, why, gateDetail) = deploymentGate(lifecycle)
+  if not gated:
+    fail("the deployment gate refused the restoration: " & why,
+         ExitControllerMismatch, gateDetail)
   if not lifecycle.store.acquireLockWithin(lifecycle.config.lockWaitS):
     fail("another lifecycle operation holds the lock " & lifecycle.store.lockPath, ExitLockBusy)
   try:
@@ -590,6 +729,13 @@ proc reconcile*(lifecycle: Lifecycle): (int, JsonNode) =
   ##
   ## It is the path that the service manager takes when the engine's unit
   ## fails. It restores the incumbent and it never resumes the activation.
+  ##
+  ## The **deployment gate** comes first: the reconciliation mutates the
+  ## incumbent, and only the qualified artifact may do it.
+  let (gated, why, gateDetail) = deploymentGate(lifecycle)
+  if not gated:
+    fail("the deployment gate refused the reconciliation: " & why,
+         ExitControllerMismatch, gateDetail)
   if not lifecycle.store.acquireLockWithin(lifecycle.config.lockWaitS):
     fail("another lifecycle operation holds the lock " & lifecycle.store.lockPath, ExitLockBusy)
   try:

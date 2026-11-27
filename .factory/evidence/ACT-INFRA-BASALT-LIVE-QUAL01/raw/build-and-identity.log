@@ -1,0 +1,31 @@
+=== the build and the identities ===
+the compiler is pinned: Nim Compiler Version 2.2.4
+the C toolchain: zig cc -target x86_64-linux-gnu (the inference host carries no compiler)
+the options: --os:linux --cpu:amd64 --hints:off -d:release
+the target: linux/amd64
+the executable: ELF 64-bit LSB executable, x86-64, dynamically linked,
+               interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.0.0
+
+the digest of the executable:
+19c6568f55ca24312f74a2ddf214ba840541c43096d9cc067a4460827e352256
+  the build on the workstation
+  the copy that was transferred to the host
+  the copy that is installed: /opt/basalt/bin/basaltctl
+  the copy that executed the fixture and the activation on the host
+
+the behavioural fixture on the live target: 44 [OK], 0 [FAILED], exit code 0
+the ansible tests of the role and of its wiring: 82, no failure
+
+--- the repository state ---
+the changed files:
+  ansible/roles/basalt/defaults/main.yml          the amended residency policy
+  ansible/roles/basalt/templates/basaltctl.json.j2  the rendered policy
+  ansible/roles/basalt/files/restore-incumbent.sh   the corrected out-of-band path
+  ansible/tests/test_basalt_lifecycle_wiring.py     the policy of the role
+  nim/basaltctl/README.md                           the properties of the controller
+  nim/basaltctl/src/backend.nim                     the parser and the boundary
+  nim/basaltctl/src/exec.nim                        the capture of the commands
+  nim/basaltctl/src/model.nim                       the default policy
+  nim/basaltctl/src/util.nim                        the reading from an offset
+  nim/basaltctl/tests/test_lifecycle.nim            the witnesses
+no push and no merge

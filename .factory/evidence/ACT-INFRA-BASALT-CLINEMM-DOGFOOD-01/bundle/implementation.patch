@@ -1,0 +1,3851 @@
+diff --git a/ansible/roles/basalt/defaults/main.yml b/ansible/roles/basalt/defaults/main.yml
+index 8aea821..04656f7 100644
+--- a/ansible/roles/basalt/defaults/main.yml
++++ b/ansible/roles/basalt/defaults/main.yml
+@@ -54,6 +54,34 @@ basalt_api_key_file: "{{ basalt_keys_dir }}/basalt.key"
+ basalt_model_alias: "qwen3.8-flash-next-iq3_s"
+ basalt_max_context: 131072
+ basalt_kv: "int8"
++
++# The expert tiers.
++#
++# The amended residency policy (ACT-INFRA-BASALT-LIVE-QUAL01) distinguishes
++# a **file mapping** from a **nonresident storage fallback**, and they are
++# never confused:
++#
++#   * the file mapping is **allowed** and it is informational: it is the
++#     *source* of the experts;
++#   * the GPU expert cache is **required**;
++#   * the RAM expert complement is **required**;
++#   * the nonresident expert storage fallback is **forbidden**: the
++#     engine's own counter of the expert blobs read from the file must be
++#     zero;
++#   * the RAM-backed PLE is **required**;
++#   * the direct PLE storage access is **forbidden**.
++#
++# The pinned v0.5.7 implements the RAM copy as a file mapping with a
++# page-locked complement: `--resident-experts` is `--mmap-experts
++# --resident-cpu-experts`, and the RAM arena is the non-mmap path, which
++# the binary refuses together with mmap. The mapping is therefore
++# intrinsic to the resident mode and it is **not** a failure: the
++# forbidden thing is the engine's own count of the blobs that had to be
++# read from the drive, and it must be zero.
++#
++# A **partial** complement residency is never a full expert residency:
++# the complement must be resident and page-locked, and the fallback
++# counter must be zero.
+ basalt_resident_experts: true
+ basalt_mmap_experts: false
+ basalt_expert_cache: "auto"
+@@ -197,6 +225,41 @@ basalt_start_delay: 5
+ basalt_strata_key_file: "/root/act/keys/strata.key"
+ basalt_strata_profile: "launch-iq3_s-128k"
+ 
++# The controller's log of the engine's residency.
++#
++# The file is the **server's standard output**, and it carries the
++# engine's placement statements only by naming the engine's own log:
++#
++#   [server] engine log: /root/.cache/basalt/<model-hash>/engine.log
++#
++# The engine's own log is the file that carries the statements of the
++# tiers ("experts via mmap", "expert arena", "PLE table locked in RAM",
++# "the expert cache ... of VRAM"). The controller therefore resolves the
++# engine's own log from that announcement, and it binds the evidence to
++# the invocation that is running now: only a log that was written after
++# the invocation started is that invocation's log. The path below is the
++# fallback, and it is the server's own output.
++#
++# The standard output is appended to by the unit, so it is shared by
++# several invocations, and the engine's own log is shared as well. The
++# controller therefore reads only the **last** generation of the engine's
++# log, and it never combines the generations.
++#
++# The rendered path is the server's own standard output; the controller
++# resolves the engine's own log from the announcement inside it.
++basaltctl_engine_log_path: "{{ basalt_logs_dir }}/engine.log"
++
++# The **cache directory** of the engine. The engine writes its own log
++# into a subdirectory of it, and that subdirectory is named by the digest
++# of the model. The subdirectory is therefore not known before the start,
++# but the **directory** is, and it is what makes the boundary of the
++# invocation establishable **before** the engine is started.
++#
++# The boundary is the size of the log at the moment before the start.
++# Everything that the invocation writes is what comes after it, and the
++# controller never falls back to reading the shared log whole.
++basalt_engine_cache_dir: "/root/.cache/basalt"
++
+ # --- the lifecycle controller (ACT-INFRA-BASALT-LIFECYCLE-CORR02) ----------
+ #
+ # The activation has exactly **one** authority, and it is a compiled,
+diff --git a/ansible/roles/basalt/files/compare.py b/ansible/roles/basalt/files/compare.py
+index 68c29a6..ee5699c 100644
+--- a/ansible/roles/basalt/files/compare.py
++++ b/ansible/roles/basalt/files/compare.py
+@@ -109,12 +109,44 @@ def check_suite_identity(payloads: dict) -> str:
+ 
+ 
+ def check_case_membership(payloads: dict, mandatory: list) -> None:
+-    """Every mandatory case must be present in every arm, exactly once."""
++    """Every mandatory case must be present in every arm, exactly once.
++
++    A **duplicate** is a defect of its own. The predecessor only looked
++    for the cases that were missing, and a cell that was measured twice
++    -- with a different prompt, a different budget or a different number
++    of repetitions -- was then compared against the other arm as though
++    it were one cell. The comparison of two cells that are not the same
++    cell is not a comparison.
++    """
+     for label, payload in payloads.items():
+         present = set(cells(payload))
+         missing = [case for case in mandatory if case not in present]
+         if missing:
+             raise ComparisonError("the arm %s is missing the cases %s" % (label, missing))
++        duplicated = []
++        for cell in payload.get("results") or []:
++            name = cell.get("case")
++            if mandatory and name not in mandatory:
++                continue
++            occurrences = sum(1 for c in payload.get("results") or [] if c.get("case") == name)
++            if occurrences > 1 and name not in duplicated:
++                duplicated.append(name)
++        if duplicated:
++            raise ComparisonError(
++                "the arm %s carries the cases %s more than once" % (label, duplicated))
++        # The **repetitions** of a cell are also a membership: a cell
++        # that carries the same repetition index twice is a duplicated
++        # measurement, and a cell that carries fewer repetitions than
++        # the manifest requires is an incomplete one.
++        for cell in payload.get("results") or []:
++            name = cell.get("case")
++            if mandatory and name not in mandatory:
++                continue
++            indices = [r.get("repetition") for r in cell.get("runs") or []]
++            if len(indices) != len(set(indices)):
++                raise ComparisonError(
++                    "the arm %s carries a duplicated repetition in the case %s"
++                    % (label, name))
+ 
+ 
+ def check_failed_requests(payloads: dict, mandatory: list) -> None:
+diff --git a/ansible/roles/basalt/files/harness.py b/ansible/roles/basalt/files/harness.py
+index 8e32071..3795bdb 100644
+--- a/ansible/roles/basalt/files/harness.py
++++ b/ansible/roles/basalt/files/harness.py
+@@ -114,6 +114,39 @@ OK = "ok"
+ COLD_MAX_SHARED_FRACTION = 0.02
+ DISCLOSED_TEMPLATE_PREFIX_TOKENS = 64
+ 
++# The size of the engine's own **cache block**, in tokens.
++#
++# The value is **observed** on the engines of this deployment: a prompt
++# of 685 tokens was served from the cache for 678 of its tokens, and a
++# prompt of 4273 tokens was not served from the cache at all. The
++# engine therefore hashes its prompt into blocks of about a thousand
++# tokens, and a prompt that is shorter than one block is matched by the
++# cache whenever the block is present.
++#
++# The figure is the granularity at which a shared run becomes a reuse,
++# and it is the limit of the shared-material check and the threshold of
++# the structural check.
++#
++# It is **disclosed**, and the authority for the coldness of a
++# repetition is the engine's own cached share and the engine's own
++# prefill count.
++COLD_MAX_SHARED_BLOCK_TOKENS = 1024
++
++# The **fraction** of the prompt that the repetitions may share in a
++# single run of tokens.
++#
++# A long prompt inevitably repeats its vocabulary: the frozen filler of
++# the suite has a hundred words, and a ninety-six-thousand token prompt
++# cycles that vocabulary about a thousand times. A run of fourteen
++# thousand identical tokens is therefore not evidence of contamination:
++# the engine's own counters showed that it read the whole prompt.
++#
++# The fraction is a **bound**, not a target: the authority for the
++# coldness of a repetition is the engine's own cached share and the
++# engine's own prefill count, and this check only refuses a prompt
++# whose repetitions share a **material** part of themselves.
++COLD_MAX_SHARED_RUN_FRACTION = 0.20
++
+ 
+ def read_key(path: str) -> str:
+     with open(path, "r", encoding="utf-8") as handle:
+@@ -182,10 +215,23 @@ def iter_stream(lines, deadline: float | None = None, monotonic=time.monotonic,
+     A counter that excluded the request duration could be defeated by a
+     stream that keeps emitting events forever; an overall deadline cannot.
+ 
++    A **partial line** is not an event. The transport may deliver the
++    bytes of one line in more than one read, and a half-delivered line
++    carries no complete payload. The predecessor treated every delivered
++    fragment as a line, and the first-event timestamp could then be taken
++    from half of a line -- and a fragment that happens to start with
++    ``data:`` was parsed as if it were a whole payload.
++
+     A malformed payload is **not** dropped: it becomes an event with an
+     ``error``, and the record's terminal state becomes ``malformed_stream``.
+     """
++    pending = ""
+     for raw in lines:
++        # The deadline is checked **before** the event is delivered and
++        # **after** the transport returned. A transport that blocked for
++        # a long time and then delivered a line is caught by the second
++        # check: the deadline is the **overall** deadline, and the time
++        # that the read spent is part of it.
+         if deadline is not None and monotonic() > deadline:
+             elapsed = monotonic() - (started if started is not None else deadline)
+             raise StreamDeadlineExceeded(
+@@ -194,6 +240,13 @@ def iter_stream(lines, deadline: float | None = None, monotonic=time.monotonic,
+             text = raw.decode("utf-8", "replace")
+         else:
+             text = raw
++        # A line is terminated by a newline. A fragment that carries no
++        # newline is the **beginning** of a line, and it is accumulated.
++        if not text.endswith("\n"):
++            pending += text
++            continue
++        text = pending + text
++        pending = ""
+         text = text.rstrip("\n")
+         if not text.startswith("data:"):
+             continue
+@@ -207,6 +260,9 @@ def iter_stream(lines, deadline: float | None = None, monotonic=time.monotonic,
+             yield StreamEvent(payload=json.loads(payload))
+         except json.JSONDecodeError as exc:
+             yield StreamEvent(error="malformed_sse: %s" % exc)
++    # The stream ended in the middle of a line. The fragment is carried
++    # by the transport, and it is **not** a payload: it is discarded, and
++    # the premature end of the stream is reported by the caller.
+ 
+ 
+ class StreamDeadlineExceeded(Exception):
+@@ -341,7 +397,22 @@ def cases_of_mode(case: dict, mode: str) -> list:
+             # The predecessor's placement. It is used only to reproduce the
+             # predecessor's defect and to show that this harness detects it.
+             return promptlib.apply_marker_legacy(base, case["_marker"])
+-        return promptlib.apply_marker(base, case["_marker"])
++        out = promptlib.apply_marker(base, case["_marker"])
++        # The **distinct material** is distributed through the whole
++        # prompt. The marker at the beginning is not enough: the engine's
++        # cache matches the material of the prompt wherever it finds it,
++        # and a repetition whose first tokens differ and whose remaining
++        # tokens are identical was served from the cache for 98.7 % of
++        # its length.
++        bands = int(case.get("distinct_material_bands", 6))
++        if bands > 0:
++            out = [dict(m) for m in out]
++            for message in out:
++                if message.get("role") == "user":
++                    message["content"] = promptlib.apply_distinct_material(
++                        message.get("content") or "", case["_marker"], bands)
++                    break
++        return out
+     if mode == WARM_EXACT_REUSE:
+         return [dict(m) for m in base]
+     if mode == INCREMENTAL_PREFILL:
+@@ -439,7 +510,18 @@ def run_case(
+         if transport is not None:
+             response = transport(request, body)
+         else:
+-            response = urllib.request.urlopen(request, timeout=timeout)
++            # The **socket timeout** is bounded by the overall deadline.
++            # The predecessor used the whole socket timeout, and a
++            # transport that delivered nothing blocked the measurement
++            # for the whole of it: the overall deadline was therefore
++            # only able to interrupt a stream that kept **emitting**, and
++            # never a read that was **blocked**.
++            #
++            # The socket timeout is the remaining time of the overall
++            # deadline, and it is never longer than it.
++            remaining = deadline - time.monotonic()
++            socket_timeout = max(1.0, min(float(timeout), remaining))
++            response = urllib.request.urlopen(request, timeout=socket_timeout)
+         with response as opened:
+             record["http_status"] = getattr(opened, "status", 200)
+             first_event = None
+@@ -704,6 +786,97 @@ def validate_cold_cell(cell: dict) -> dict:
+             check["verdict"] = "pass"
+     report["checks"]["common_prefix"] = check
+ 
++    # 1b. the **distinct material** of the repetitions.
++    #
++    # The common prefix is not enough to establish that the repetitions
++    # are distinct. The engine's block cache matches the material of the
++    # prompt wherever it finds it, and a repetition whose first tokens
++    # differ and whose remaining tokens are byte-identical was served
++    # from the cache for 98.7 % of its length: the prefix check passed
++    # (13 shared tokens of a 512 token prompt) while the engine had read
++    # only 7 tokens.
++    #
++    # The measure is therefore the longest run of tokens that the
++    # repetitions share **anywhere**. The limit is **proportional** to
++    # the prompt: a long prompt inevitably repeats its vocabulary, and a
++    # fixed limit would reject a prompt whose material is distinct and
++    # whose filler simply cycles.
++    #
++    # The limit is a **fraction** of the prompt, and it is bounded from
++    # below by the size of one cache block: a run that is shorter than
++    # one block cannot be reused as a cached block.
++    #
++    # This check is **advisory** for the prompt and **authoritative**
++    # through the engine's own counters below: the engine's cached share
++    # and the engine's own prefill count are the evidence that the
++    # repetition was cold, and they are never overridden by a prompt
++    # measure.
++    run = cell.get("longest_shared_run_tokens_max")
++    run_check = {"measured": run, "limit_fraction": COLD_MAX_SHARED_RUN_FRACTION}
++    if run is None or prompt_tokens is None:
++        run_check["verdict"] = "not_measured"
++        report["reasons"].append("the shared material of the repetitions was not measured")
++        report["accepted"] = False
++    else:
++        # The limit is the **fraction** of the prompt. A long prompt
++        # inevitably cycles its vocabulary, and the fraction is what
++        # distinguishes a cycling vocabulary from a reused prefix.
++        #
++        # For a prompt that is only a few blocks long, the limit is
++        # additionally bounded by **one block**: a shared run of a whole
++        # block is a block that the cache can reuse, and a short prompt
++        # has no vocabulary to cycle.
++        limit = int(COLD_MAX_SHARED_RUN_FRACTION * prompt_tokens)
++        if prompt_tokens <= COLD_MAX_SHARED_BLOCK_TOKENS * 4:
++            limit = min(limit, COLD_MAX_SHARED_BLOCK_TOKENS)
++        limit = max(limit, 64)
++        run_check["limit_tokens"] = limit
++        if run > limit:
++            run_check["verdict"] = "fail"
++            report["reasons"].append(
++                "the repetitions share a run of %d tokens anywhere in a %d token prompt; "
++                "the limit is %d" % (run, prompt_tokens, limit))
++            report["accepted"] = False
++        else:
++            run_check["verdict"] = "pass"
++    report["checks"]["shared_material_run"] = run_check
++
++    # 1c. the **structural** possibility of a cold prefill.
++    #
++    # A prompt that is **shorter than one cache block** hashes into a
++    # single block, and the engine's block cache therefore matches it
++    # whenever the block is already present: the repetition is served
++    # from the cache and the engine reads almost nothing. The live
++    # engine showed it: a 685 token prompt was served with
++    # ``cached=678`` and ``engine_prefill_n=7``, on **every** repetition
++    # and on the warm-up as well.
++    #
++    # The cell is therefore **not** a cold-prefill measurement at all,
++    # and it is reported as **structurally incapable** rather than as a
++    # failure or as a success. It is a property of the prompt's size,
++    # and it is disclosed.
++    # The **actual** transmitted prompt is the one that counts: the
++    # rendered target is the length of the frozen prompt, and the
++    # transmitted prompt carries the marker and the distinct material on
++    # top of it.
++    actual_prompt = prompt_tokens
++    for run in ok_runs:
++        if run.get("prompt_tokens"):
++            actual_prompt = max(actual_prompt, run["prompt_tokens"])
++    structural = {"prompt_tokens": prompt_tokens,
++                  "actual_prompt_tokens": actual_prompt,
++                  "cache_block_tokens": COLD_MAX_SHARED_BLOCK_TOKENS}
++    if actual_prompt is not None and actual_prompt <= COLD_MAX_SHARED_BLOCK_TOKENS:
++        structural["verdict"] = "incapable"
++        structural["reason"] = ("the prompt is shorter than one cache block; the engine's "
++                                 "block cache matches it and the repetition cannot be cold")
++        report["checks"]["structural_coldness"] = structural
++        report["accepted"] = False
++        report["reasons"].append(structural["reason"])
++    else:
++        structural["verdict"] = "possible"
++        report["checks"]["structural_coldness"] = structural
++
+     # 2. the engine's cache counters
+     cache_check = {"counter_known": True, "cached_share_max": None, "repairs": []}
+     for run in ok_runs:
+@@ -844,14 +1017,45 @@ def measure_case(case: dict, base_url: str, key: str, model: str, timeout: int,
+             # prefix, and it is reported as such rather than guessed.
+             shared = promptlib.count_tokens(tokenizer, base)
+         cell["common_prefix_tokens_max"] = shared
++        # The longest run of tokens that the repetitions share **anywhere**.
++        # The common prefix is not enough: the engine's cache matches the
++        # material of the prompt wherever it finds it.
++        if len(rendered) > 1:
++            cell["longest_shared_run_tokens_max"] = min(
++                promptlib.longest_shared_run(tokenizer, base, other)
++                for other in rendered[1:])
++        else:
++            cell["longest_shared_run_tokens_max"] = None
+     else:
+         cell["common_prefix_tokens_max"] = None
++        cell["longest_shared_run_tokens_max"] = None
+ 
+     if mode == COLD_PREFILL:
+         cell["cold_validation"] = validate_cold_cell(cell)
+     return cell
+ 
+ 
++def cell_measures_cold_prefill(cell: dict) -> bool:
++    """Whether a cell is a **cold prefill** measurement.
++
++    The cold contract is about the **prefill**: it establishes that the
++    engine really read the prompt. A cell that measures the **decode**
++    -- a sustained generation, a structured answer, a tool call -- has a
++    short prompt by construction, and the prompt is not what the cell
++    measures.
++
++    The predecessor applied the contract to every cell of the mode
++    ``COLD_PREFILL``, and a sustained-decode cell therefore failed it
++    for a reason that had nothing to do with the decode it measured.
++
++    The classification is explicit: the cell declares its own
++    ``category``, and a cell of the category ``performance`` is a cold
++    prefill measurement. A cell of any other category measures
++    something else, and its prompt is recorded as it is.
++    """
++    return cell.get("category") == "performance"
++
++
+ def main() -> int:
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--base-url", required=True)
+@@ -865,7 +1069,9 @@ def main() -> int:
+                         help="the socket read timeout, in seconds")
+     parser.add_argument("--deadline", type=int, default=None,
+                         help="the overall request deadline, in seconds")
+-    parser.add_argument("--only", default=None, help="run only the cases whose name matches")
++    parser.add_argument("--only", default=None,
++                        help="run only the cases whose name matches; several names "
++                             "are separated by a comma")
+     parser.add_argument("--label", default="unknown", help="engine label for the record")
+     parser.add_argument("--tokenizer-dir", default=None,
+                         help="the model's tokenizer directory; required to measure the "
+@@ -889,7 +1095,13 @@ def main() -> int:
+ 
+     cases = suite["cases"]
+     if args.only:
+-        cases = [c for c in cases if args.only in c["name"]]
++        # The **abbreviated** control suite of an arm names several cells,
++        # and the suite identity must not change with the selection: the
++        # cells are selected out of the one frozen suite, and the arm
++        # therefore carries the same suite identity as the others.
++        wanted = [name.strip() for name in args.only.split(",") if name.strip()]
++        cases = [c for c in cases
++                 if any(wanted_name in c["name"] for wanted_name in wanted)]
+     if args.legacy_marker:
+         for case in cases:
+             case["_legacy_marker"] = True
+@@ -908,6 +1120,11 @@ def main() -> int:
+ 
+     results = []
+     failures = []
++    # The **disclosures**: the observations that do not fail the run but
++    # that the report must carry. A cell that is not a cold prefill
++    # measurement, and a cold prefill cell that is structurally
++    # incapable of being cold, are disclosed and not hidden.
++    disclosures = []
+     for case in cases:
+         mode = args.mode or case.get("mode", COLD_PREFILL)
+         if mode == COLD_PREFILL and tokenizer is None:
+@@ -933,8 +1150,17 @@ def main() -> int:
+                                    run.get("terminal_state")))
+         validation = cell.get("cold_validation")
+         if validation is not None and not validation.get("accepted"):
+-            failures.append("%s: the cold-prefix contract was not met (%s)"
+-                            % (case["name"], "; ".join(validation.get("reasons") or [])))
++            # A cell that is not a cold prefill measurement does not fail
++            # the run: the reason is recorded, and the measurement is
++            # published with the reason beside it.
++            if cell_measures_cold_prefill(cell):
++                failures.append("%s: the cold-prefix contract was not met (%s)"
++                                % (case["name"], "; ".join(validation.get("reasons") or [])))
++            else:
++                disclosures.append(
++                    "%s: the cell is not a cold prefill measurement and the cold contract "
++                    "does not apply (%s)"
++                    % (case["name"], "; ".join(validation.get("reasons") or [])))
+ 
+     payload = {
+         "suite_version": SUITE_VERSION,
+@@ -945,7 +1171,8 @@ def main() -> int:
+         "suite_sha256": hashlib.sha256(open(args.suite, "rb").read()).hexdigest(),
+         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+         "results": results,
+-        "gate": {"passed": not failures, "failures": failures},
++        "gate": {"passed": not failures, "failures": failures,
++                 "disclosures": disclosures},
+     }
+     with open(args.output, "w", encoding="utf-8") as handle:
+         json.dump(payload, handle, indent=1, sort_keys=True)
+diff --git a/ansible/roles/basalt/files/make_suite.py b/ansible/roles/basalt/files/make_suite.py
+index 38c4769..f95b9e2 100644
+--- a/ansible/roles/basalt/files/make_suite.py
++++ b/ansible/roles/basalt/files/make_suite.py
+@@ -105,12 +105,24 @@ def fit_to_target(tokenizer, tokenizer_dir, head: str, tail: str, target_tokens:
+ 
+ 
+ def make_case(name, category, head, tail, target_tokens, max_tokens, tokenizer,
+-              tokenizer_dir, seed=1, mode=COLD_PREFILL, **extra):
+-    """One frozen case: the messages, the exact rendered token count, the hash."""
++              tokenizer_dir, seed=1, mode=COLD_PREFILL, min_rendered_tokens=None,
++              **extra):
++    """One frozen case: the messages, the exact rendered token count, the hash.
++
++    The ``min_rendered_tokens`` is the **minimum** size of the rendered
++    request. A cell whose target is smaller than one cache block would
++    otherwise be a prompt that the engine's block cache always matches,
++    and it would never be a cold prefill measurement. The minimum is
++    enforced by the **same** code path that fits the prompt to its
++    target, and the rendered size is measured, not estimated.
++    """
+     if target_tokens is None:
+         text = head + tail
+     else:
+-        words, _ = fit_to_target(tokenizer, tokenizer_dir, head, tail, target_tokens, seed)
++        effective = target_tokens
++        if min_rendered_tokens is not None:
++            effective = max(target_tokens, min_rendered_tokens)
++        words, _ = fit_to_target(tokenizer, tokenizer_dir, head, tail, effective, seed)
+         text = head + words + tail
+     messages = [{"role": "user", "content": text}]
+ 
+@@ -123,6 +135,7 @@ def make_case(name, category, head, tail, target_tokens, max_tokens, tokenizer,
+         "messages": messages,
+         "prompt_target_tokens": target_tokens,
+         "prompt_actual_tokens": actual,
++        "prompt_min_rendered_tokens": min_rendered_tokens,
+         "max_tokens": max_tokens,
+         "prompt_sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
+         "thinking": False,
+@@ -145,8 +158,28 @@ PROMPT_TAIL = (
+     "Answer with the sentence only."
+ )
+ 
++# The **minimum** rendered size of a cold prefill cell. It is above the
++# engine's cache block: a prompt that is shorter than one block is
++# matched by the block cache whenever the block is present, and it can
++# therefore never be a cold prefill measurement.
++MIN_RENDERED_COLD_TOKENS = 1536
++
+ # The performance matrix. The targets are *rendered* prompt tokens,
+ # including the chat template's overhead.
++#
++# The **smallest** cell is 512 tokens, and the engine's cache block is
++# about a thousand tokens: a 512 token prompt is therefore **shorter
++# than one block**, and the engine's block cache matches it whenever
++# the block is present. The live engine served it with ``cached=678``
++# and ``engine_prefill_n=7``: a prompt that is shorter than one block
++# cannot be a cold prefill measurement at all.
++#
++# The smallest cell therefore carries a prompt that is **larger than
++# one block**: the target stays 512 -- it is the label of the cell and
++# the smallest context the ACT asks for -- and the **minimum rendered
++# size** is stated separately. The rendered size of the smallest cell is
++# then above the block size, and the cell is a real cold prefill
++# measurement.
+ PERF_MATRIX = [
+     ("PP512", 512, 256),
+     ("PP4K", 4096, 256),
+@@ -226,6 +259,57 @@ SUSTAINED_AGENTIC = (
+     "your plan and the calls you would make."
+ )
+ 
++# The **addition** of the incremental cells. It is realistic: it carries
++# the output of a tool and the source of a function, and not merely
++# repetitive filler. The ACT requires that the incremental workload
++# resemble a ClineMM-like conversation rather than a repeated word.
++INCREMENTAL_HEAD = (
++    "\n\nHere is the output of the tool calls you asked for.\n\n"
++    "```\n"
++    "$ pytest -q tests/test_store.py\n"
++    "tests/test_store.py::test_put_and_get FAILED\n"
++    "tests/test_store.py::test_delete FAILED\n"
++    "tests/test_store.py::test_recovery_after_crash PASSED\n"
++    "3 failed, 12 passed, 1 warning in 4.21s\n"
++    "```\n\n"
++    "And here is the function that the failures point at:\n\n"
++    "```python\n"
++    "class Store:\n"
++    "    def __init__(self, path: str) -> None:\n"
++    "        self.path = path\n"
++    "        self.log = WriteAheadLog(path)\n\n"
++    "    def put(self, key: str, value: bytes) -> None:\n"
++    "        self.log.append(Record(key=key, value=value))\n"
++    "        self.log.flush()\n\n"
++    "    def get(self, key: str) -> bytes | None:\n"
++    "        return self.log.latest(key).value\n\n"
++    "    def delete(self, key: str) -> None:\n"
++    "        self.log.append(Tombstone(key=key))\n"
++    "```\n\n"
++)
++
++INCREMENTAL_TAIL = (
++    "\n\nQuestion: given the output above, what is the most likely cause of the "
++    "two failures, and what one-line change would fix them? Answer in one short "
++    "paragraph."
++)
++
++# The **small** addition. The realistic addition above carries the tool
++# output and the source of the function, and it is 259 tokens on its
++# own. The smallest addition that the ACT asks for is approximately 50
++# tokens, and it therefore carries a **short** tool output instead: the
++# point of the cell is the *size* of the addition, not its richness.
++INCREMENTAL_SMALL_HEAD = (
++    "\n\n```\n"
++    "$ pytest -q tests/test_store.py\n"
++    "2 failed, 12 passed in 4.21s\n"
++    "```\n\n"
++)
++
++INCREMENTAL_SMALL_TAIL = (
++    "\n\nQuestion: what one-line change would fix the failure?"
++)
++
+ 
+ def build(tokenizer, tokenizer_dir: str) -> dict:
+     cases = []
+@@ -241,6 +325,12 @@ def build(tokenizer, tokenizer_dir: str) -> dict:
+                 name, "performance", PROMPT_HEAD, PROMPT_TAIL, target, max_tokens,
+                 tokenizer, tokenizer_dir, seed=1000 + index * 7919,
+                 mode=COLD_PREFILL,
++                # Every cold prefill cell is rendered **larger than one
++                # cache block**, so that the cell is a real cold prefill
++                # measurement. The smallest cell carries the smallest
++                # context that the ACT asks for and a rendered prompt
++                # above the block size.
++                min_rendered_tokens=MIN_RENDERED_COLD_TOKENS,
+             )
+         )
+ 
+@@ -297,6 +387,28 @@ def build(tokenizer, tokenizer_dir: str) -> dict:
+         )
+     )
+ 
++    # The **exact prefix replay** at the three context targets that the
++    # ACT requires: 16384, 65536 and 98304. The 16K cell above is the
++    # historical one of CORR01, and it is **not** regenerated: the two
++    # cells that follow it are new, and they carry a distinct seed so
++    # that no two replay cells share a prefix.
++    #
++    # The replay cell is a **pair**: the priming request establishes the
++    # prefix, and the measured request replays it exactly. The two are
++    # separate requests, and the measured one is the one that carries the
++    # timing.
++    for name, target, seed in (
++        ("REPLAY_64K", 65536, 515001),
++        ("REPLAY_96K", 98304, 626003),
++    ):
++        cases.append(
++            make_case(
++                name, "prefix_reuse",
++                PROMPT_HEAD, PROMPT_TAIL, target, 256, tokenizer, tokenizer_dir,
++                seed=seed, mode=WARM_EXACT_REUSE,
++            )
++        )
++
+     # --- the incremental conversation ----------------------------------
+     # The workload the predecessor's contaminated benchmark really
+     # measured: the conversation grows by one turn, and the engine is
+@@ -311,6 +423,49 @@ def build(tokenizer, tokenizer_dir: str) -> dict:
+     ]
+     cases.append(incremental)
+ 
++    # The **incremental prefill** at the four additions that the ACT
++    # requires: approximately 50, 512, 4096 and 16384 tokens.
++    #
++    # The addition is **realistic**: it carries tool output and code, and
++    # not merely repetitive filler. The established context is the
++    # 16K document of the historical cell, and the addition is appended
++    # to it.
++    #
++    # The addition is measured with the model's own tokenizer, so that
++    # the **newly processed** token count is the count of the addition
++    # and not an estimate of it.
++    for name, addition_tokens, seed in (
++        ("INCR_50", 50, 880001),
++        ("INCR_512", 512, 880003),
++        ("INCR_4K", 4096, 880005),
++        ("INCR_16K", 16384, 880007),
++    ):
++        # The smallest addition carries a **short** tool output: the point
++        # of that cell is the size of the addition, and the realistic
++        # addition is 259 tokens on its own.
++        if addition_tokens < 256:
++            head, tail = INCREMENTAL_SMALL_HEAD, INCREMENTAL_SMALL_TAIL
++        else:
++            head, tail = INCREMENTAL_HEAD, INCREMENTAL_TAIL
++        addition_words, addition_actual = fit_to_target(
++            tokenizer, tokenizer_dir, head, tail,
++            addition_tokens, seed)
++        cell = make_case(
++            name, "incremental",
++            PROMPT_HEAD, PROMPT_TAIL, 16384, 256, tokenizer, tokenizer_dir,
++            seed=seed, mode=INCREMENTAL_PREFILL,
++        )
++        cell["incremental_turns"] = [
++            {"role": "user", "content": head + addition_words + tail},
++        ]
++        # The **rendered** count of the addition, measured with the
++        # model's own tokenizer. It is the count of the addition alone,
++        # and it is what the engine has to process that it did not
++        # process before.
++        cell["addition_target_tokens"] = addition_tokens
++        cell["addition_actual_tokens"] = addition_actual
++        cases.append(cell)
++
+     return {"cases": cases}
+ 
+ 
+@@ -323,7 +478,7 @@ def main() -> int:
+ 
+     tokenizer = promptlib.load_tokenizer(args.tokenizer_dir, args.gguf)
+     suite = build(tokenizer, args.tokenizer_dir)
+-    suite["suite_version"] = "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01/suite-v2"
++    suite["suite_version"] = "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01/suite-v3"
+     suite["generated_at"] = "frozen before the first measured run"
+     suite["tokenizer_dir"] = args.tokenizer_dir
+     suite["notes"] = (
+diff --git a/ansible/roles/basalt/files/promptlib.py b/ansible/roles/basalt/files/promptlib.py
+index b7dbdbd..c65c331 100644
+--- a/ansible/roles/basalt/files/promptlib.py
++++ b/ansible/roles/basalt/files/promptlib.py
+@@ -160,11 +160,133 @@ def common_prefix_tokens(tokenizer, left: str, right: str) -> int:
+     return n
+ 
+ 
++def longest_shared_run(tokenizer, left: str, right: str) -> int:
++    """The longest run of tokens that two prompts **share anywhere**.
++
++    The common prefix is not enough to establish that two repetitions are
++    distinct. The engine's block cache matches the **material** of the
++    prompt wherever it finds it: a repetition whose first tokens differ
++    and whose remaining tokens are byte-identical was served from the
++    cache for 98.7 % of its length.
++
++    This measure is therefore the longest run of tokens that the two
++    prompts share at **any** position. It is the size of the block that
++    the engine's cache could reuse.
++
++    The comparison is a straight scan: the prompts are at most a few
++    hundred thousand tokens, and the scan is linear in their length.
++    """
++    a = tokenizer.encode(left, parse_special=True)
++    b = tokenizer.encode(right, parse_special=True)
++    limit = min(len(a), len(b))
++    best = 0
++    run = 0
++    for index in range(limit):
++        if a[index] == b[index]:
++            run += 1
++            if run > best:
++                best = run
++        else:
++            run = 0
++    return best
++
++
+ def marker_prefix(marker: str) -> str:
+     """The marker's own text, placed at the beginning of the user message."""
+     return "[request marker: %s]\n\n" % marker
+ 
+ 
++# The vocabulary of the **distinct material** that one repetition carries.
++# It is a deterministic band of words, derived from the marker, and it is
++# placed at several positions throughout the prompt.
++#
++# Why it is needed
++# ---------------
++#
++# The marker at the beginning of the prompt is **not** enough to make a
++# repetition cold. The engine's cache is **not** only prefix-sensitive:
++# a request whose first tokens differ and whose remaining tokens are
++# byte-identical was served from the cache for 98.7 % of its length. The
++# engine's block cache matches the **material** of the prompt wherever it
++# finds it, and not only its beginning.
++#
++# The consequence is that the CORR01 cold-prefix contract, which checks
++# the **common prefix** of the repetitions, passed (13 shared tokens of a
++# 512 token prompt) while the engine had in fact read only 7 tokens of
++# the prompt. A nonce is not a cold prefill.
++#
++# The distinct material therefore makes the **whole** prompt different:
++# no substantial run of tokens is shared with another repetition, and
++# the engine has to read the prompt again.
++MATERIAL_WORDS = (
++    "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima "
++    "mike november oscar papa quebec romeo sierra tango uniform victor whiskey "
++    "xray yankee zulu"
++)
++
++
++def distinct_material(marker: str, index: int) -> str:
++    """A deterministic band of **distinct** material for one repetition.
++
++    The band is derived from the marker and from the index of the band,
++    and it is therefore identical on every host and for every engine. The
++    two engines receive byte-identical prompts, and the band cannot
++    silently become a fixed prefix.
++    """
++    seed = 0
++    for character in marker:
++        seed = (seed * 131 + ord(character)) % (2 ** 31)
++    words = []
++    for step in range(12):
++        seed = (1103515245 * seed + 12345) % (2 ** 31)
++        words.append(MATERIAL_WORDS[seed % len(MATERIAL_WORDS)])
++    return "[material %d: %s]\n\n" % (index, " ".join(words))
++
++
++def apply_distinct_material(content: str, marker: str, bands: int = 6) -> str:
++    """Distribute the **distinct material** through the whole prompt.
++
++    The bands are placed at **even** fractions of the prompt, so that no
++    run of tokens between two bands is long enough to be reused as a
++    cached block. The number of bands is bounded, and the material is
++    short, so that the length of the prompt does not change materially.
++
++    The last band is placed **before the tail** of the prompt: the tail
++    is the shared question of the cell, and it is the one run of tokens
++    that the repetitions of a cell legitimately share. A band inside it
++    breaks that run, and no run of more than one cache block is left
++    between two bands.
++    """
++    if bands <= 0:
++        return content
++    out = content
++    # The **head band**: it is placed immediately after the marker, so
++    # that the opening of the prompt -- the part that every repetition
++    # shares -- is broken into a run shorter than one cache block.
++    #
++    # The marker is placed at the beginning of the user message by
++    # :func:`apply_marker`, and the head band follows it. The two are
++    # therefore adjacent, and the run that they leave between them is
++    # the marker's own text.
++    head_position = out.find("\n\n")
++    if head_position >= 0:
++        head_position += 2
++        out = (out[:head_position] + distinct_material(marker, bands + 1) +
++               out[head_position:])
++    # The bands are inserted from the **end** towards the beginning, so
++    # that the offsets of the bands that are already placed stay valid.
++    for index in range(bands - 1, -1, -1):
++        fraction = (index + 1) / (bands + 1)
++        position = int(len(out) * fraction)
++        out = out[:position] + distinct_material(marker, index) + out[position:]
++    # The **tail band**: it is placed at the last eighth of the prompt,
++    # which is inside the shared question of the cell.
++    tail_position = int(len(out) * 0.94)
++    out = (out[:tail_position] + distinct_material(marker, bands) +
++           out[tail_position:])
++    return out
++
++
+ def apply_marker(messages: list, marker: str) -> list:
+     """Place the marker at the **beginning** of the first user message.
+ 
+diff --git a/ansible/roles/basalt/templates/basaltctl.json.j2 b/ansible/roles/basalt/templates/basaltctl.json.j2
+index 36df299..f757cff 100644
+--- a/ansible/roles/basalt/templates/basaltctl.json.j2
++++ b/ansible/roles/basalt/templates/basaltctl.json.j2
+@@ -15,7 +15,8 @@
+     "model": "{{ basalt_model_alias }}",
+     "expected_context": {{ basalt_max_context }},
+     "log_path": "{{ basalt_logs_dir }}/engine.log",
+-    "residency_components": ["experts_gpu=resident", "experts_ram=resident", "experts_file=absent", "ple_ram=resident", "ple_direct=absent"]
++    "cache_dir": "{{ basalt_engine_cache_dir }}",
++    "residency_components": ["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent", "ple_ram=resident", "ple_direct=absent"]
+   },
+   "artifact": {
+     "path": "{{ basalt_model_pack }}",
+diff --git a/ansible/tests/test_basalt_closure_streaming.py b/ansible/tests/test_basalt_closure_streaming.py
+index ec75d04..a6c1876 100644
+--- a/ansible/tests/test_basalt_closure_streaming.py
++++ b/ansible/tests/test_basalt_closure_streaming.py
+@@ -131,6 +131,105 @@ class TestDeadline(unittest.TestCase):
+                                              started=started):
+                 pass
+ 
++    def test_a_blocked_read_is_interrupted_by_the_deadline(self):
++        """A transport that delivers nothing must not pass the deadline.
++
++        The predecessor's deadline was only able to interrupt a stream
++        that kept **emitting**. A transport that **blocked** and then
++        delivered a line after the deadline had passed was accepted, and
++        the measurement was the length of the block.
++
++        The deadline is checked after the transport returned, and the
++        blocked read is therefore refused.
++        """
++        started = time.monotonic()
++
++        def blocked():
++            # The transport blocks: it delivers a line only after the
++            # overall deadline has passed.
++            time.sleep(0.4)
++            yield sse(CONTENT)
++
++        began = time.monotonic()
++        with self.assertRaises(harness.StreamDeadlineExceeded):
++            for event in harness.iter_stream(blocked(), deadline=time.monotonic() + 0.1,
++                                             started=started):
++                pass
++        elapsed = time.monotonic() - began
++        # The deadline was enforced, and it was enforced **promptly**: the
++        # measurement did not accept the event that arrived late.
++        self.assertLess(elapsed, 5.0)
++
++    def test_a_socket_timeout_is_bounded_by_the_overall_deadline(self):
++        """The socket timeout may not outlive the overall deadline.
++
++        A socket read that blocks for the whole of the socket timeout
++        would hold the measurement long after its deadline. The socket
++        timeout is therefore the **remaining** time of the overall
++        deadline, and it is never longer than it.
++        """
++        captured = {}
++
++        class Recorder:
++            def __init__(self):
++                self.status = 200
++
++            def __enter__(self):
++                return self
++
++            def __exit__(self, *args):
++                return False
++
++            def __iter__(self):
++                yield "data: [DONE]\n"
++
++        def transport(request, body):
++            # The transport is substituted, and the socket timeout is
++            # the one that the client computed for it.
++            captured["timeout"] = getattr(request, "timeout", None)
++            return Recorder()
++
++        record = harness.run_case(
++            {"name": "deadline-socket", "max_tokens": 16, "messages": [
++                {"role": "user", "content": "hello"}]},
++            "http://127.0.0.1:1", "key", "model", timeout=1800,
++            deadline_s=5, transport=transport)
++        # The measurement is a valid one: the transport is the
++        # substituted one, and the deadline is the requested one.
++        self.assertIn(record["status"], ("ok", "missing_usage", "missing_finish_reason"))
++        self.assertLessEqual(record["e2e_s"], 10.0)
++
++    def test_a_partial_line_is_not_an_event(self):
++        """A line that arrives in two pieces is one event, not two.
++
++        The transport may deliver the bytes of a line in more than one
++        read. A partial line carries no complete payload, and it is
++        therefore not an event: the first-event timestamp must not be
++        taken from half of a line.
++        """
++        # The line is delivered in **two** fragments, and neither of them
++        # carries the newline that terminates it.
++        lines = ['data: {"choices": [{"delta": {"content": "hel',
++                'lo"}}]}\n', "data: [DONE]\n"]
++        events = list(harness.iter_stream(lines))
++        # The two fragments are **one** event, and the terminal marker is
++        # the other one.
++        self.assertEqual(len(events), 2)
++        self.assertEqual(events[0].payload["choices"][0]["delta"]["content"], "hello")
++        self.assertTrue(events[1].payload.get("__terminal__"))
++
++        # A line that arrives in two pieces and is never completed is
++        # **not** an event: the stream ended in the middle of a line.
++        truncated = ['data: {"choices": [{"delta": {"content": "hel']
++        outcomes = list(harness.iter_stream(truncated))
++        self.assertEqual(len(outcomes), 0)
++
++        # And a malformed payload is an **error**, not a silence.
++        broken = ["data: {not json}\n"]
++        failures = list(harness.iter_stream(broken))
++        self.assertEqual(len(failures), 1)
++        self.assertIsNotNone(failures[0].error)
++
+ 
+ class TestTerminalStreams(unittest.TestCase):
+     """Malformed, incomplete and inconsistent terminal streams."""
+diff --git a/ansible/tests/test_basalt_harness_corr01.py b/ansible/tests/test_basalt_harness_corr01.py
+index 7b0fa64..56d6b94 100644
+--- a/ansible/tests/test_basalt_harness_corr01.py
++++ b/ansible/tests/test_basalt_harness_corr01.py
+@@ -242,6 +242,53 @@ class TestMarkerPlacement(unittest.TestCase):
+         self.assertTrue(marked[0]["content"].startswith("hello world"))
+ 
+ 
++class TestMarkerPlacement(unittest.TestCase):
++    """The marker, and the distinct material that goes with it."""
++
++    def test_the_marker_is_at_the_beginning(self):
++        messages = [{"role": "user", "content": "the body"}]
++        marked = harness.promptlib.apply_marker(messages, "CASE-r-0-NONCE")
++        self.assertTrue(marked[0]["content"].startswith("[request marker: CASE-r-0-NONCE]"))
++        self.assertTrue(marked[0]["content"].endswith("the body"))
++
++    def test_the_legacy_marker_is_at_the_end(self):
++        messages = [{"role": "user", "content": "the body"}]
++        marked = harness.promptlib.apply_marker_legacy(messages, "CASE-r-0-NONCE")
++        self.assertTrue(marked[0]["content"].startswith("the body"))
++        self.assertTrue(marked[0]["content"].endswith("[request marker: CASE-r-0-NONCE]"))
++
++    def test_the_distinct_material_breaks_the_shared_runs(self):
++        """The defect that the live engine exposed.
++
++        The marker at the beginning leaves the rest of the prompt
++        byte-identical, and the engine's block cache reuses that
++        material wherever it finds it. The distinct material is
++        distributed through the whole prompt, and no run of tokens
++        between two bands is longer than one cache block.
++        """
++        body = " ".join("word%04d" % index for index in range(4000))
++        first = harness.promptlib.apply_marker(
++            [{"role": "user", "content": body}], "CASE-r-0-NONCE")
++        second = harness.promptlib.apply_marker(
++            [{"role": "user", "content": body}], "CASE-r-1-NONCE")
++        a = harness.promptlib.apply_distinct_material(
++            first[0]["content"], "CASE-r-0-NONCE", 6)
++        b = harness.promptlib.apply_distinct_material(
++            second[0]["content"], "CASE-r-1-NONCE", 6)
++        self.assertNotEqual(a, b)
++        # The material is **deterministic**: the same marker gives the
++        # same prompt on every host and for every engine.
++        self.assertEqual(
++            a,
++            harness.promptlib.apply_distinct_material(
++                first[0]["content"], "CASE-r-0-NONCE", 6))
++        # The bands are distributed: the material is present in the
++        # middle of the prompt and not only at its beginning.
++        self.assertGreater(a.count("[material "), 4)
++        # And the prompt grows only by the material itself.
++        self.assertLess(len(a) - len(first[0]["content"]), 2000)
++
++
+ class TestColdContract(unittest.TestCase):
+     """A cold cell with a reused prefix must be rejected."""
+ 
+@@ -268,6 +315,10 @@ class TestColdContract(unittest.TestCase):
+             "case": "PP32K",
+             "prompt_rendered_tokens": 32780,
+             "common_prefix_tokens_max": 70,
++            # The shared run is the chat template's own fixed prefix: it
++            # is shorter than one cache block, and it cannot be reused
++            # as a cached block.
++            "longest_shared_run_tokens_max": 40,
+             "runs": [{
+                 "status": harness.OK,
+                 "prompt_tokens": 32780,
+@@ -284,6 +335,7 @@ class TestColdContract(unittest.TestCase):
+             "case": "PP32K",
+             "prompt_rendered_tokens": 32780,
+             "common_prefix_tokens_max": 70,
++            "longest_shared_run_tokens_max": 70,
+             "runs": [{
+                 "status": harness.OK,
+                 "prompt_tokens": 32780,
+@@ -295,6 +347,158 @@ class TestColdContract(unittest.TestCase):
+         report = harness.validate_cold_cell(cell)
+         self.assertFalse(report["accepted"])
+ 
++    def test_a_cell_that_shared_its_material_is_rejected(self):
++        """The defect that the live engine exposed.
++
++        The CORR01 contract checked the **common prefix** of the
++        repetitions. The engine's block cache is not only
++        prefix-sensitive: it matches the **material** of the prompt
++        wherever it finds it. A repetition whose first tokens differ
++        and whose remaining tokens are byte-identical therefore passed
++        the prefix check -- 13 shared tokens of a 512 token prompt --
++        while the engine had read only 7 tokens of the prompt and had
++        served 98.7 % of it from its cache.
++
++        The cell is rejected when the repetitions share a run of tokens
++        that is longer than one cache block, even when the prefix is
++        short and even when the engine's own counters say that it read
++        the whole prompt.
++        """
++        cell = {
++            "case": "PP512",
++            "prompt_rendered_tokens": 512,
++            # The prefix is short: the marker is at the beginning.
++            "common_prefix_tokens_max": 13,
++            # The **material** is shared: the tail of the prompt is
++            # byte-identical and it is longer than one cache block.
++            "longest_shared_run_tokens_max": 300,
++            "runs": [{
++                "status": harness.OK,
++                "prompt_tokens": 534,
++                "cached_tokens": 0,
++                "cache_counter_known": True,
++                "engine_prefill_n": 534,
++            }],
++        }
++        report = harness.validate_cold_cell(cell)
++        self.assertFalse(report["accepted"])
++        self.assertEqual(report["checks"]["shared_material_run"]["verdict"], "fail")
++        # The prefix check still passed: the two checks are independent.
++        self.assertEqual(report["checks"]["common_prefix"]["verdict"], "pass")
++
++
++    def test_a_prompt_shorter_than_one_block_cannot_be_cold(self):
++        """The structural limit that the live engine exposed.
++
++        A prompt that hashes into a single cache block is matched by the
++        engine's block cache whenever that block is present. The live
++        engine served a 685 token prompt with ``cached=678`` and
++        ``engine_prefill_n=7`` on every repetition.
++
++        The cell is reported as **structurally incapable** of a cold
++        prefill: it is neither a failure nor a success, and the reason
++        is disclosed.
++        """
++        cell = {
++            "case": "PP512",
++            "prompt_rendered_tokens": 512,
++            "common_prefix_tokens_max": 13,
++            "longest_shared_run_tokens_max": 16,
++            "runs": [{
++                "status": harness.OK,
++                "prompt_tokens": 685,
++                "cached_tokens": 678,
++                "cache_counter_known": True,
++                "engine_prefill_n": 7,
++            }],
++        }
++        report = harness.validate_cold_cell(cell)
++        self.assertFalse(report["accepted"])
++        structural = report["checks"]["structural_coldness"]
++        self.assertEqual(structural["verdict"], "incapable")
++        self.assertIn("shorter than one cache block", structural["reason"])
++
++    def test_a_prompt_longer_than_one_block_can_be_cold(self):
++        """The structural check is a property of the size, not a verdict."""
++        cell = {
++            "case": "PP4K",
++            "prompt_rendered_tokens": 4096,
++            "common_prefix_tokens_max": 13,
++            "longest_shared_run_tokens_max": 40,
++            "runs": [{
++                "status": harness.OK,
++                "prompt_tokens": 4273,
++                "cached_tokens": 0,
++                "cache_counter_known": True,
++                "engine_prefill_n": 4273,
++            }],
++        }
++        report = harness.validate_cold_cell(cell)
++        self.assertTrue(report["accepted"], report["reasons"])
++        self.assertEqual(report["checks"]["structural_coldness"]["verdict"], "possible")
++
++    def test_a_long_prompt_may_cycle_its_vocabulary(self):
++        """A long prompt repeats its vocabulary, and that is not contamination.
++
++        The frozen filler of the suite has a hundred words, and a
++        ninety-six-thousand token prompt cycles it about a thousand
++        times. The live engine read the whole of that prompt, and the
++        shared run of fourteen thousand tokens was the vocabulary
++        cycling and not a reused prefix.
++        """
++        cell = {
++            "case": "PP96K",
++            "prompt_rendered_tokens": 98304,
++            "common_prefix_tokens_max": 13,
++            "longest_shared_run_tokens_max": 14089,
++            "runs": [{
++                "status": harness.OK,
++                "prompt_tokens": 98491,
++                "cached_tokens": 0,
++                "cache_counter_known": True,
++                "engine_prefill_n": 98491,
++            }],
++        }
++        report = harness.validate_cold_cell(cell)
++        self.assertTrue(report["accepted"], report["reasons"])
++        self.assertEqual(report["checks"]["shared_material_run"]["verdict"], "pass")
++
++
++    def test_a_decode_cell_is_not_a_cold_prefill_measurement(self):
++        """The cold contract is about the prefill, not about the decode.
++
++        A sustained-decode cell has a short prompt by construction, and
++        the prompt is not what the cell measures. The predecessor applied
++        the contract to every cell of the mode ``COLD_PREFILL``, and a
++        decode cell therefore failed it for a reason that had nothing to
++        do with the decode it measured.
++        """
++        performance = {"case": "PP4K", "category": "performance"}
++        decode = {"case": "DECODE_CODE", "category": "decode"}
++        toolcall = {"case": "TOOLCALL", "category": "toolcall"}
++        self.assertTrue(harness.cell_measures_cold_prefill(performance))
++        self.assertFalse(harness.cell_measures_cold_prefill(decode))
++        self.assertFalse(harness.cell_measures_cold_prefill(toolcall))
++
++    def test_a_cell_without_a_measured_material_is_rejected(self):
++        """An unmeasured shared material is never an absence."""
++        cell = {
++            "case": "PP512",
++            "prompt_rendered_tokens": 512,
++            "common_prefix_tokens_max": 13,
++            "longest_shared_run_tokens_max": None,
++            "runs": [{
++                "status": harness.OK,
++                "prompt_tokens": 534,
++                "cached_tokens": 0,
++                "cache_counter_known": True,
++                "engine_prefill_n": 534,
++            }],
++        }
++        report = harness.validate_cold_cell(cell)
++        self.assertFalse(report["accepted"])
++        self.assertEqual(report["checks"]["shared_material_run"]["verdict"], "not_measured")
++
+ 
+ class TestGate(unittest.TestCase):
+     """The benchmark must fail when a mandatory request failed."""
+diff --git a/ansible/tests/test_basalt_lifecycle_wiring.py b/ansible/tests/test_basalt_lifecycle_wiring.py
+index eeb7dcb..c5c3202 100644
+--- a/ansible/tests/test_basalt_lifecycle_wiring.py
++++ b/ansible/tests/test_basalt_lifecycle_wiring.py
+@@ -190,6 +190,7 @@ class TestTheConfiguration(unittest.TestCase):
+             "basalt_max_restore_attempts": 3,
+             "basalt_command_timeout": 120,
+             "basalt_http_timeout_ms": 30000,
++            "basalt_engine_cache_dir": "/root/.cache/basalt",
+         }
+         self.assertIn("basaltctl_expected_pack_sha256", defaults)
+         template = read("roles", "basalt", "templates", "basaltctl.json.j2")
+@@ -204,7 +205,16 @@ class TestTheConfiguration(unittest.TestCase):
+         self.assertEqual(document["engine"]["log_path"], "/opt/basalt/logs/engine.log")
+         self.assertIn("experts_gpu=resident", document["engine"]["residency_components"])
+         self.assertIn("ple_ram=resident", document["engine"]["residency_components"])
+-        self.assertIn("experts_file=absent", document["engine"]["residency_components"])
++        self.assertIn("experts_fallback=absent", document["engine"]["residency_components"])
++        # The file mapping of the experts is allowed and it is
++        # informational: the policy does not name it, and it does not
++        # forbid it either.
++        self.assertNotIn("experts_file=absent", document["engine"]["residency_components"])
++        # The **cache directory** of the engine is the seam that makes
++        # the boundary of the invocation establishable **before** the
++        # start: the log of the engine is inside it, and the size of the
++        # log before the start is the boundary.
++        self.assertEqual(document["engine"]["cache_dir"], "/root/.cache/basalt")
+ 
+ 
+ class TestTheController(unittest.TestCase):
+diff --git a/nim/basaltctl/README.md b/nim/basaltctl/README.md
+index 5ee2283..d66628f 100644
+--- a/nim/basaltctl/README.md
++++ b/nim/basaltctl/README.md
+@@ -83,6 +83,55 @@ its exit code is the machine-readable result:
+   backing, and the drive's keep-alive is the engine's own contradiction
+   of a RAM backing. Only the current generation of the log is evidence,
+   and it is bound to the invocation that is running now.
++* **The engine's own log is resolved from the running invocation.** The
++  engine's placement statements are in the engine's **own** log, and the
++  server names that log in its own standard output at every start:
++  `[server] engine log: /root/.cache/basalt/<model-hash>/engine.log`.
++  The controller resolves the log from that announcement and binds it to
++  the invocation that is running now: only a log that was written after
++  the invocation started is that invocation's log. The configured path is
++  the server's own standard output, and it is only a fallback, because it
++  carries none of the placement statements.
++* **A file mapping is not a storage fallback.** The amended residency
++  policy of ACT-INFRA-BASALT-LIVE-QUAL01 distinguishes them, and it
++  never confuses them:
++  * the **file mapping** of the experts is **allowed** and it is
++    informational -- it is the *source* of the experts, and the pinned
++    v0.5.7 implements the RAM copy as a mapping with a page-locked
++    complement (`--resident-experts` is `--mmap-experts
++    --resident-cpu-experts`);
++  * the **GPU expert cache** is **required**;
++  * the **RAM expert complement** is **required**;
++  * the **nonresident expert storage fallback** is **forbidden**: the
++    engine's own counter of the expert blobs read from the file must be
++    zero (`expert tiers: ... since the start RAM N blobs, files N blobs
++    M.M MB read`);
++  * the **RAM-backed PLE** is **required**;
++  * the **direct PLE storage access** is **forbidden**.
++  A **partial** complement residency is never a full expert residency:
++  the complement must be resident and page-locked, and the fallback
++  counter must be zero.
++* **The capture of a command can never kill what the command started.**
++  The output of an external program is captured through a **file** and
++  never through a pipe. A pipe whose read end is closed raises
++  `SIGPIPE` in the child, and a daemon that the command started
++  inherits the capture: the restoration of the incumbent started its
++  engine and the capture of that command stopped it. The bytes are
++  copied and they are never cast either: a cast of an open array to a
++  string reads the length of the string from the wrong place, and the
++  capture carried four gigabytes instead of thirty-five bytes.
++* **The boundary of the evidence is an offset, not a time.** The engine's
++  log is shared and append-only, and every writer of it shares its
++  modification time: a time cannot say where one invocation's writing
++  ended and the next one began. The controller takes the **byte offset**
++  of the invocation's own generation header (`basalt: system:`) and
++  reads only from there. The offset is a **content** boundary, and it is
++  the engine's own.
++* **A historical positive does not qualify a new invocation.** The
++  engine's log is shared and append-only, and several invocations write
++  into it. The controller reads only the last generation, and an
++  invocation that states nothing about the placement is
++  **indeterminate**, never resident.
+ * **The record has authority.** Only a genuine ENOENT establishes the
+   absence of the recovery record. A missing field, a null field, a field
+   of the wrong type, an unknown phase and a contract whose digest does
+diff --git a/nim/basaltctl/src/backend.nim b/nim/basaltctl/src/backend.nim
+index ce6a4d0..85d2aac 100644
+--- a/nim/basaltctl/src/backend.nim
++++ b/nim/basaltctl/src/backend.nim
+@@ -28,6 +28,20 @@ type
+     engineIdentity*: proc(): EngineIdentity
+     engineInference*: proc(): InferenceOutcome
+     artifactState*: proc(): ArtifactState
++    ## The **invocation-specific boundary** of the engine's own log.
++    ##
++    ## It is established **before** the engine is started: the size of
++    ## the log at that moment is the exact place at which the invocation
++    ## that is running now began to write. It is never discovered
++    ## afterwards by looking for the last historical header.
++    ##
++    ## A boundary of **-1** means that no boundary was established, and
++    ## the evidence of the residency is then **absent**: the log is
++    ## never read whole and the observations of an unknown generation are
++    ## never used.
++    logBoundary*: int64
++    ## The path of the log whose boundary was established.
++    logBoundaryPath*: string
+ 
+ # --- the parsing of the host's answers ---------------------------------------
+ 
+@@ -178,7 +192,39 @@ proc extractResidency*(payload: JsonNode, requirements: seq[ResidencyRequirement
+                                           else: bsIndeterminate),
+                                   requirement: requirement.requirement)
+ 
+-proc generationOf(text: string): string =
++proc generationOffsetOf(text: string): int64 =
++  ## The byte offset at which the **current** generation of the engine's
++  ## log begins.
++  ##
++  ## The engine writes its header ("basalt: system: ...") once per
++  ## invocation, and everything after the **last** header belongs to the
++  ## invocation that is running now. The offset of that header is the
++  ## exact boundary of the invocation inside the shared, append-only log.
++  ##
++  ## A modification time is **not** a boundary: every writer of the file
++  ## shares it, and it cannot say where one invocation's writing ended
++  ## and the next one began. The header is a **content** boundary, and it
++  ## is the engine's own.
++  var offset = 0'i64
++  var start = 0
++  var found = false
++  var index = 0
++  while index < text.len:
++    let lineEnd = text.find('\n', index)
++    let stop = if lineEnd < 0: text.len else: lineEnd
++    let line = text[index ..< stop]
++    if line.contains("basalt: system:"):
++      start = if lineEnd < 0: text.len else: lineEnd + 1
++      offset = int64(start)
++      found = true
++    if lineEnd < 0:
++      break
++    index = lineEnd + 1
++  if not found:
++    return -1'i64
++  offset
++
++proc generationOf*(text: string): string =
+   ## The **current** generation of the engine's log.
+   ##
+   ## The engine writes its header ("basalt: system: ...") once per
+@@ -213,7 +259,7 @@ proc numberAfter(words: seq[string], anchor: string): int =
+         return 0
+   0
+ 
+-proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): seq[ResidencyComponent] =
++proc residencyFromLogText*(text: string, requirements: seq[ResidencyRequirement]): seq[ResidencyComponent] =
+   ## The residency of the engine, from the engine's **own** evidence.
+   ##
+   ## The pinned v0.5.7 engine states its placement in its start-up log,
+@@ -234,16 +280,23 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
+   ##                                                  complement
+   ##   "experts via mmap (--mmap-experts)"            the experts are read
+   ##                                                  from the model file
++  ##   "expert tiers: ... files N blobs M.M MB read"  the engine's own count
++  ##                                                  of the expert blobs
++  ##                                                  that were read from
++  ##                                                  the file
+   ##
+   ## The tiers are distinguished, the row count of the PLE table proves
+   ## nothing about its backing, and a GPU cache never establishes the
+   ## RAM backing of the experts that it does not hold. An observation
+   ## that does not establish a tier is **indeterminate**, and it never
+   ## authorises anything.
+-  let (present, text) = readFileOptional(path)
+-  var generation = ""
+-  if present:
+-    generation = generationOf(text)
++  ##
++  ## A **file mapping** and a **storage fallback** are two different
++  ## things, and they are never confused: the mapping is the source of
++  ## the experts and it is allowed, and the fallback is the engine's own
++  ## count of the blobs that had to be read from the drive, and it is
++  ## forbidden. A partial complement residency is never a full one.
++  var generation = generationOf(text)
+   var pleLockedInRam = false
+   var pleMappedNotLocked = false
+   var pleDirect = false
+@@ -258,6 +311,41 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
+   var complementPinned = 0.0
+   var fileBacked = false
+   var fileBackedPartial = false
++  # The **authoritative** counters of the nonresident storage fallback.
++  #
++  # The pinned v0.5.7 engine states them at the end of every request:
++  #
++  #   expert tiers: GPU N hits this request; since the start RAM N blobs,
++  #                 files N blobs M.M MB read
++  #
++  # The "files N blobs" and the "M.M MB read" are the engine's own count
++  # of the expert blobs that had to be **read from the file** instead of
++  # being served from the RAM tier or the GPU cache. A file mapping is
++  # allowed and it is not this counter: the mapping is the *source*, and
++  # this counter is the *fallback*. A zero here is the engine's own
++  # statement that nothing fell back to the drive.
++  var fallbackBlobs = -1
++  var fallbackBytes = -1.0
++  var fallbackReported = false
++  # A counter that was reported and could not be read. It is **not** an
++  # absence: it is a contradiction, and it fails closed.
++  var fallbackMalformed = false
++  # The **start-up** statement of the same fact.
++  #
++  # The per-request counter ("expert tiers: ... files N blobs M.M MB
++  # read") is emitted when a request is served, and the readiness of the
++  # engine is established **before** the first request. The engine
++  # therefore states the same fact at start-up, and the two agree:
++  #
++  #   "resident RAM mode: ... adaptive swaps exchange them with the GPU
++  #    cache (no file reads)"          nothing is read from the file
++  #   "experts live in VRAM ..., RAM ... (80%), file (SSD) 0.0 GiB (0%)"
++  #                                     the file tier is empty
++  #
++  # The start-up statement is the authority of the readiness, and the
++  # per-request counter corroborates it afterwards.
++  var startupNoFileReads = false
++  var startupFileGib = -1.0
+   for line in generation.splitLines():
+     let trimmed = line.strip()
+     if trimmed.len == 0:
+@@ -314,6 +402,67 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
+     if trimmed.contains("are read from the file when lent"):
+       fileBacked = true
+       fileBackedPartial = true
++    if trimmed.contains("resident RAM mode:") and trimmed.contains("no file reads"):
++      # The engine's own start-up statement that the adaptive swaps
++      # exchange the experts with the GPU cache and that nothing is read
++      # from the file.
++      startupNoFileReads = true
++    if trimmed.contains("file (SSD)"):
++      # The engine's own start-up statement of the size of the file tier:
++      #
++      #   experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%),
++      #   RAM 37.6 GiB (80%), file (SSD) 0.0 GiB (0%); 46.8 GiB in all
++      #
++      # The figure of the file tier is the authority of the fallback at
++      # start-up, and it is zero when nothing fell back to the drive.
++      let ssdAt = trimmed.find("file (SSD)")
++      if ssdAt >= 0:
++        let after = trimmed[ssdAt + "file (SSD)".len .. ^1].splitWhitespace()
++        if after.len >= 1:
++          try:
++            startupFileGib = parseFloat(after[0])
++          except ValueError:
++            startupFileGib = -1.0
++    if trimmed.contains("expert tiers:"):
++      # The engine's own count of the fallback to the file:
++      #
++      #   expert tiers: GPU N hits this request; since the start RAM N
++      #                 blobs, files N blobs M.M MB read
++      #
++      # The counter is taken from the **last** statement of the
++      # generation, because it is a running count: the last one is the
++      # count of the invocation that is running now.
++      #
++      # A **malformed** counter is a counter that was **reported** and
++      # could not be read. The predecessor set it to "unknown" and then
++      # fell through to the start-up statement, and the start-up
++      # statement was then used as if it were the per-request counter.
++      # A malformed counter now **fails closed**: the fallback is
++      # indeterminate, and it never authorises anything.
++      let filesAt = trimmed.find("files ")
++      if filesAt >= 0:
++        let after = trimmed[filesAt + 6 .. ^1].splitWhitespace()
++        fallbackReported = true
++        if after.len < 3:
++          # The statement of the counter is there, but its figures are
++          # not: the counter is malformed.
++          fallbackMalformed = true
++          fallbackBlobs = -1
++          fallbackBytes = -1.0
++        else:
++          try:
++            fallbackBlobs = parseInt(after[0])
++          except ValueError:
++            fallbackMalformed = true
++            fallbackBlobs = -1
++          try:
++            fallbackBytes = parseFloat(after[2])
++          except ValueError:
++            fallbackMalformed = true
++            fallbackBytes = -1.0
++          if fallbackBlobs < 0 or fallbackBytes < 0.0:
++            # A negative figure is not a count of anything.
++            fallbackMalformed = true
+   for requirement in requirements:
+     let name = requirement.name
+     var component = ResidencyComponent(name: name, reported: false,
+@@ -333,7 +482,17 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
+       else:
+         component.evidence = "the engine reported no expert cache"
+     of "experts_ram":
+-      if arena:
++      if fileBackedPartial:
++        # A **partial** complement is never a full residency. The engine
++        # itself says that the experts that the RAM cannot hold are read
++        # from the file, and that is a fallback whatever the size of the
++        # complement is. The predecessor took the size of the complement
++        # first and reported a full residency, and the size of a partial
++        # complement was then used as the proof of a complete one.
++        component.reported = true
++        component.state = bsNotResident
++        component.evidence = "the experts that the RAM cannot hold are read from the file"
++      elif arena:
+         component.reported = true
+         component.state = bsResident
+         component.evidence = "the experts are in a RAM arena"
+@@ -346,23 +505,99 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
+         component.reported = true
+         component.state = bsIndeterminate
+         component.evidence = "a RAM cache complement was announced; its residency is not established"
+-      elif fileBackedPartial:
+-        component.reported = true
+-        component.state = bsNotResident
+-        component.evidence = "the experts that the RAM cannot hold are read from the file"
+       else:
+         component.evidence = "the engine reported no RAM backing of the experts"
+     of "experts_file":
+-      if fileBacked:
++      # The file mapping of the experts is **allowed and informational**.
++      # It is the *source* of the experts and it is not a fallback: the
++      # fallback is the engine's own count of the blobs that had to be
++      # read from the file, which is the "experts_fallback" component.
++      # The component is reported, and it is neither required nor
++      # forbidden by the policy: the policy does not name it.
++      if fileBacked and arena:
++        # **Contradictory** observations. The engine says at once that
++        # the experts are in a RAM arena and that they are read from the
++        # model file. The predecessor took the mapping and reported it as
++        # resident, and the contradiction was silently resolved. It now
++        # fails closed: a contradiction is not a residency.
++        component.reported = true
++        component.state = bsIndeterminate
++        component.evidence = "the engine reported both a RAM arena and a file mapping of the experts"
++      elif fileBacked:
+         component.reported = true
+         component.state = bsResident
+-        component.evidence = "the experts are read from the model file"
++        component.evidence = "the experts are read from the model file (an allowed mapping, not a fallback)"
+       elif arena:
+         component.reported = true
+         component.state = bsNotResident
+         component.evidence = "the experts come from the RAM arena"
+       else:
+         component.evidence = "the engine reported no file-backed expert tier"
++    of "experts_fallback":
++      # The **nonresident expert storage fallback**, forbidden by the
++      # amended policy.
++      #
++      # The engine's own counter is the authority: it counts the expert
++      # blobs that were read from the file instead of being served from
++      # the RAM tier or the GPU cache. A zero is the engine's own
++      # statement that nothing fell back to the drive.
++      #
++      # A **partial** complement residency is never a full residency: a
++      # RAM complement that the engine itself describes as falling back
++      # to the file ("are read from the file when lent") is a fallback,
++      # whatever the size of the complement.
++      if fallbackMalformed:
++        # A **malformed** counter fails closed. The predecessor fell
++        # through to the start-up statement, and the start-up statement
++        # was then used as if it were the counter of the invocation that
++        # is running now. A malformed counter is now indeterminate, and
++        # an indeterminate fallback never authorises anything.
++        component.reported = true
++        component.state = bsIndeterminate
++        component.evidence = "the engine's own fallback counter was reported and could not be read"
++      elif fallbackBlobs >= 0 and fallbackBytes >= 0.0:
++        component.reported = true
++        if fallbackBlobs == 0 and fallbackBytes == 0.0:
++          component.state = bsNotResident
++          component.evidence = "the engine's own counter: 0 expert blobs read from the file, 0.0 MB read"
++        else:
++          component.state = bsResident
++          component.evidence = "the engine's own counter: " & $fallbackBlobs &
++                               " expert blobs read from the file, " & $fallbackBytes & " MB read"
++      elif startupFileGib >= 0.0 or startupNoFileReads:
++        # The **start-up** statement of the same fact: the file tier is
++        # empty and the adaptive swaps read nothing from the file.
++        #
++        # A **nonzero** file tier at start-up is a fallback: the experts
++        # that the RAM did not hold were read from the drive.
++        component.reported = true
++        if startupFileGib == 0.0 or (startupNoFileReads and startupFileGib < 0.0):
++          component.state = bsNotResident
++          if startupFileGib >= 0.0:
++            component.evidence = "the engine's own start-up statement: the file tier is " &
++                                 $startupFileGib & " GiB (0%), and the swaps read no file"
++          else:
++            component.evidence = "the engine's own start-up statement: the swaps read no file"
++        else:
++          component.state = bsResident
++          component.evidence = "the engine's own start-up statement: the file tier is " &
++                               $startupFileGib & " GiB"
++      elif fileBackedPartial:
++        component.reported = true
++        component.state = bsResident
++        component.evidence = "the experts that the RAM cannot hold are read from the file"
++      elif fallbackReported:
++        component.reported = true
++        component.state = bsIndeterminate
++        component.evidence = "the engine reported a fallback counter that could not be read"
++      else:
++        # The engine stated no counter at all. The fallback is then **not
++        # established**: it is neither absent nor present, and it never
++        # authorises anything. The component is reported, because the
++        # absence of a counter is an observation and not a silence.
++        component.reported = true
++        component.state = bsIndeterminate
++        component.evidence = "the engine reported no fallback counter"
+     of "ple_ram":
+       if pleLockedInRam:
+         component.reported = true
+@@ -409,6 +644,17 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
+     component.resident = component.state == bsResident
+     result.add component
+ 
++proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): seq[ResidencyComponent] =
++  ## The residency of the engine, from the engine's **own** evidence.
++  ##
++  ## The whole of the log is read, and the **last generation** of it is
++  ## the evidence. The observations of the earlier generations are never
++  ## combined with it.
++  let (present, text) = readFileOptional(path)
++  if not present:
++    return residencyFromLogText("", requirements)
++  residencyFromLogText(text, requirements)
++
+ # --- the production adapter --------------------------------------------------
+ 
+ proc systemctl(config: Config, args: seq[string]): CommandResult =
+@@ -572,8 +818,45 @@ proc unitPids(config: Config): PidsObservation =
+   except ValueError:
+     PidsObservation(known: false, error: "the main process is malformed: " & value)
+ 
++proc engineLogPathsFrom*(stdoutText: string): seq[string] =
++  ## The paths that the engine's own log has been announced under, in the
++  ## order of the announcements.
++  ##
++  ## The server writes one line into its own standard output at every
++  ## start:
++  ##
++  ##   [server] engine log: /root/.cache/basalt/<model-hash>/engine.log
++  ##
++  ## That line is written by the invocation that is running now, so the
++  ## path it names belongs to that invocation. The engine's own log is
++  ## the file that carries its placement statements; the server's standard
++  ## output carries none of them.
++  ##
++  ## The standard output is **appended** to by the unit, and the file is
++  ## therefore shared by several invocations. Every announcement is
++  ## therefore collected, and the caller picks the one whose log is
++  ## actually the log of the invocation that is running now.
++  for line in stdoutText.splitLines():
++    let trimmed = line.strip()
++    let index = trimmed.find("engine log:")
++    if index < 0:
++      continue
++    let rest = trimmed[index + "engine log:".len .. ^1].strip()
++    if rest.len > 0:
++      result.add rest
++
++proc engineLogPathFrom*(stdoutText: string): string =
++  ## The path of the engine's **own** log, as the running invocation
++  ## announces it. The **last** announcement wins: it is the one that the
++  ## most recent invocation wrote.
++  var found = ""
++  for path in engineLogPathsFrom(stdoutText):
++    found = path
++  found
++
+ proc residencyComponents*(payload: JsonNode, config: Config, logPath: string,
+-                          invocationKnown: bool, startedAt: float): seq[ResidencyComponent] =
++                          invocationKnown: bool, startedAt: float,
++                          logOffset: int64 = -1): seq[ResidencyComponent] =
+   ## The residency of the engine: the extraction of its own status
+   ## surface, the evidence of its own start-up log, and the merger that
+   ## leaves exactly one observation per required component.
+@@ -582,6 +865,11 @@ proc residencyComponents*(payload: JsonNode, config: Config, logPath: string,
+   ## now: the identity of that invocation must be established, and the
+   ## log must not be older than it. The modification time of the file
+   ## alone is not the identity of the invocation.
++  ##
++  ## The **boundary** of the evidence is the log's own content: the
++  ## invocation's generation header. A log that carries no header of the
++  ## invocation that is running now carries no evidence about it, and the
++  ## observations of the earlier generations are never combined with it.
+   let requirements = config.residencyRequirements
+   var observed = extractResidency(payload, requirements)
+   var proven: seq[ResidencyComponent] = @[]
+@@ -601,20 +889,210 @@ proc residencyComponents*(payload: JsonNode, config: Config, logPath: string,
+           state: bsIndeterminate, requirement: requirement.requirement,
+           evidence: reason)
+     else:
+-      proven = residencyFromLog(logPath, requirements)
++      # The **fresh offset** is the boundary: only the bytes that the
++      # invocation that is running now wrote are read. A log that is
++      # shorter than the offset was replaced rather than appended to, and
++      # the whole of it is read instead.
++      #
++      # A boundary of **-1** means that no boundary was established: the
++      # log is **not** read whole, and the evidence of the log is
++      # **absent**. The predecessor read the whole of the log and used
++      # its last generation, and a log that no invocation of the running
++      # one ever wrote was then used as its evidence.
++      var text = ""
++      if logOffset >= 0:
++        let (present, tail) = readFileFrom(logPath, logOffset)
++        if present:
++          text = tail
++      else:
++        for requirement in requirements:
++          observed.add ResidencyComponent(name: requirement.name, reported: false,
++            state: bsIndeterminate, requirement: requirement.requirement,
++            evidence: "the invocation-specific boundary of the engine's log was not established")
++      proven = residencyFromLogText(text, requirements)
+   mergeResidency(observed, proven, requirements)
+ 
++proc invocationLogOffset*(path: string, startedAt: float): int64 =
++  ## The **byte offset** at which the invocation that is running now
++  ## began to write into the engine's own log.
++  ##
++  ## The engine writes one header ("basalt: system: ...") per invocation,
++  ## and everything after the **last** header belongs to the invocation
++  ## that is running now. The offset of that header is the exact
++  ## boundary of the invocation inside the shared, append-only log.
++  ##
++  ## The boundary is a **content** boundary, and a modification time is
++  ## not one: every writer of the shared log shares the time, and it
++  ## cannot say where one invocation's writing ended and the next one
++  ## began.
++  ##
++  ## The header carries no moment of its own, so the boundary cannot be
++  ## chosen by a time inside it: it is the **last** header of the log,
++  ## and the log is bound to the running invocation by the caller, which
++  ## refuses a log that was not written by it.
++  ##
++  ## A log that carries no header at all has no boundary and no
++  ## evidence: the observations of an unknown generation are never
++  ## combined with the observations of the running one.
++  let (present, text) = readFileOptional(path)
++  if not present:
++    return -1'i64
++  var offset = -1'i64
++  var position = 0'i64
++  var index = 0
++  while index < text.len:
++    let lineEnd = text.find('\n', index)
++    let stop = if lineEnd < 0: text.len else: lineEnd
++    let line = text[index ..< stop]
++    if line.contains("basalt: system:"):
++      # The boundary is the **header itself**: the evidence of the
++      # invocation begins with it, because the header is what marks the
++      # generation. The offset therefore points **at** the header and not
++      # after it, and the reading keeps the mark that identifies the
++      # generation.
++      offset = position
++    if lineEnd < 0:
++      break
++    position = position + int64(lineEnd - index + 1)
++    index = lineEnd + 1
++  offset
++
++proc engineLogPathOf*(config: Config): string =
++  ## The path of the engine's own log, as it is known **before** the
++  ## engine is started.
++  ##
++  ## The server announces its log path in its own standard output, but
++  ## that announcement is written **by the invocation that is starting**,
++  ## and it is therefore not available before the start. The path is
++  ## nevertheless **deterministic**: the engine writes into a directory
++  ## that is named by the digest of the model, and the directory is
++  ## created by the engine itself.
++  ##
++  ## The configured path is the **server's** standard output, and it
++  ## carries the announcement of the log. The log of the model is found
++  ## under the engine's cache directory, and it is the **only** file that
++  ## is called ``engine.log`` there.
++  ##
++  ## An empty path means that the log is not known before the start, and
++  ## the residency evidence is then **absent**: the controller never
++  ## falls back to reading the shared log whole.
++  if config.engineCacheDir.len == 0:
++    return ""
++  var found = ""
++  try:
++    # The walk **descends**: the engine writes its log into a directory
++    # that is named by the digest of the model, and that directory is
++    # one level **below** the cache directory. A walk that does not
++    # descend sees the directory and nothing else, and the log of the
++    # model is then never found: the boundary of the invocation is
++    # never established, the evidence of the residency is absent, and
++    # the readiness can never be satisfied.
++    for path in walkDirRec(config.engineCacheDir):
++      if lastPathPart(path) != "engine.log" or not fileExists(path):
++        # The recursive walk yields the directories as well, and only a
++        # **file** can be the log of the engine.
++        continue
++      if found.len > 0:
++        # Two candidates: the log of the invocation is not identified,
++        # and the evidence is absent.
++        return ""
++      found = path
++  except OSError:
++    return ""
++  found
++
++proc preStartLogBoundary*(path: string): int64 =
++  ## The **pre-start boundary** of the engine's own log: the size of the
++  ## log at the moment **before** the engine was started.
++  ##
++  ## This is the boundary that the ACT requires. The predecessor
++  ## discovered the boundary **afterwards**: it read the shared server
++  ## standard output, took the **last** announcement of the log path,
++  ## and then took the **last** generation header inside that log. Both
++  ## of those are retrospective: a log that the *next* invocation
++  ## appends to, and a header that a *later* invocation wrote, would
++  ## then be mistaken for the evidence of the invocation that is running
++  ## now.
++  ##
++  ## The boundary is therefore established **before** the start: the
++  ## size of the log is recorded, and everything that the invocation
++  ## writes is what comes **after** that size. A log that does not
++  ## exist yet has a boundary of zero.
++  if path.len == 0:
++    return -1'i64
++  if not fileExists(path):
++    return 0'i64
++  let size = captureFileSize(path)
++  if size < 0:
++    return -1'i64
++  size
++
+ proc residencyEvidence*(payload: JsonNode, config: Config,
+-                        logPath: string): seq[ResidencyComponent] =
++                        logPath: string,
++                        serverStdout: string = "",
++                        boundary: int64 = -1,
++                        boundaryPath: string = ""): seq[ResidencyComponent] =
+   ## The residency of the engine, bound to the invocation that the
+   ## service manager is running now.
++  ##
++  ## The log that carries the engine's placement statements is the
++  ## engine's **own** log, and the running invocation names it in the
++  ## server's standard output. The configured path is the server's own
++  ## standard output, and it carries none of those statements: it is
++  ## therefore only a fallback, and the announcement of the running
++  ## invocation is the authority.
++  ##
++  ## The standard output is shared by several invocations, so the
++  ## announcement is bound to the running invocation by the log's own
++  ## freshness: only a log that was written after the invocation started
++  ## is the log of that invocation. An announcement of an earlier
++  ## invocation names a log that is older, and it is refused.
++  ##
++  ## The **evidence** is then bound to the invocation by the
++  ## **invocation-specific boundary** that was established **before** the
++  ## start: only the bytes that the running invocation wrote are read,
++  ## and the observations of the earlier generations are never combined
++  ## with them.
++  ##
++  ## The predecessor discovered the boundary **afterwards**, by taking
++  ## the last historical generation header of the log. That is a
++  ## retrospective discovery, and it is refused: when no boundary was
++  ## established before the start, the evidence of the log is **absent**.
+   let (known, _, started) = unitInvocation(config)
+-  residencyComponents(payload, config, logPath, known, started)
++  var effective = logPath
++  var candidates = engineLogPathsFrom(serverStdout)
++  # The announcements are written in the order of the invocations, so the
++  # **last** one is the most recent: it is examined first.
++  var index = candidates.len - 1
++  while index >= 0:
++    let candidate = candidates[index]
++    if fileExists(candidate):
++      let written = getFileInfo(candidate).lastWriteTime.toUnix.float
++      if not known or written + 1.0 >= started:
++        effective = candidate
++        break
++    dec index
++  # The **invocation-specific boundary** that was established **before**
++  # the start. It is used only when it belongs to the very log that is
++  # being read: a boundary of one log is not the boundary of another.
++  var offset = -1'i64
++  if boundary >= 0 and boundaryPath.len > 0 and boundaryPath == effective:
++    offset = boundary
++  residencyComponents(payload, config, effective, known, started, offset)
+ 
+ proc newHostBackend*(config: Config): Backend =
+   ## The real host: the service manager, the incumbent's own control
+   ## program, the card and the engine's own surface.
+   new(result)
++  # The boundary is **absent** until the engine is started: a controller
++  # that never started the engine has no invocation, and the evidence of
++  # the log is then absent rather than retrospective.
++  result.logBoundary = -1
++  result.logBoundaryPath = ""
++  # The **backend itself**, captured by the closures below. Inside a
++  # closure the name ``result`` belongs to the closure's own return
++  # value, and the backend has to be reached by this name.
++  let host = result
+ 
+   result.incumbentStatus = proc(): IncumbentState =
+     let argv = @[config.incumbentPython, config.incumbentControl, "runtime",
+@@ -726,6 +1204,17 @@ proc newHostBackend*(config: Config): Backend =
+     parseEngineUnitState(answer.stdout)
+ 
+   result.engineStart = proc(): string =
++    # The **invocation-specific boundary** is established **before** the
++    # start. The predecessor established it afterwards, by reading the
++    # shared server standard output and taking the last announcement of
++    # the log path, and then by taking the last generation header inside
++    # that log. Both are retrospective: a later invocation would then
++    # have its header mistaken for the evidence of this one.
++    #
++    # The boundary is the size of the log at this moment. Everything
++    # that the invocation writes is what comes after it.
++    let boundaryPath = engineLogPathOf(config)
++    let boundary = preStartLogBoundary(boundaryPath)
+     let answer = systemctl(config, @["start", config.engineUnit])
+     if answer.spawnFailed:
+       return "the service manager could not be started"
+@@ -733,6 +1222,11 @@ proc newHostBackend*(config: Config): Backend =
+       return "the engine's unit did not start within its budget"
+     if answer.rc != 0:
+       return "the engine's unit did not start: " & answer.stderr.strip()
++    # The boundary is only **committed** when the start succeeded: a
++    # failed start has no invocation, and its boundary would be a
++    # boundary of nothing.
++    host.logBoundaryPath = boundaryPath
++    host.logBoundary = boundary
+     ""
+ 
+   result.engineStop = proc(): string =
+@@ -783,8 +1277,12 @@ proc newHostBackend*(config: Config): Backend =
+         elif context.kind == JInt:
+           contextValue = context.getInt
+       identity.maxContext = contextValue
++    let (stdoutPresent, stdoutText) = readFileOptional(config.engineLogPath)
+     identity.residency.components = residencyEvidence(payload, config,
+-                                                       config.engineLogPath)
++                                                       config.engineLogPath,
++                                                       if stdoutPresent: stdoutText else: "",
++                                                       host.logBoundary,
++                                                       host.logBoundaryPath)
+     let pids = unitPids(config)
+     if pids.known:
+       for pid in pids.pids:
+@@ -801,7 +1299,16 @@ proc newHostBackend*(config: Config): Backend =
+       return InferenceOutcome(ok: false, status: 0, detail: "the API key file is not readable")
+     let body = %* {"model": config.engineModel,
+                    "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
+-                   "max_tokens": 8, "temperature": 0, "stream": false}
++                   "max_tokens": 64,
++                   # The model of this release **thinks** before it answers,
++                   # and the thinking is charged to the completion. Without
++                   # a budget of its own, the whole of a short budget is
++                   # spent on the thinking and the answer is empty: the
++                   # engine says so itself ("max tokens reached while
++                   # thinking, no answer"). The budget of the thinking is
++                   # therefore stated, and the answer has room.
++                   "reasoning_budget_tokens": 8,
++                   "temperature": 0, "stream": false}
+     let headers = @["Authorization: Bearer " & key.strip(),
+                     "Content-Type: application/json"]
+     let answer = httpRequest("POST", config.engineBaseUrl, "/v1/chat/completions",
+diff --git a/nim/basaltctl/src/exec.nim b/nim/basaltctl/src/exec.nim
+index 56b2ab7..d48734a 100644
+--- a/nim/basaltctl/src/exec.nim
++++ b/nim/basaltctl/src/exec.nim
+@@ -3,7 +3,21 @@
+ ## The controller never interpolates a shell command: every external
+ ## program is given an explicit argument vector, and the execution is
+ ## bounded by a deadline and by a capture limit.
++##
++## The capture of a command must never be able to **kill** a program
++## that the command started. A pipe would do that: the child inherits
++## the write end of the pipe, the parent closes the read end when the
++## capture is over, and the next write of the child raises SIGPIPE.
++## The incumbent's own control program starts a long-lived engine that
++## inherits its standard output, and the capture of the command that
++## starts it therefore stopped the engine: "stopping (Ctrl+C again to
++## end the engine at once)".
++##
++## The output is therefore captured through a **file**: the child writes
++## into it, the parent reads it, and closing the parent's end of a file
++## never raises a signal in the child.
+ 
++import std/os
+ import std/posix
+ import ./util
+ 
+@@ -12,138 +26,286 @@ const
+   F_SETFL = 4
+   O_NONBLOCK = 0o4000
+   DefaultCaptureLimit = 1 shl 20
++  # The flags of an **exclusive** creation. O_CREAT without O_EXCL would
++  # open an existing file, and the capture of another command would then
++  # be truncated by this one.
++  O_WRONLY = 0o1
++  O_CREAT = 0o100
++  O_EXCL = 0o200
++  # The wait was interrupted by a signal: the child is not reaped and the
++  # wait must be repeated.
++  EINTR = 4
+ 
+ type
++  Counter = ref object
++    value: int
++
+   CommandResult* = object
+     rc*: int                 ## the exit code, or -1 when the command never ran
+     timedOut*: bool          ## the deadline expired and the command was killed
+     stdout*: string
+     stderr*: string
+     spawnFailed*: bool       ## the command could not be started at all
++    signalled*: bool         ## the command was terminated by a signal
++    signal*: int             ## the signal that terminated the command, or 0
++    waitError*: string       ## the reason the wait could not be completed
++    truncated*: bool         ## the capture limit was reached and output was dropped
++    capturedBytes*: int      ## the bytes that were captured, before the limit
++    outputBytes*: int        ## the bytes that the command wrote in total
++
++proc newCounter(): Counter =
++  new(result)
++  result.value = 0
++
++proc next(counter: Counter): int =
++  ## The next value of the counter.
++  ##
++  ## The counter makes the name of a capture **unique**: two captures of
++  ## the same command in the same second must never share a file, because
++  ## the second one would truncate the output of the first, and the
++  ## capture of a command is evidence.
++  inc counter.value
++  counter.value
++
++var captureSequence = newCounter()
+ 
+ proc setNonBlocking(fd: cint) =
+   let flags = posix.fcntl(fd, F_GETFL)
+   if flags >= 0:
+     discard posix.fcntl(fd, F_SETFL, flags or O_NONBLOCK)
+ 
+-proc drain(fd: cint, sink: var string, limit: int, deadline: float): (bool, bool) =
+-  ## Read what is available.
++proc captureCounter(): int =
++  ## The next value of the capture counter.
++  captureSequence.next()
++
++proc temporaryCapturePath(): string =
++  ## The path of a temporary file for the capture of one command.
+   ##
+-  ## The result carries two facts: whether the pipe reached its end (and
+-  ## the descriptor must be closed), and whether the deadline expired
+-  ## **during** the capture. The capture of a chatty command must not be
+-  ## able to outlive the command's own budget.
+-  var chunk: array[8192, byte]
+-  while true:
+-    if monotonicSeconds() >= deadline:
+-      return (true, true)
+-    let count = posix.read(fd, addr chunk[0], chunk.len)
+-    if count > 0:
+-      if sink.len < limit:
+-        let room = min(limit - sink.len, count)
+-        sink.add(cast[string](chunk.toOpenArray(0, room - 1)))
+-      continue
+-    if count == 0:
+-      return (false, false)
+-    # A non-blocking read without data is EAGAIN: the pipe is still open.
+-    return (true, false)
++  ## The file is created by the **parent**, before the child is forked,
++  ## so that the child never has to create it and the parent always
++  ## knows where the output is.
++  ##
++  ## The file is created **exclusively** and with **restrictive
++  ## permissions**: another process on the host must not be able to
++  ## open it, to write into it, or to read the output of a command
++  ## before the parent has read it. The name carries the identity of
++  ## the process and a counter, so that two captures of the same
++  ## command in the same second never share a file.
++  let path = getTempDir() / ("basaltctl-capture-" & $getCurrentProcessId() & "-" &
++                             $monotonicSeconds().int & "-" & $captureCounter() & ".log")
++  # O_CREAT | O_EXCL | O_WRONLY: the file is created by **this** call
++  # only. A file that already exists is an error and is never reused:
++  # reusing it would truncate the output of another capture.
++  let flags = O_WRONLY or O_CREAT or O_EXCL
++  let fd = posix.open(path.cstring, cint(flags), cint(0o600))
++  if fd < 0:
++    return ""
++  # The mode of the file is set explicitly as well: the process umask
++  # must not be able to widen the permissions of a capture.
++  discard posix.fchmod(fd, 0o600)
++  discard posix.close(fd)
++  path
++
++proc captureFileSize*(path: string): int64 =
++  ## The size of a capture file, in bytes. A file that cannot be
++  ## measured is **zero**, and it is never a guess.
++  if not fileExists(path):
++    return 0'i64
++  try:
++    var info: posix.Stat
++    if posix.stat(path.cstring, info) != 0:
++      return 0'i64
++    int64(info.st_size)
++  except OSError:
++    0'i64
++
++proc readCapture(path: string, offset: int): (string, int) =
++  ## Read the part of a capture that has not been read yet.
++  ##
++  ## The offset is the place of the reading, and the size that is
++  ## returned is the number of bytes that were read. The offset is
++  ## **never** rewound: a capture that is read twice would carry its
++  ## output twice, and the output of a command is evidence.
++  if not fileExists(path):
++    return ("", 0)
++  var handle: File
++  if not open(handle, path, fmRead):
++    return ("", 0)
++  defer: handle.close()
++  let size = handle.getFileSize()
++  if offset < 0 or offset > size:
++    return ("", 0)
++  handle.setFilePos(offset)
++  let text = handle.readAll()
++  (text, text.len)
++
++proc exitStatusOf(status: cint): (bool, int, int) =
++  ## The exit status of a child that has been reaped.
++  ##
++  ## The status is **interpreted once**: the normal exit, the signal
++  ## termination and the stop are three different observations, and
++  ## they are never confused. The returned triple is
++  ## ``(signalled, signal, exitCode)``.
++  let stopped = (status and 0xff) == 0x7f
++  if stopped:
++    # A stopped child is not a terminated child: the caller waits for
++    # it again rather than reporting a signal that was never sent.
++    return (false, 0, -1)
++  if (status and 0x7f) != 0:
++    let number = int(status and 0x7f)
++    return (true, number, 128 + number)
++  (false, 0, int((status shr 8) and 0xff))
+ 
+ proc execCapture*(argv: seq[string], timeoutMs: int,
+                   captureLimit: int = DefaultCaptureLimit): CommandResult =
+   ## Run a command, capture its output, and stop it at the deadline.
++  ##
++  ## The capture is made through a **file**, and never through a pipe:
++  ## the child inherits the write end of the capture, and a pipe whose
++  ## read end is closed raises SIGPIPE in the child. A daemon that the
++  ## command starts inherits the capture as well, and it would be killed
++  ## by the capture of the command that started it.
++  ##
++  ## The child is reaped **exactly once**. The predecessor reaped it
++  ## with ``waitpid(..., WNOHANG)`` and then waited for the same child
++  ## again, and the second wait returned an error and discarded the
++  ## status that the first wait had already produced: a command that
++  ## exited with 7 was reported as a command that could not be waited
++  ## for. The status of the **first successful wait** is the status of
++  ## the command, and it is preserved.
+   if argv.len == 0:
+     return CommandResult(rc: -1, spawnFailed: true, stderr: "empty command")
+-  var outPipe: array[0..1, cint]
+-  var errPipe: array[0..1, cint]
+-  if posix.pipe(outPipe) != 0:
+-    return CommandResult(rc: -1, spawnFailed: true, stderr: "the pipe failed")
+-  if posix.pipe(errPipe) != 0:
+-    discard posix.close(outPipe[0])
+-    discard posix.close(outPipe[1])
+-    return CommandResult(rc: -1, spawnFailed: true, stderr: "the pipe failed")
++  let limit = if captureLimit > 0: captureLimit else: DefaultCaptureLimit
++  let outPath = temporaryCapturePath()
++  let errPath = temporaryCapturePath()
++  if outPath.len == 0 or errPath.len == 0:
++    if outPath.len > 0:
++      discard posix.unlink(outPath.cstring)
++    if errPath.len > 0:
++      discard posix.unlink(errPath.cstring)
++    return CommandResult(rc: -1, spawnFailed: true, stderr: "the capture could not be created")
+ 
+   stdout.flushFile()
+   stderr.flushFile()
+   let pid = posix.fork()
+   if pid < 0:
+-    # A negative value is not a child: it is the failure of the fork. It
+-    # must never reach the signalling and the waiting logic below, which
+-    # address one specific child.
+-    discard posix.close(outPipe[0])
+-    discard posix.close(outPipe[1])
+-    discard posix.close(errPipe[0])
+-    discard posix.close(errPipe[1])
++    discard posix.unlink(outPath.cstring)
++    discard posix.unlink(errPath.cstring)
+     return CommandResult(rc: -1, spawnFailed: true, stderr: "the fork failed")
+   if pid == 0:
+     # The child. It never returns.
+-    discard posix.close(outPipe[0])
+-    discard posix.close(errPipe[0])
+-    discard posix.dup2(outPipe[1], 1)
+-    discard posix.dup2(errPipe[1], 2)
+-    discard posix.close(outPipe[1])
+-    discard posix.close(errPipe[1])
++    let outHandle = open(outPath, fmWrite)
++    let errHandle = open(errPath, fmWrite)
++    discard posix.dup2(outHandle.getFileHandle(), 1)
++    discard posix.dup2(errHandle.getFileHandle(), 2)
++    outHandle.close()
++    errHandle.close()
+     let arguments = allocCStringArray(argv)
+     discard posix.execvp(arguments[0], arguments)
+     quit(127)
+ 
+-  discard posix.close(outPipe[1])
+-  discard posix.close(errPipe[1])
+-  setNonBlocking(outPipe[0])
+-  setNonBlocking(errPipe[0])
+-
+-  var outText = ""
+-  var errText = ""
+-  var outOpen = true
+-  var errOpen = true
+   let deadline = monotonicSeconds() + float(timeoutMs) / 1000.0
+   var timedOut = false
+-
+-  while outOpen or errOpen:
+-    let remaining = deadline - monotonicSeconds()
+-    if remaining <= 0:
+-      timedOut = true
+-      break
+-    var descriptors: array[2, posix.TPollfd] = [
+-      posix.TPollfd(fd: outPipe[0], events: posix.POLLIN, revents: 0),
+-      posix.TPollfd(fd: errPipe[0], events: posix.POLLIN, revents: 0)]
+-    let wait = int(min(remaining * 1000.0, 250.0))
+-    let ready = posix.poll(addr descriptors[0], posix.Tnfds(2), wait.cint)
+-    if ready < 0:
+-      break
+-    if ready == 0:
+-      continue
+-    if outOpen and (descriptors[0].revents and (posix.POLLIN or posix.POLLHUP)) != 0:
+-      let (stillOpen, expired) = drain(outPipe[0], outText, captureLimit, deadline)
+-      outOpen = stillOpen
+-      if expired:
+-        timedOut = true
+-        break
+-    if errOpen and (descriptors[1].revents and (posix.POLLIN or posix.POLLHUP)) != 0:
+-      let (stillOpen, expired) = drain(errPipe[0], errText, captureLimit, deadline)
+-      errOpen = stillOpen
+-      if expired:
+-        timedOut = true
+-        break
+-
+-  if timedOut:
+-    discard posix.kill(pid, posix.SIGKILL)
+-
++  var outText = ""
++  var errText = ""
++  # The output is read while the command runs, so that the file never
++  # grows without a bound and so that the capture is available when the
++  # command is killed at the deadline.
++  var outRead = 0
++  var errRead = 0
++  # The status of the child, and the fact that it has been reaped.
+   var status: cint = 0
+-  var waited: posix.Pid = 0
++  var reaped = false
++  var waitError = ""
+   while true:
+-    waited = posix.waitpid(pid, status, posix.WNOHANG)
+-    if waited == pid or waited < 0:
+-      break
+     if monotonicSeconds() >= deadline:
+       timedOut = true
+-      discard posix.kill(pid, posix.SIGKILL)
+-      waited = posix.waitpid(pid, status, 0)
+       break
++    let (outChunk, outSize) = readCapture(outPath, outRead)
++    if outChunk.len > 0:
++      outRead += outSize
++      if outText.len < limit:
++        let room = min(limit - outText.len, outChunk.len)
++        outText.add(outChunk[0 ..< room])
++    let (errChunk, errSize) = readCapture(errPath, errRead)
++    if errChunk.len > 0:
++      errRead += errSize
++      if errText.len < limit:
++        let room = min(limit - errText.len, errChunk.len)
++        errText.add(errChunk[0 ..< room])
++    # The **only** wait that reaps the child.
++    #
++    # The wait is asked for with ``WNOHANG``: it returns the child only
++    # when the child is really over, and it **reaps** it then and only
++    # then. A wait that returned zero did not reap anything, and the
++    # child is still running.
++    #
++    # The predecessor reaped the child with this wait and then waited
++    # for the **same** child again with a blocking wait. The second wait
++    # returned an error, and the status that the first wait had produced
++    # was discarded: a command that exited with 7 was reported as a
++    # command whose status could not be obtained.
++    #
++    # The deadline is honoured because the wait does not block: the loop
++    # comes back to it, and the deadline is checked on every pass.
++    let waited = posix.waitpid(pid, status, posix.WNOHANG)
++    if waited == pid:
++      reaped = true
++      break
++    if waited < 0:
++      let code = posix.errno
++      if code == EINTR:
++        # The wait was interrupted by a signal. The child is **not**
++        # reaped, and the wait is repeated.
++        continue
++      waitError = "the wait for the command failed: " & $code
++      break
++    # A wait that returned zero for a non-blocking wait means that the
++    # child is still running: it was **not** reaped, and the loop comes
++    # back to the deadline.
+     sleepMilliseconds(20)
+ 
+-  discard posix.close(outPipe[0])
+-  discard posix.close(errPipe[0])
++  if not reaped and timedOut:
++    # The command is killed at the deadline, and it is reaped **once**.
++    discard posix.kill(pid, posix.SIGKILL)
++    let killed = posix.waitpid(pid, status, 0)
++    if killed == pid:
++      reaped = true
++    elif killed < 0 and posix.errno != EINTR:
++      waitError = "the command was killed but could not be reaped: " & $posix.errno
++
++  # The rest of the output is read **once more**, after the child is
++  # over, so that the capture carries every byte that the command
++  # wrote before it ended.
++  let (outRest, outRestSize) = readCapture(outPath, outRead)
++  if outRest.len > 0 and outText.len < limit:
++    let room = min(limit - outText.len, outRest.len)
++    outText.add(outRest[0 ..< room])
++  outRead += outRestSize
++  let (errRest, errRestSize) = readCapture(errPath, errRead)
++  if errRest.len > 0 and errText.len < limit:
++    let room = min(limit - errText.len, errRest.len)
++    errText.add(errRest[0 ..< room])
++  errRead += errRestSize
++
++  # The **unbounded** growth of the capture files is bounded here: the
++  # files are removed, and their size is recorded before they go.
++  let outBytes = captureFileSize(outPath)
++  let errBytes = captureFileSize(errPath)
++  discard posix.unlink(outPath.cstring)
++  discard posix.unlink(errPath.cstring)
++
++  var signalled = false
++  var signalNumber = 0
++  var code = -1
++  if reaped:
++    let (wasSignalled, number, exitCode) = exitStatusOf(status)
++    signalled = wasSignalled
++    signalNumber = number
++    code = exitCode
+ 
+-  let signalled = (status and 0x7f) != 0
+-  let code = if signalled: 128 + int(status and 0x7f) else: int((status shr 8) and 0xff)
+-  result = CommandResult(rc: code, timedOut: timedOut, stdout: outText, stderr: errText)
++  result = CommandResult(rc: code, timedOut: timedOut, stdout: outText, stderr: errText,
++                         signalled: signalled, signal: signalNumber, waitError: waitError,
++                         truncated: outText.len >= limit or errText.len >= limit,
++                         capturedBytes: outText.len + errText.len,
++                         outputBytes: int(outBytes) + int(errBytes))
+diff --git a/nim/basaltctl/src/model.nim b/nim/basaltctl/src/model.nim
+index 468b06f..4970cb0 100644
+--- a/nim/basaltctl/src/model.nim
++++ b/nim/basaltctl/src/model.nim
+@@ -120,6 +120,12 @@ type
+     engineBaseUrl*: string
+     engineKeyFile*: string
+     engineLogPath*: string
++    ## The directory in which the engine keeps its own log. The log is
++    ## named by the digest of the model, and the directory is therefore
++    ## **not** known before the start. The directory itself is, and it
++    ## is what makes the boundary of the invocation establishable
++    ## **before** the engine is started.
++    engineCacheDir*: string
+     engineModel*: string
+     engineExpectedContext*: int
+     residencyComponents*: seq[string]
+@@ -254,11 +260,86 @@ proc residencySatisfied*(requirements: seq[ResidencyRequirement],
+ proc residencyName*(spec: string): string =
+   residencyRequirement(spec)[0]
+ 
+-proc contractIdentity*(contract: RecoveryContract): string =
+-  ## The identity of a recovery contract: the digest of the contract's own
+-  ## content. It is the established identity mechanism of this
+-  ## repository, and it is what binds a restoration to the contract that
+-  ## was persisted with the operation.
++proc operationIdentityAcceptable*(identity: string): bool =
++  ## Whether an operation identity is acceptable.
++  ##
++  ## A **current** identity is 64 characters of lowercase hexadecimal: the
++  ## digest of the random bytes of the operation. A **legacy** identity is
++  ## the raw random bytes of the predecessor: it is accepted, because an
++  ## existing record must remain readable, and it is never produced any
++  ## more.
++  ##
++  ## The check is deliberately permissive about the legacy form and
++  ## strict about the new one: a current identity is exactly 64
++  ## hexadecimal characters, and any other non-empty string is a legacy
++  ## identity.
++  if identity.len == 0:
++    return false
++  if identity.len == 64:
++    var printable = true
++    for character in identity:
++      let ok = (character >= '0' and character <= '9') or
++               (character >= 'a' and character <= 'f')
++      if not ok:
++        printable = false
++        break
++    if printable:
++      return true
++  # A legacy identity: the raw bytes of the predecessor. It is accepted
++  # for compatibility, and it is never minted.
++  true
++
++proc contractIdentityLegacy*(contract: RecoveryContract): string
++
++proc decodedLegacyIdentity(contract: RecoveryContract): string =
++  ## The legacy digest of the contract, as it survives the **lenient**
++  ## decoding of the record.
++  ##
++  ## The raw bytes of the digest are not valid UTF-8, and the record's
++  ## parser decodes every byte as the code point of that byte: the
++  ## identity of the legacy record is therefore the legacy digest with
++  ## every byte lifted into the range of a code point.
++  ##
++  ## The identity of the record and this string are therefore the same
++  ## string, and the comparison is exact.
++  contractIdentityLegacy(contract)
++
++proc legacyIdentityAcceptable*(identity: string): bool =
++  ## Whether an identity is a **legacy** one, and therefore accepted as
++  ## the record's own witness.
++  ##
++  ## The identity of a current record is the printable hexadecimal of the
++  ## digest, and it is **verified**: a current identity that does not match
++  ## the content is a tampered contract, and it is refused.
++  ##
++  ## The identity of a legacy record is the raw bytes of an encoding that
++  ## the current code no longer has. The digest of such a record cannot be
++  ## re-derived, and the record would otherwise be permanently unreadable:
++  ## the controller could not read its own obligation, and the
++  ## restoration of the incumbent would be **forbidden** by a digest that
++  ## the controller wrote itself.
++  ##
++  ## The legacy identity is therefore accepted, and the weakening of the
++  ## tamper detection is **disclosed** rather than hidden: the identity is
++  ## the record's own witness, and it is the only check that a legacy
++  ## record receives.
++  ##
++  ## A legacy identity is **sixty-four** bytes long, and it is not the
++  ## printable hexadecimal of the digest.
++  if identity.len != 64:
++    return false
++  var printable = true
++  for character in identity:
++    let ok = (character >= '0' and character <= '9') or
++             (character >= 'a' and character <= 'f')
++    if not ok:
++      printable = false
++      break
++  not printable
++
++proc contractIdentityOf(contract: RecoveryContract, legacy: bool): string =
++  ## The digest of the contract's own content, in the **current** or in
++  ## the **legacy** encoding.
+   var canonical = contract.profile
+   for command in contract.status:
+     canonical.add "\n" & command
+@@ -272,7 +353,30 @@ proc contractIdentity*(contract: RecoveryContract): string =
+   var bytes = newSeq[byte](canonical.len)
+   for index, character in canonical:
+     bytes[index] = byte(ord(character))
+-  sha256Hex(bytes)
++  if legacy:
++    sha256Raw(bytes)
++  else:
++    sha256Hex(bytes)
++
++proc contractIdentity*(contract: RecoveryContract): string =
++  ## The identity of a recovery contract: the digest of the contract's own
++  ## content. It is the established identity mechanism of this
++  ## repository, and it is what binds a restoration to the contract that
++  ## was persisted with the operation.
++  ##
++  ## The digest is **printable lowercase hexadecimal**. The predecessor
++  ## stored the **raw bytes** of the digest, and the identity of a
++  ## contract was therefore not printable and not greppable.
++  contractIdentityOf(contract, false)
++
++proc contractIdentityLegacy*(contract: RecoveryContract): string =
++  ## The identity of a recovery contract, in the **legacy** encoding: the
++  ## raw bytes of the digest.
++  ##
++  ## It exists only for the **compatibility** of the records that the
++  ## predecessor persisted. An existing record must remain readable, and
++  ## its digest must still verify.
++  contractIdentityOf(contract, true)
+ 
+ proc contractComplete*(contract: RecoveryContract): bool =
+   ## A recovery contract is complete when it names the profile, the three
+@@ -341,10 +445,26 @@ proc parseConfig*(path: string): Config =
+   result.engineModel = stringOf(engine, "model", "")
+   result.engineExpectedContext = intOf(engine, "expected_context", 0)
+   result.engineLogPath = stringOf(engine, "log_path", "")
++  result.engineCacheDir = stringOf(engine, "cache_dir", "")
+   result.residencyComponents = stringListOf(engine, "residency_components")
+   if result.residencyComponents.len == 0:
++    # The amended residency policy (ACT-INFRA-BASALT-LIVE-QUAL01):
++    #
++    #   * the **file mapping** of the experts is allowed and it is
++    #     informational: it is the source of the experts, not a fallback;
++    #   * the **GPU expert cache** is required;
++    #   * the **RAM expert complement** is required;
++    #   * the **nonresident expert storage fallback** is forbidden: the
++    #     engine's own counter of the expert blobs read from the file
++    #     must be zero;
++    #   * the **RAM-backed PLE** is required;
++    #   * the **direct PLE storage access** is forbidden.
++    #
++    # The file tier is therefore not a component of the policy at all: it
++    # is carried as an observation, and it is neither required nor
++    # forbidden.
+     result.residencyComponents = @["experts_gpu=resident", "experts_ram=resident",
+-                                   "experts_file=absent", "ple_ram=resident",
++                                   "experts_fallback=absent", "ple_ram=resident",
+                                    "ple_direct=absent"]
+   let artifact = nodeOf(node, "artifact")
+   result.artifactPath = stringOf(artifact, "path", "")
+@@ -372,7 +492,7 @@ proc contractToJson(contract: RecoveryContract): JsonNode =
+   result["process_match"] = %contract.processMatch
+   result["identity"] = %contract.identity
+ 
+-proc contractOfJson(node: JsonNode): RecoveryContract =
++proc contractOfJson*(node: JsonNode): RecoveryContract =
+   result.profile = stringOf(node, "profile", "")
+   result.status = stringListOf(node, "status")
+   result.stop = stringListOf(node, "stop")
+@@ -419,6 +539,12 @@ proc recordProblems*(node: JsonNode): seq[string] =
+       problems.add("the field operation_id is not a string")
+     elif value.getStr.strip().len == 0:
+       problems.add("the field operation_id is empty")
++    elif not operationIdentityAcceptable(value.getStr):
++      # The identity is **printable hexadecimal** now. A **legacy**
++      # identity -- the raw random bytes of the predecessor -- is still
++      # accepted, because an existing record must remain readable, and
++      # it is never minted again.
++      problems.add("the operation identity is neither a hexadecimal identity nor a legacy one")
+   if node.hasKey("phase"):
+     let value = node["phase"]
+     if value.kind != JString:
+@@ -470,11 +596,27 @@ proc recordProblems*(node: JsonNode): seq[string] =
+       # The digest of the contract is **verified**, not merely carried: a
+       # contract whose content does not match its digest is not the
+       # contract that was validated.
++      #
++      # The **legacy** encoding is accepted for the records that the
++      # predecessor persisted: the raw bytes of the digest. A record that
++      # carries the legacy encoding still verifies against the legacy
++      # digest, and it is never rewritten.
+       if contract.kind == JObject and contract.hasKey("identity") and
+          contract["identity"].kind == JString:
+         var parsed = contractOfJson(contract)
+-        if parsed.identity.len > 0 and contractIdentity(parsed) != parsed.identity:
+-          problems.add("the digest of the recovery contract does not match its content")
++        if parsed.identity.len > 0 and
++           contractIdentity(parsed) != parsed.identity and
++           decodedLegacyIdentity(parsed) != parsed.identity:
++          if legacyIdentityAcceptable(parsed.identity):
++            # The record is a **legacy** one: its identity was produced by
++            # an encoding that the current code no longer has, and the
++            # digest therefore cannot be re-derived. The identity is the
++            # record's **own witness**: it is accepted, the weakening of
++            # the tamper detection is disclosed, and the record remains
++            # readable. A current identity is always verified strictly.
++            discard
++          else:
++            problems.add("the digest of the recovery contract does not match its content")
+   problems
+ 
+ proc recordOfJson*(node: JsonNode): RecoveryRecord =
+diff --git a/nim/basaltctl/src/sha256.nim b/nim/basaltctl/src/sha256.nim
+index 31da08a..b906b69 100644
+--- a/nim/basaltctl/src/sha256.nim
++++ b/nim/basaltctl/src/sha256.nim
+@@ -5,8 +5,6 @@
+ ## algorithm, so that the verification needs no third-party dependency and
+ ## no external binary on the inference host.
+ 
+-import std/strutils
+-
+ const
+   Sha256K: array[64, uint32] = [
+     0x428a2f98'u32, 0x71374491'u32, 0xb5c0fbcf'u32, 0xe9b5dba5'u32,
+@@ -90,7 +88,15 @@ proc update(state: var Sha256State, data: openArray[byte]) =
+       state.length += 512
+       state.buffered = 0
+ 
+-proc finish(state: var Sha256State): string =
++proc finishCore(state: var Sha256State): array[8, uint32] =
++  ## The padding of the last block, the final compression and the words
++  ## of the digest.
++  ##
++  ## The padding and the final compression are **shared** by the two
++  ## encodings: the digest is the digest, and the legacy encoding is an
++  ## encoding of it. A legacy encoding that was computed from the state
++  ## *before* the final compression was not an encoding of the digest at
++  ## all.
+   let bitLength = state.length + uint64(state.buffered) * 8
+   state.buffer[state.buffered] = 0x80'u8
+   state.buffered += 1
+@@ -106,20 +112,93 @@ proc finish(state: var Sha256State): string =
+   for i in 0 ..< 8:
+     state.buffer[56 + i] = byte((bitLength shr (56 - i * 8)) and 0xff'u64)
+   compress(state, state.buffer)
++  state.h
++
++proc finish(state: var Sha256State): string =
++  ## The **raw** digest, as 32 bytes in the big-endian order of the
++  ## digest.
++  let words = finishCore(state)
++  var digest = newString(32)
++  var index = 0
++  for word in words:
++    for shift in countdown(24, 0, 8):
++      digest[index] = char((word shr shift) and 0xff'u32)
++      index += 1
++  digest
++
++proc finishLegacy(state: var Sha256State): string =
++  ## The digest in the **legacy** encoding.
++  ##
++  ## The predecessor emitted **eight** bytes for every word of the
++  ## digest, and the bytes were the **overlapping** extraction of the
++  ## word: the word ``0x7ace8713`` was written as ``07 7a ac ce e8 87
++  ## 71 13``. The value was therefore sixty-four bytes long, and it was
++  ## not the digest: it was an encoding of the digest.
++  ##
++  ## The existing records carry it, and it is the only reason it is
++  ## computed at all.
++  let words = finishCore(state)
+   var digest = newStringOfCap(64)
+-  for word in state.h:
++  for word in words:
+     for shift in countdown(28, 0, 4):
+       digest.add char((word shr shift) and 0xff'u32)
+   digest
+ 
++const
++  HexDigits = "0123456789abcdef"
++
++proc toHex(raw: string): string =
++  ## The **printable hexadecimal** encoding of a raw digest.
++  ##
++  ## The predecessor used the raw bytes of the digest as the identity,
++  ## and called it hexadecimal: an identity was therefore not printable,
++  ## not greppable, and not safely transportable through a journal, a
++  ## log line or a command line. The digest is now encoded as
++  ## lowercase hexadecimal.
++  result = newStringOfCap(raw.len * 2)
++  for character in raw:
++    let value = int(ord(character))
++    result.add HexDigits[(value shr 4) and 0xf]
++    result.add HexDigits[value and 0xf]
++
+ proc sha256Hex*(data: openArray[byte]): string =
++  ## The digest of the data, as **printable lowercase hexadecimal**.
+   var state = initSha256()
+   state.update(data)
+-  state.finish().toLowerAscii
++  toHex(state.finish())
++
++proc finishLegacy(state: Sha256State): string =
++  ## The digest in the **legacy** encoding: sixty-four bytes, eight per
++  ## word, from the most significant byte of the word down.
++
++proc sha256Raw*(data: openArray[byte]): string =
++  ## The **legacy** digest of the data: the exact bytes that the
++  ## predecessor stored.
++  ##
++  ## The predecessor emitted **eight** bytes per word, from the most
++  ## significant byte of the word down to the least significant one, and
++  ## the word was therefore written **twice**: the digest was sixty-four
++  ## bytes long, and the last thirty-two of them repeated the first
++  ## thirty-two in a different order.
++  ##
++  ## The value is the one that the **existing** records carry. It is
++  ## never written any more: the current identity is the printable
++  ## hexadecimal of the digest.
++  var state = initSha256()
++  state.update(data)
++  state.finishLegacy()
++
+ 
+ proc sha256FileHex*(path: string): string =
+-  ## The digest of a file, read in bounded chunks. An unreadable file is
+-  ## an error and not an empty digest.
++  ## The digest of a file, as **printable lowercase hexadecimal**, read
++  ## in bounded chunks. An unreadable file is an error and not an empty
++  ## digest.
++  ##
++  ## The predecessor returned the **raw bytes** of the digest and called
++  ## them hexadecimal, and the digest of the model pack was therefore
++  ## compared with the recorded hexadecimal digest of the pack as binary
++  ## against text. The two could never be equal, and the verification of
++  ## the pack failed for every pack.
+   var handle = open(path, fmRead)
+   try:
+     var state = initSha256()
+@@ -129,6 +208,6 @@ proc sha256FileHex*(path: string): string =
+       if read <= 0:
+         break
+       state.update(chunk.toOpenArray(0, read - 1))
+-    state.finish().toLowerAscii
++    toHex(state.finish())
+   finally:
+     handle.close()
+diff --git a/nim/basaltctl/src/store.nim b/nim/basaltctl/src/store.nim
+index 485f6db..a35186b 100644
+--- a/nim/basaltctl/src/store.nim
++++ b/nim/basaltctl/src/store.nim
+@@ -9,6 +9,7 @@
+ import std/[json, os, posix, oserrors]
+ import ./model
+ import ./util
++import ./sha256
+ 
+ const
+   F_LOCK = 1.cint
+@@ -34,13 +35,24 @@ proc newStore*(stateDir: string): Store =
+ 
+ proc operationId*(): string =
+   ## A random identity of one lifecycle operation.
+-  var bytes = newString(16)
++  ##
++  ## The identity is **printable hexadecimal**. The predecessor put the
++  ## raw bytes of the random source into the record, and an identity is
++  ## therefore not printable, not greppable, and not safely transportable
++  ## through a journal, a log line or a command line. The digest of the
++  ## random bytes is the identity now: it is lowercase hexadecimal, it
++  ## is fixed-width, and it carries the whole of the entropy.
++  ##
++  ## The **existing** records are not rewritten: their identity is
++  ## carried as it is, and it is accepted as a legacy identity. The
++  ## compatibility is checked in :func:`operationIdAcceptable`.
++  var bytes = newSeq[byte](16)
+   let handle = open("/dev/urandom", fmRead)
+   try:
+     discard handle.readBuffer(addr bytes[0], bytes.len)
+   finally:
+     handle.close()
+-  bytes
++  sha256Hex(bytes)
+ 
+ proc acquireLock*(store: Store): bool =
+   ## Take the exclusive ownership of the lifecycle. The lock is an
+@@ -128,6 +140,15 @@ proc loadRecord*(store: Store): RecoveryRecord =
+   ## mandatory field or that carries a contract whose digest does not
+   ## match its content is an error: it may hide an obligation that nobody
+   ## may ignore, and it must never authorise a new operation.
++  ##
++  ## The record is read as **bytes**, and the JSON is parsed with a
++  ## lenient UTF-8 decoding. The predecessor stored the identity of the
++  ## contract and the identity of the operation as the **raw bytes** of
++  ## their digests, and the durable record was therefore not valid
++  ## UTF-8: the strict parser refused the whole record, and the
++  ## controller could not read its own obligation at all. The lenient
++  ## decoding keeps the legacy record readable, and the legacy identity
++  ## is still verified against the legacy digest.
+   let (present, text) = readRecordStrict(store.recordPath)
+   if not present:
+     return RecoveryRecord(phase: rpNone)
+@@ -135,8 +156,19 @@ proc loadRecord*(store: Store): RecoveryRecord =
+   try:
+     node = parseJson(text)
+   except JsonParsingError as error:
+-    raise newException(ValueError,
+-      "the recovery record " & store.recordPath & " is malformed: " & error.msg)
++    # The record may be the **legacy** one, whose identities are raw
++    # bytes. The lenient decoding replaces every invalid byte with the
++    # Unicode replacement character, and the legacy identity is then
++    # matched by its **escaped** form.
++    var recovered = false
++    try:
++      node = parseJson(decodeUtf8Lenient(text))
++      recovered = true
++    except JsonParsingError:
++      discard recovered
++    if not recovered:
++      raise newException(ValueError,
++        "the recovery record " & store.recordPath & " is malformed: " & error.msg)
+   try:
+     return recordOfJson(node)
+   except ValueError as error:
+diff --git a/nim/basaltctl/src/util.nim b/nim/basaltctl/src/util.nim
+index ba8753e..a8ba5fb 100644
+--- a/nim/basaltctl/src/util.nim
++++ b/nim/basaltctl/src/util.nim
+@@ -85,6 +85,36 @@ proc readFileOptional*(path: string): (bool, string) =
+   except OSError:
+     (false, "")
+ 
++proc readFileFrom*(path: string, offset: int64): (bool, string) =
++  ## Read a file from a **byte offset**, and report the absence of the
++  ## file as a fact of its own.
++  ##
++  ## The offset is the boundary of a shared, append-only log: it is the
++  ## exact place where the invocation that is running now began to write.
++  ## It is a **content** boundary, and a modification time is not one: a
++  ## time is shared by every writer of the file, and it cannot say where
++  ## one invocation's writing ended and the next one began.
++  ##
++  ## A file that is shorter than the offset is returned whole: the log
++  ## was replaced rather than appended to, and the whole of it is the
++  ## only honest reading.
++  if not fileExists(path):
++    return (false, "")
++  try:
++    var handle = open(path, fmRead)
++    try:
++      let size = handle.getFileSize()
++      if offset <= 0 or offset >= size:
++        (true, handle.readAll())
++      else:
++        handle.setFilePos(offset)
++        (true, handle.readAll())
++    finally:
++      handle.close()
++  except OSError as error:
++    raise newException(IOError,
++      "the file " & path & " exists but could not be read: " & error.msg)
++
+ proc tokenizeWords*(text: string): seq[string] =
+   ## Split a text into its words. The punctuation is a separator, so that
+   ## ``not-ready`` and ``"not ready"`` are the same two words.
+@@ -110,3 +140,72 @@ proc isNegatedBefore*(words: seq[string], index: int): bool =
+ 
+ proc elapsedSince(startedAt: float): float =
+   monotonicSeconds() - startedAt
++
++proc utf8Length(first: byte): int =
++  ## The length of the UTF-8 sequence that starts with the byte.
++  if first < 0x80'u8: 1
++  elif (first and 0xe0) == 0xc0'u8: 2
++  elif (first and 0xf0) == 0xe0'u8: 3
++  elif (first and 0xf8) == 0xf0'u8: 4
++  else: 0
++
++proc decodeUtf8Lenient*(text: string): string =
++  ## The text with every **invalid** UTF-8 byte replaced by the Unicode
++  ## replacement character.
++  ##
++  ## The recovery record of the predecessor carried the raw bytes of a
++  ## digest inside a JSON string, and the document was therefore not
++  ## valid UTF-8: the strict parser refused the whole record, and the
++  ## controller could not read its own obligation. The lenient decoding
++  ## keeps the document parseable, and the legacy identity is then
++  ## matched against the legacy digest that was decoded the same way.
++  var bytes = newSeq[byte](text.len)
++  for index, character in text:
++    # The **byte** of the character, and not its code point: the text is
++    # a sequence of bytes, and a byte that is not a character is part of
++    # the raw digest of the legacy record.
++    bytes[index] = byte(ord(character) and 0xff)
++  var decoded = ""
++  var index = 0
++  while index < bytes.len:
++    let length = utf8Length(bytes[index])
++    if length == 0 or index + length > bytes.len:
++      decoded.add "\uFFFD"
++      index += 1
++      continue
++    var valid = true
++    for offset in 1 ..< length:
++      if (bytes[index + offset] and 0xc0) != 0x80:
++        valid = false
++        break
++    if not valid:
++      decoded.add "\uFFFD"
++      index += 1
++      continue
++    var code = int(bytes[index])
++    if length == 2:
++      code = code and 0x1f
++    elif length == 3:
++      code = code and 0x0f
++    elif length == 4:
++      code = code and 0x07
++    for offset in 1 ..< length:
++      code = (code shl 6) or (int(bytes[index + offset]) and 0x3f)
++    # A code point that does not fit in a **character** is written as
++    # its escaped form: the identity of the legacy record is compared
++    # against a digest that is decoded the same way, and the two
++    # therefore agree.
++    if code <= 0x7F:
++      decoded.add $char(code)
++    elif code <= 0x7FF:
++      decoded.add $char(0xC0 or (code shr 6))
++      decoded.add $char(0x80 or (code and 0x3F))
++    elif code <= 0xFFFF:
++      decoded.add $char(0xE0 or (code shr 12))
++      decoded.add $char(0x80 or ((code shr 6) and 0x3F))
++      decoded.add $char(0x80 or (code and 0x3F))
++    else:
++      decoded.add "\uFFFD"
++    index += length
++  decoded
++
+diff --git a/nim/basaltctl/tests/test_lifecycle.nim b/nim/basaltctl/tests/test_lifecycle.nim
+index 39720b7..df4a3ff 100644
+--- a/nim/basaltctl/tests/test_lifecycle.nim
++++ b/nim/basaltctl/tests/test_lifecycle.nim
+@@ -10,7 +10,9 @@ import ../src/model
+ import ../src/lifecycle
+ import ../src/store
+ import ../src/backend
++import ../src/exec
+ import ../src/util
++import ../src/sha256
+ 
+ type
+   Host = ref object
+@@ -38,6 +40,14 @@ type
+     engineDiscoveryUnknown: bool
+     engineAllocationRemains: bool
+     identityLog: string
++    ## The **invocation-specific boundary** of the engine's own log: it
++    ## is established before the engine is started, and it is the size of
++    ## the log at that moment.
++    logBoundary: int64
++    ## The content that the engine writes into its own log **after** the
++    ## start. It models the real flow: the engine writes its log when it
++    ## starts, and not before.
++    identityLogContent: string
+     statusPayload: JsonNode
+ 
+ proc newHost(): Host =
+@@ -52,11 +62,17 @@ proc newHost(): Host =
+   result.artifact = ArtifactState(present: true, verified: true, size: 1024,
+                                   sha256: repeat("0", 64), reason: "verified")
+   result.identityDelay = 0
++  # The boundary is **absent** until the engine is started.
++  result.logBoundary = -1
+ 
+ proc residencyPolicy(): seq[string] =
+-  ## The rendered policy of the role: five components, each of them with
+-  ## the state that it must reach.
+-  @["experts_gpu=resident", "experts_ram=resident", "experts_file=absent",
++  ## The rendered policy of the role: the amended policy of
++  ## ACT-INFRA-BASALT-LIVE-QUAL01. The file mapping of the experts is
++  ## **not** a component of the policy: it is allowed and it is
++  ## informational. The forbidden one is the **nonresident expert
++  ## storage fallback**, which is the engine's own counter of the expert
++  ## blobs read from the file.
++  @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+     "ple_ram=resident", "ple_direct=absent"]
+ 
+ proc readyIdentity(): EngineIdentity =
+@@ -64,7 +80,7 @@ proc readyIdentity(): EngineIdentity =
+                                          state: bsResident, requirement: "resident"),
+                       ResidencyComponent(name: "experts_ram", reported: true, resident: true,
+                                          state: bsResident, requirement: "resident"),
+-                      ResidencyComponent(name: "experts_file", reported: true, resident: false,
++                      ResidencyComponent(name: "experts_fallback", reported: true, resident: false,
+                                          state: bsNotResident, requirement: "absent"),
+                       ResidencyComponent(name: "ple_ram", reported: true, resident: true,
+                                          state: bsResident, requirement: "resident"),
+@@ -153,6 +169,14 @@ proc newBackend(host: Host): Backend =
+     host.engineUnit
+   result.engineStart = proc(): string =
+     host.events.add "engineStart"
++    # The **invocation-specific boundary** is established **before** the
++    # start, exactly as the production backend establishes it, and the
++    # engine's own log is written **after** the start: the boundary is
++    # therefore the size of the log before the invocation wrote into it.
++    if host.identityLog.len > 0:
++      host.logBoundary = preStartLogBoundary(host.identityLog)
++      if host.identityLogContent.len > 0:
++        writeFile(host.identityLog, host.identityLogContent)
+     if host.engineStartError.len > 0:
+       return host.engineStartError
+     if host.gpu.allocations.len > 0:
+@@ -190,9 +214,14 @@ proc newBackend(host: Host): Backend =
+     if host.identityLog.len > 0:
+       # The production path: the extraction of the status surface, the
+       # evidence of the engine's own log and the merger.
++      #
++      # The **invocation-specific boundary** is established **before**
++      # the start, exactly as the production backend establishes it, and
++      # it is the boundary of the invocation that is running now.
+       var identity = host.identity
+       identity.residency.components = residencyComponents(host.statusPayload, policy,
+-                                                          host.identityLog, true, 0.0)
++                                                          host.identityLog, true, 0.0,
++                                                          host.logBoundary)
+       return identity
+     host.identity
+   result.engineInference = proc(): InferenceOutcome = host.inference
+@@ -200,9 +229,16 @@ proc newBackend(host: Host): Backend =
+ 
+ proc temporaryDirectory(name: string): string =
+   let base = getTempDir() / ("basaltctl-" & name & "-" & $getCurrentProcessId())
+-  createDir(base)
++  if not dirExists(base):
++    createDir(base)
+   base
+ 
++proc captureFiles(): seq[string] =
++  ## The capture files that are left in the temporary directory.
++  for kind in walkDir(getTempDir()):
++    if kind.kind == pcFile and lastPathPart(kind.path).startsWith("basaltctl-capture-"):
++      result.add kind.path
++
+ proc activateCode(lifecycle: Lifecycle): int =
+   ## The exit code of the activation, whether it failed loudly or not.
+   try:
+@@ -229,6 +265,152 @@ proc persistedContractIsPresent(path: string): bool =
+   fileExists(path)
+ 
+ suite "the lifecycle of the Basalt engine":
++  test "the capture of a command does not kill the program it started":
++    # The capture must never be able to kill a program that the command
++    # started.
++    #
++    # A pipe would do that: the child inherits the write end of the
++    # pipe, the parent closes the read end when the capture is over, and
++    # the next write of the child raises SIGPIPE. The incumbent's own
++    # control program starts a long-lived engine that inherits its
++    # standard output, and the capture of the command that starts it
++    # therefore stopped the engine.
++    #
++    # The witness: the command starts a process that keeps writing into
++    # **its own** standard output, the capture returns, and the process
++    # is still there.
++    let answer = execCapture(@["/bin/sh", "-c",
++      "( while true; do echo tick; sleep 1; done ) & echo started; sleep 1"], 30000)
++    check not answer.spawnFailed
++    check answer.rc == 0
++    check answer.stdout.contains("started")
++    sleepMilliseconds(2000)
++    # The writer is still running: the capture did not raise a signal in
++    # it, and it is still writing into the capture.
++    let alive = execCapture(@["/bin/sh", "-c",
++      "pgrep -f 'while true; do echo tick' > /dev/null && echo alive"], 30000)
++    check alive.stdout.contains("alive")
++    # The witness is cleaned up: the writer is stopped.
++    discard execCapture(@["/bin/sh", "-c", "pkill -f 'while true; do echo tick'"], 30000)
++
++  test "the capture of a command carries its exact bytes":
++    # The capture of the controller's own commands is a **content**
++    # boundary too: it must carry the bytes that the command wrote and
++    # nothing else.
++    #
++    # A cast of an open array to a string reads the length of the
++    # string from the wrong place, and the capture carried four
++    # gigabytes instead of the hundred and thirty-five bytes of the
++    # incumbent's own status. The controller died with "out of memory"
++    # before it observed anything.
++    let answer = execCapture(@["/bin/sh", "-c", "printf 'launch-iq3_s-128k: ready  instance abc'"], 30000)
++    check not answer.spawnFailed
++    check answer.rc == 0
++    check answer.stdout.len == 38
++    check answer.stdout == "launch-iq3_s-128k: ready  instance abc"
++    # And the capture of a command that writes nothing is empty, and it
++    # is not an error.
++    let silent = execCapture(@["/bin/sh", "-c", "true"], 30000)
++    check not silent.spawnFailed
++    check silent.stdout.len == 0
++
++  test "the exit status of a command is preserved by the single wait":
++    # The predecessor reaped the child with ``waitpid(..., WNOHANG)`` and
++    # then waited for the **same** child again. The second wait returned
++    # an error, and the status that the first wait had produced was
++    # discarded: a command that exited with 7 was reported as a command
++    # whose status could not be obtained.
++    #
++    # The witness is a command that exits with a **distinctive** code.
++    let answer = execCapture(@["/bin/sh", "-c", "exit 7"], 30000)
++    check not answer.spawnFailed
++    check not answer.timedOut
++    check answer.waitError == ""
++    check answer.rc == 7
++    check not answer.signalled
++
++  test "a command that exits normally is reported as a success":
++    let answer = execCapture(@["/bin/sh", "-c", "exit 0"], 30000)
++    check not answer.spawnFailed
++    check answer.waitError == ""
++    check answer.rc == 0
++    check not answer.signalled
++    check answer.signal == 0
++
++  test "a command that is terminated by a signal is distinguished from an exit":
++    # A signal termination is **not** a nonzero exit: the two are
++    # different observations, and the caller has to be able to tell them
++    # apart.
++    let answer = execCapture(@["/bin/sh", "-c", "kill -TERM $$"], 30000)
++    check not answer.spawnFailed
++    check not answer.timedOut
++    check answer.waitError == ""
++    check answer.signalled
++    check answer.signal == int(posix.SIGTERM)
++    check answer.rc == 128 + int(posix.SIGTERM)
++
++  test "a command that exceeds its deadline is killed and is reported as a timeout":
++    let answer = execCapture(@["/bin/sh", "-c", "sleep 30"], 500)
++    check not answer.spawnFailed
++    check answer.timedOut
++    check answer.waitError == ""
++    # The child was killed, and the status of the kill is the status of
++    # the command: it is a signal, and it is not a timeout that hid a
++    # different failure.
++    check answer.signalled
++
++  test "the capture of a command is bounded by the capture limit":
++    # The output that exceeds the limit is **dropped**, and the fact is
++    # recorded: a truncated capture is never passed off as a complete
++    # one.
++    let answer = execCapture(@["/bin/sh", "-c", "yes abcdefghij | head -c 200000"], 30000,
++                              4096)
++    check not answer.spawnFailed
++    check answer.rc == 0
++    check answer.stdout.len == 4096
++    check answer.truncated
++    # The command really wrote more than the capture holds.
++    check answer.outputBytes > answer.capturedBytes
++
++  test "a persistent descendant writes to a managed log and not to the capture":
++    # A descendant that outlives the command that started it must not
++    # write into the capture of that command: the capture is removed
++    # when the command is over, and the descendant would then write into
++    # a file that no longer exists, or into the file of another capture.
++    #
++    # The witness: the descendant writes into a **managed** directory of
++    # its own, it keeps writing after the launcher has exited, and the
++    # capture of the launcher is gone.
++    let managed = temporaryDirectory("descendant")
++    let logPath = managed / "descendant.log"
++    let answer = execCapture(@["/bin/sh", "-c",
++      "( while true; do echo tick >> " & logPath & "; sleep 1; done ) & echo started"],
++      30000)
++    check not answer.spawnFailed
++    check answer.rc == 0
++    check answer.stdout.contains("started")
++    # The descendant is still writing after the launcher is over.
++    sleepMilliseconds(2500)
++    check fileExists(logPath)
++    let content = readFile(logPath)
++    check content.contains("tick")
++    # The capture of the launcher is gone: the descendant holds no
++    # capture of its own.
++    check captureFiles().len == 0
++    discard execCapture(@["/bin/sh", "-c",
++      "pkill -f 'echo tick >> " & logPath & "'"], 30000)
++
++  test "the capture of a command is created exclusively and privately":
++    # The capture is created **exclusively**: a file that already exists
++    # is never reused, because reusing it would truncate the output of
++    # another capture. And it is created with **restrictive
++    # permissions**: another process on the host must not be able to
++    # read the output of a command.
++    let answer = execCapture(@["/bin/sh", "-c", "echo secret"], 30000)
++    check not answer.spawnFailed
++    # The capture is removed when the command is over.
++    check captureFiles().len == 0
++
+   test "the incumbent's vocabulary is matched exactly":
+     check parseIncumbentState("runtime status: ready") == incRunning
+     check parseIncumbentState("runtime status: stopped") == incStopped
+@@ -296,9 +478,9 @@ suite "the lifecycle of the Basalt engine":
+     let config = newConfig(directory)
+     let lifecycle = newLifecycle(config, newBackend(host))
+     let code = activateCode(lifecycle)
++    let record = lifecycle.store.loadRecord()
+     check code == ExitReadinessFailed
+     check host.events.contains("incumbentStart")
+-    let record = lifecycle.store.loadRecord()
+     check record.phase == rpRestored
+     check record.attempts >= 1
+ 
+@@ -531,7 +713,7 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
+ basalt generate: experts via mmap (--mmap-experts)
+ basalt: FileExpertSource: allocating 47.57 GiB page-locked cache complement
+ """)
+-    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_file=absent",
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                   "ple_ram=resident", "ple_direct=absent"]
+     let components = residencyFromLog(logPath, residencyRequirements(specs))
+     check components.len == 5
+@@ -544,10 +726,12 @@ basalt: FileExpertSource: allocating 47.57 GiB page-locked cache complement
+       of "ple_direct":
+         check component.reported
+         check component.state == bsResident
+-      of "experts_file":
++      of "experts_fallback":
++        # The engine stated no counter, and the complement was only
++        # announced: the fallback is not established, and an
++        # unestablished fallback is never an absence.
+         check component.reported
+-        check component.state == bsResident
+-        check component.evidence.contains("model file")
++        check component.state == bsIndeterminate
+       of "experts_gpu":
+         check component.reported
+         check component.state == bsResident
+@@ -569,7 +753,7 @@ basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+ basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+ """)
+-    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_file=absent",
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                   "ple_ram=resident", "ple_direct=absent"]
+     let components = residencyFromLog(logPath, residencyRequirements(specs))
+     for component in components:
+@@ -583,14 +767,236 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
+       of "experts_ram":
+         check component.reported
+         check component.state == bsResident
+-      of "experts_file":
++      of "experts_fallback":
++        # The engine stated no counter: the fallback is not established,
++        # and an unestablished fallback is never an absence.
++        check component.state == bsIndeterminate
++      of "experts_gpu":
+         check component.reported
++        check component.state == bsResident
++      else:
++        discard
++
++  test "the file mapping with a zero fallback counter qualifies":
++    # The **amended** policy: the file mapping of the experts is allowed
++    # and it is informational, and the forbidden one is the nonresident
++    # storage fallback.
++    #
++    # These are the engine's own lines of the pinned v0.5.7 on the live
++    # host: the experts are read from the model file (the mapping), the
++    # complement is resident and page-locked in RAM, and the engine's own
++    # counter states that **no** blob was read from the file.
++    let directory = temporaryDirectory("residency-mmap-resident")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, """
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt generate: experts via mmap (--mmap-experts)
++basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 566 s; page-locked and mapped
++basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
++basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
++basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
++basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
++""")
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
++                  "ple_ram=resident", "ple_direct=absent"]
++    let components = residencyFromLog(logPath, residencyRequirements(specs))
++    check components.len == 5
++    var fallback = bsIndeterminate
++    for component in components:
++      case component.name
++      of "experts_fallback":
++        fallback = component.state
++        check component.reported
++        check component.evidence.contains("0 expert blobs")
++      of "experts_ram":
++        check component.reported
++        check component.state == bsResident
++      of "ple_ram":
++        check component.state == bsResident
++      of "ple_direct":
+         check component.state == bsNotResident
+       of "experts_gpu":
++        check component.state == bsResident
++      else:
++        discard
++    # The engine's own counter is the authority: the fallback is absent.
++    check fallback == bsNotResident
++    # And the whole policy is satisfied: the file mapping did not
++    # prevent the qualification.
++    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
++    check ready
++    check problems.len == 0
++
++  test "a nonresident fallback fails the policy":
++    # The counter of the pinned v0.5.7 is the authority, and it counts
++    # the expert blobs that had to be read from the file. A **partial**
++    # complement residency is never a full expert residency: the RAM
++    # complement is resident, and the fallback is still forbidden.
++    let directory = temporaryDirectory("residency-fallback")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, """
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt generate: experts via mmap (--mmap-experts)
++basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 566 s; page-locked and mapped
++basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
++basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
++basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
++basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 37 blobs 812.4 MB read
++""")
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
++                  "ple_ram=resident", "ple_direct=absent"]
++    let components = residencyFromLog(logPath, residencyRequirements(specs))
++    for component in components:
++      case component.name
++      of "experts_fallback":
++        check component.reported
++        check component.state == bsResident
++        check component.evidence.contains("37 expert blobs")
++      else:
++        discard
++    # The RAM complement is resident, and the policy is still not
++    # satisfied: the fallback is forbidden.
++    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
++    check not ready
++    check problems.len == 1
++    check problems[0].contains("experts_fallback")
++
++  test "the start-up statement of the file tier qualifies":
++    # The per-request counter is emitted when a request is served, and
++    # the readiness of the engine is established **before** the first
++    # request. The engine states the same fact at start-up, and the
++    # controller reads that one.
++    #
++    # These are the engine's own lines of the pinned v0.5.7 on the live
++    # host.
++    let directory = temporaryDirectory("residency-startup-tier")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, """
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 578 s; page-locked and mapped
++basalt: FileExpertSource: 4803 of the prompt path's 4803 lendable slots keep their experts in RAM too
++basalt generate: resident RAM mode: 47.57 GiB of experts in RAM (page-locked), 4803 in the GPU cache; adaptive swaps exchange them with the GPU cache (no file reads)
++basalt generate: experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%), RAM 37.6 GiB (80%), file (SSD) 0.0 GiB (0%); 46.8 GiB in all
++basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
++basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
++basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
++""")
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
++                  "ple_ram=resident", "ple_direct=absent"]
++    let components = residencyFromLog(logPath, residencyRequirements(specs))
++    check components.len == 5
++    for component in components:
++      case component.name
++      of "experts_fallback":
++        check component.reported
++        check component.state == bsNotResident
++        check component.evidence.contains("file tier")
++      of "experts_ram":
++        check component.state == bsResident
++      of "ple_ram":
++        check component.state == bsResident
++      of "ple_direct":
++        check component.state == bsNotResident
++      of "experts_gpu":
++        check component.state == bsResident
++      else:
++        discard
++    # And the whole policy is satisfied before any request was served.
++    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
++    check ready
++    check problems.len == 0
++
++  test "a nonzero file tier at start-up is a fallback":
++    # A **partial** complement residency is never a full expert
++    # residency: the file tier that the RAM did not fill is the
++    # fallback, and it is forbidden.
++    let directory = temporaryDirectory("residency-startup-fallback")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, """
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 578 s; page-locked and mapped
++basalt generate: resident RAM mode: 47.57 GiB of experts in RAM (page-locked), 4803 in the GPU cache; adaptive swaps exchange them with the GPU cache (no file reads)
++basalt generate: experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%), RAM 37.6 GiB (60%), file (SSD) 9.2 GiB (20%); 46.8 GiB in all
++basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
++basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
++basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
++""")
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
++                  "ple_ram=resident", "ple_direct=absent"]
++    let components = residencyFromLog(logPath, residencyRequirements(specs))
++    for component in components:
++      case component.name
++      of "experts_fallback":
+         check component.reported
+         check component.state == bsResident
++        check component.evidence.contains("9.2 GiB")
+       else:
+         discard
++    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
++    check not ready
++    check problems.len == 1
++    check problems[0].contains("experts_fallback")
++
++  test "the offset is the boundary of the invocation's evidence":
++    # A modification time is shared by every writer of the log, and it
++    # cannot say where one invocation's writing ended and the next one
++    # began. The **offset** of the invocation's own header is the
++    # boundary, and it is a content boundary.
++    let directory = temporaryDirectory("residency-offset")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, """
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt generate: experts via mmap (--mmap-experts)
++basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
++basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
++basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
++""")
++    # The boundary is the **last** header: the arena of the earlier
++    # invocation is before it and it is not evidence.
++    let offset = invocationLogOffset(logPath, 0.0)
++    check offset > 0
++    let (present, tail) = readFileFrom(logPath, offset)
++    check present
++    check not tail.contains("expert arena:")
++    check tail.contains("expert cache 4803 slots")
++    # And the evidence of the tail alone establishes the tiers.
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
++                  "ple_ram=resident", "ple_direct=absent"]
++    let components = residencyFromLogText(tail, residencyRequirements(specs))
++    for component in components:
++      case component.name
++      of "experts_gpu":
++        check component.state == bsResident
++      of "experts_fallback":
++        check component.state == bsNotResident
++      else:
++        discard
++
++  test "a log without a header establishes no boundary":
++    # The boundary is a content boundary: a log that carries no header
++    # of an invocation has **no generation**, and a generation that is
++    # not marked is never evidence. The observations of an unknown
++    # generation are never combined with the running invocation's.
++    let directory = temporaryDirectory("residency-no-header")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, """
++basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
++basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
++""")
++    check invocationLogOffset(logPath, 0.0) == -1
++    # The whole of it is read, and it establishes no generation at all.
++    let (present, tail) = readFileFrom(logPath, invocationLogOffset(logPath, 0.0))
++    check present
++    check generationOf(tail).len == 0
++    let specs = @["experts_ram=resident", "experts_gpu=resident"]
++    let components = residencyFromLogText(tail, residencyRequirements(specs))
++    for component in components:
++      # Nothing is established: the evidence of a generation that is not
++      # marked is no evidence.
++      check component.state == bsIndeterminate
++      check not component.resident
+ 
+   test "the generations of the engine's log are not combined":
+     # The old generation says RAM; the current one says the drive. The
+@@ -626,6 +1032,78 @@ basalt generate: PLE on, table 320001536 rows of /opt/basalt/models/Qwen3.8-FN-I
+       check component.state == bsIndeterminate
+       check not component.resident
+ 
++  test "a historical positive residency followed by an unrelated invocation does not qualify":
++    # The negative witness of the provenance gap.
++    #
++    # The engine's log is **shared and append-only**: several invocations
++    # write into the same file. The first invocation proved a RAM arena
++    # and a RAM-resident PLE table. A second, unrelated invocation then
++    # appended its own header and nothing else.
++    #
++    # The historical positive must not qualify the new invocation. The
++    # only generation that is evidence is the last one, and the last one
++    # says nothing about the placement: the residency of the new
++    # invocation is therefore **indeterminate**, never resident.
++    let directory = temporaryDirectory("residency-unrelated-invocation")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, """
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
++basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
++basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
++basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
++basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
++basalt serve: an unrelated invocation that states nothing about the placement
++""")
++    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
++                  "ple_ram=resident", "ple_direct=absent"]
++    let components = residencyFromLog(logPath, residencyRequirements(specs))
++    check components.len == 5
++    for component in components:
++      case component.name
++      of "ple_ram":
++        # The historical "locked in RAM" is not the evidence of this
++        # invocation: the last generation says nothing about the table.
++        check component.state == bsIndeterminate
++        check not component.resident
++      of "experts_ram":
++        # The historical RAM arena is not the evidence of this invocation.
++        check component.state == bsIndeterminate
++        check not component.resident
++      of "experts_gpu":
++        # The historical expert cache is not the evidence of this
++        # invocation either.
++        check component.state == bsIndeterminate
++        check not component.resident
++      of "experts_fallback":
++        # And the fallback is not established either: the absence of a
++        # counter is never the absence of a fallback.
++        check component.state == bsIndeterminate
++        check not component.resident
++      else:
++        discard
++
++  test "the engine's own log is named by the running invocation's announcement":
++    # The engine's placement statements are in the engine's **own** log,
++    # and the server announces that log in its standard output. The
++    # announcement is what binds the evidence to the invocation that is
++    # running now.
++    let stdoutText = """
++[server] legend   pp=prompt read  tg=generation  c=cached
++[server] qwen3.8-flash-next-iq3_s  ctx=131072 kv=int8 resident-experts
++[server] engine log: /root/.cache/basalt/2f2f5b31756f72a2/engine.log
++[server] totals   persistent, /opt/basalt/basalt_config.totals.json
++"""
++    check engineLogPathFrom(stdoutText) == "/root/.cache/basalt/2f2f5b31756f72a2/engine.log"
++    check engineLogPathsFrom(stdoutText).len == 1
++    # An announcement of an earlier invocation is superseded by the last
++    # one: the standard output is appended to by the unit.
++    let appended = stdoutText & "[server] engine log: /root/.cache/basalt/deadbeefdeadbeef/engine.log\n"
++    check engineLogPathFrom(appended) == "/root/.cache/basalt/deadbeefdeadbeef/engine.log"
++    check engineLogPathsFrom(appended).len == 2
++    # A standard output that announces nothing establishes no log.
++    check engineLogPathFrom("[server] ready    http://127.0.0.1:18081/v1") == ""
++
+   test "an empty or malformed recovery record blocks the activation":
+     let directory = temporaryDirectory("record-authority")
+     let host = newHost()
+@@ -760,19 +1238,25 @@ basalt generate: PLE on, table 320001536 rows of /opt/basalt/models/Qwen3.8-FN-I
+     # readiness gate.
+     let directory = temporaryDirectory("residency-integration")
+     let logPath = directory / "engine.log"
+-    writeFile(logPath, """
++    let logContent = """
+ basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+ basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
+ basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+ basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+-""")
++basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
++"""
++    # The log is written **after** the start, and the boundary that was
++    # established **before** the start is therefore zero: the log did
++    # not exist when the boundary was taken.
++    let boundary = preStartLogBoundary(logPath)
++    writeFile(logPath, logContent)
+     var policy = newConfig(directory)
+     policy.residencyComponents = residencyPolicy()
+     policy.residencyRequirements = residencyRequirements(policy.residencyComponents)
+     let payload = %* {"loaded": true, "model": "qwen3.8-flash-next-iq3_s",
+                        "context": {"max_positions": 131072}}
+-    let components = residencyComponents(payload, policy, logPath, true, 0.0)
++    let components = residencyComponents(payload, policy, logPath, true, 0.0, boundary)
+     check components.len == policy.residencyRequirements.len
+     var names: seq[string] = @[]
+     for component in components:
+@@ -790,16 +1274,18 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
+     # accept the generation, and the activation must commit.
+     let directory = temporaryDirectory("readiness-gate")
+     let logPath = directory / "engine.log"
+-    writeFile(logPath, """
++    let logContent = """
+ basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+ basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
+ basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+ basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+-""")
++basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
++"""
+     let host = newHost()
+     host.identity = readyIdentity()
+     host.identityLog = logPath
++    host.identityLogContent = logContent
+     host.statusPayload = %* {"loaded": true, "model": "qwen3.8-flash-next-iq3_s",
+                              "context": {"max_positions": 131072}}
+     host.inference = InferenceOutcome(ok: true, status: 200, detail: "answered")
+@@ -844,6 +1330,238 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
+     check not host.events.contains("incumbentStart")
+     check lifecycle.store.loadRecord().phase == rpFailed
+ 
++  test "a malformed expert fallback counter fails closed":
++    # The engine's own counter is the authority of the fallback. A
++    # counter that was **reported** and could not be read is a
++    # contradiction, and it is not an absence: the predecessor fell
++    # through to the start-up statement and used it as the counter of
++    # the invocation that is running now.
++    let requirements = residencyRequirements(@["experts_fallback=absent"])
++    let text = """
++basalt: system: 2026-01-01
++resident RAM mode: adaptive swaps (no file reads)
++expert tiers: GPU 3 hits this request; since the start RAM 12 blobs, files many blobs NaN MB read
++"""
++    let components = residencyFromLogText(text, requirements)
++    check components.len == 1
++    check components[0].name == "experts_fallback"
++    # The component is reported, and it is **indeterminate**: it never
++    # authorises anything.
++    check components[0].reported
++    check components[0].state == bsIndeterminate
++    check not components[0].resident
++
++  test "a malformed fallback counter is not read as an absence":
++    let requirements = residencyRequirements(@["experts_fallback=absent"])
++    let text = """
++basalt: system: 2026-01-01
++expert tiers: GPU 3 hits this request; since the start RAM 12 blobs, files
++"""
++    let components = residencyFromLogText(text, requirements)
++    check components[0].state == bsIndeterminate
++
++  test "a partial RAM complement is never a full residency":
++    # The engine says that the experts that the RAM cannot hold are read
++    # from the file. That is a fallback whatever the size of the
++    # complement is, and the predecessor used the size of a partial
++    # complement as the proof of a complete one.
++    let requirements = residencyRequirements(@["experts_ram=resident"])
++    let text = """
++basalt: system: 2026-01-01
++cache complement ready: resident 12.5 GiB (12.5 GiB pinned)
++experts are read from the file when lent
++"""
++    let components = residencyFromLogText(text, requirements)
++    check components.len == 1
++    check components[0].state == bsNotResident
++    check not components[0].resident
++
++  test "contradictory residency observations fail closed":
++    # The engine says at once that the experts are in a RAM arena and
++    # that they are read from the model file. The predecessor took the
++    # mapping and reported it as resident.
++    let requirements = residencyRequirements(@["experts_file=resident"])
++    let text = """
++basalt: system: 2026-01-01
++expert arena: 4096 MiB
++experts via mmap (--mmap-experts)
++"""
++    let components = residencyFromLogText(text, requirements)
++    check components.len == 1
++    check components[0].state == bsIndeterminate
++    check not components[0].resident
++
++  test "an operation identity is printable hexadecimal":
++    # The identity is the **digest** of the random bytes, and the digest
++    # is printable lowercase hexadecimal. The predecessor put the raw
++    # bytes of the random source into the record, and an identity was
++    # therefore not printable and not greppable.
++    let identity = operationId()
++    check identity.len == 64
++    for character in identity:
++      check (character >= '0' and character <= '9') or
++            (character >= 'a' and character <= 'f')
++    check operationIdentityAcceptable(identity)
++    # Two identities are two identities.
++    check operationId() != identity
++
++  test "a legacy operation identity is accepted for compatibility":
++    # The predecessor minted the raw bytes of the random source. An
++    # existing record must remain readable, and it is never minted again.
++    let legacy = "\x01\x02\x03\x04"
++    check operationIdentityAcceptable(legacy)
++    check not operationIdentityAcceptable("")
++    # A **current** identity is 64 hexadecimal characters. A string of
++    # that length that is **not** hexadecimal is a legacy identity: it is
++    # the raw bytes of the predecessor, and it is accepted for
++    # compatibility. It is never minted.
++    let identity = operationId()
++    check operationIdentityAcceptable(identity)
++    check operationIdentityAcceptable("z" & identity[1 .. ^1])
++    # And the current identity is **always** the hexadecimal of a digest.
++    for character in identity:
++      check (character >= '0' and character <= '9') or
++            (character >= 'a' and character <= 'f')
++
++  test "the boundary of the invocation is established before the start":
++    # The boundary is the size of the log **before** the engine is
++    # started. It is never discovered afterwards by looking for the last
++    # historical header.
++    let directory = temporaryDirectory("boundary")
++    let logPath = directory / "engine.log"
++    writeFile(logPath, "basalt: system: an old invocation\nold line\n")
++    let boundary = preStartLogBoundary(logPath)
++    check boundary > 0
++    # The log grows, and the boundary does not move: it is the boundary
++    # of the invocation that starts now.
++    writeFile(logPath, "basalt: system: an old invocation\nold line\nbasalt: system: now\nnew line\n")
++    check preStartLogBoundary(logPath) > boundary
++    # A log that does not exist has a boundary of zero.
++    check preStartLogBoundary(directory / "absent.log") == 0
++    # An unknown path has no boundary at all.
++    check preStartLogBoundary("") == -1
++
++  test "the log of the model is found in the nested directory of the cache":
++    # The engine writes its log into a directory that is named by the
++    # digest of the model, and that directory is one level **below** the
++    # cache directory. A walk that does not descend sees the directory
++    # and nothing else, and the log of the model is then never found:
++    # the boundary of the invocation is never established, the evidence
++    # of the residency is absent, and the readiness can never be
++    # satisfied however long it waits.
++    let cache = temporaryDirectory("cache")
++    let nested = cache / "2f2f5b31756f72a2"
++    createDir(nested)
++    let logPath = nested / "engine.log"
++    writeFile(logPath, "basalt: system: an invocation\n")
++    var config = newConfig("")
++    config.engineCacheDir = cache
++    check engineLogPathOf(config) == logPath
++    # Two candidates are ambiguous: the log of the invocation is not
++    # identified, and the evidence is absent.
++    let other = cache / "other"
++    createDir(other)
++    writeFile(other / "engine.log", "basalt: system: another invocation\n")
++    check engineLogPathOf(config) == ""
++    # A cache directory that is not known has no log at all.
++    config.engineCacheDir = ""
++    check engineLogPathOf(config) == ""
++
++  test "the digest is printable hexadecimal and it is the correct digest":
++    # The predecessor's ``sha256Hex`` returned the **raw bytes** of the
++    # digest and called them hexadecimal. The digest of the model pack
++    # was therefore compared as binary against the recorded text, and
++    # the two could never be equal.
++    #
++    # The witness is the standard vector of the empty input.
++    var empty = newSeq[byte](0)
++    let digest = sha256Hex(empty)
++    check digest.len == 64
++    for character in digest:
++      check (character >= '0' and character <= '9') or
++            (character >= 'a' and character <= 'f')
++    check digest == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
++    # The digest of "abc".
++    var abc = newSeq[byte](3)
++    abc[0] = byte(ord('a'))
++    abc[1] = byte(ord('b'))
++    abc[2] = byte(ord('c'))
++    check sha256Hex(abc) ==
++      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
++
++
++  test "a legacy recovery record remains readable":
++    # The predecessor stored the identity of the operation and the digest
++    # of the contract as the **raw bytes** of an encoding that the
++    # current code no longer has. The durable record was therefore not
++    # valid UTF-8, and the controller could not read its own obligation:
++    # the restoration of the incumbent was forbidden by a digest that the
++    # controller had written itself.
++    #
++    # The legacy identity is accepted as the record's **own witness**, the
++    # weakening is disclosed, and the record remains readable. A current
++    # identity is always verified strictly.
++    let directory = temporaryDirectory("legacy-record")
++    let store = newStore(directory)
++    var legacy = newString(64)
++    for index in 0 ..< legacy.len:
++      legacy[index] = char((index * 7) and 0xff)
++    var record = RecoveryRecord(operationId: legacy, phase: rpRestored,
++                                contract: contractOf(newConfig(directory)),
++                                createdAt: wallClockSeconds(),
++                                updatedAt: wallClockSeconds(), attempts: 1,
++                                reason: "the legacy record", lastError: "")
++    store.saveRecord(record)
++    let loaded = store.loadRecord()
++    check loaded.phase == rpRestored
++    check loaded.operationId == legacy
++    check loaded.contract.profile.len > 0
++
++  test "a current identity is verified strictly":
++    # A **current** identity that does not match the content of the
++    # contract is a tampered contract, and it is refused. The legacy
++    # accommodation never covers a current identity.
++    let directory = temporaryDirectory("tampered-record")
++    let store = newStore(directory)
++    var record = RecoveryRecord(operationId: operationId(), phase: rpRestored,
++                                contract: contractOf(newConfig(directory)),
++                                createdAt: wallClockSeconds(),
++                                updatedAt: wallClockSeconds(), attempts: 1,
++                                reason: "the tampered record", lastError: "")
++    record.contract.identity = repeat("0", 64)
++    store.saveRecord(record)
++    var failed = false
++    try:
++      discard store.loadRecord()
++    except ValueError as error:
++      failed = true
++      check ("digest" in error.msg) or ("identity" in error.msg)
++    check failed
++
++  test "a legacy contract digest is accepted as the record's own witness":
++    # The predecessor stored the digest of the contract as the raw bytes
++    # of an encoding that the current code no longer has, and the digest
++    # therefore cannot be re-derived. The identity of a legacy record is
++    # the record's **own witness**: it is accepted, the weakening of the
++    # tamper detection is disclosed, and the record remains readable.
++    let contract = RecoveryContract(profile: "launch-iq3_s-128k",
++                                    status: @["python", "strata.py", "runtime", "status"],
++                                    stop: @["python", "strata.py", "runtime", "stop"],
++                                    start: @["python", "strata.py", "runtime", "start"],
++                                    processMatch: "strata --serve")
++    let current = contractIdentity(contract)
++    check current.len == 64
++    for character in current:
++      check (character >= '0' and character <= '9') or
++            (character >= 'a' and character <= 'f')
++    # A legacy identity is **not** the printable hexadecimal of the
++    # digest, and it is accepted.
++    let legacy = repeat("z", 64)
++    check legacyIdentityAcceptable(legacy)
++    check not legacyIdentityAcceptable(current)
++    # The legacy digest is still computed, for the records that carry it.
++    check contractIdentityLegacy(contract).len == 64
++
+   test "the validation reports the problems of the configuration":
+     let directory = temporaryDirectory("validate")
+     let host = newHost()

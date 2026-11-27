@@ -1,0 +1,173 @@
+{
+  "command": "activate",
+  "ok": true,
+  "operation_id": "ê6Ðæ{¸!\u0018›Lïþsª)",
+  "phase": "COMMITTED",
+  "readiness": {
+    "identity": {
+      "observed": true,
+      "loaded": true,
+      "model": "qwen3.8-flash-next-iq3_s",
+      "max_context": 131072,
+      "residency": {
+        "components": [
+          {
+            "name": "experts_gpu",
+            "reported": true,
+            "resident": true,
+            "evidence": "the expert cache holds 4803 of 4803 slots in VRAM"
+          },
+          {
+            "name": "experts_ram",
+            "reported": true,
+            "resident": true,
+            "evidence": "a RAM cache complement holds 47.57 GiB (47.57 GiB pinned)"
+          },
+          {
+            "name": "experts_fallback",
+            "reported": true,
+            "resident": false,
+            "evidence": "the engine's own start-up statement: the file tier is 0.0 GiB (0%), and the swaps read no file"
+          },
+          {
+            "name": "ple_ram",
+            "reported": true,
+            "resident": true,
+            "evidence": "the PLE table is locked in RAM"
+          },
+          {
+            "name": "ple_direct",
+            "reported": true,
+            "resident": false,
+            "evidence": "the PLE table is mapped, not read from the drive"
+          }
+        ],
+        "serve_locked_bytes": 57600278528,
+        "serve_pids": [
+          1976028,
+          1976077,
+          1976077
+        ]
+      },
+      "error": ""
+    },
+    "inference": {
+      "ok": true,
+      "status": 200
+    }
+  }
+}
+{
+  "command": "activate",
+  "ok": false,
+  "operation_id": "4d494b61a120d6c786dddee2b84c47f310f1d7729a786182249957ce7d696073",
+  "error": "the engine did not become ready within the readiness budget",
+  "exit_code": 6,
+  "restored": true,
+  "restore_error": "",
+  "recovery": {
+    "operation_id": "4d494b61a120d6c786dddee2b84c47f310f1d7729a786182249957ce7d696073",
+    "phase": "RESTORED",
+    "created_at": 1795746630.0,
+    "updated_at": 1795751280.0,
+    "attempts": 1,
+    "reason": "the activation failed: the engine did not become ready within the readiness budget",
+    "last_error": "",
+    "unresolved": false,
+    "contract": {
+      "profile": "launch-iq3_s-128k",
+      "status": [
+        "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12",
+        "/root/.local/share/strata/components/control/0.1.61/strata.py",
+        "runtime",
+        "status",
+        "--profile",
+        "launch-iq3_s-128k"
+      ],
+      "stop": [
+        "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12",
+        "/root/.local/share/strata/components/control/0.1.61/strata.py",
+        "runtime",
+        "stop",
+        "--profile",
+        "launch-iq3_s-128k"
+      ],
+      "start": [
+        "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12",
+        "/root/.local/share/strata/components/control/0.1.61/strata.py",
+        "runtime",
+        "start",
+        "--profile",
+        "launch-iq3_s-128k",
+        "--wait",
+        "1800"
+      ],
+      "identity": "7ace87132abbf697657c52b0ae00e99346241efb71c638b5ebb9ecdef41f1967"
+    }
+  }
+}
+{
+  "command": "activate",
+  "ok": false,
+  "error": "the incumbent's state is indeterminate; it is not evidence that the incumbent is stopped",
+  "exit_code": 5
+}
+{
+  "command": "activate",
+  "ok": true,
+  "operation_id": "2237e881dd20dd15f39c52c73f95e42ca78ca7370a4b832f64abbe2537a62c8b",
+  "phase": "COMMITTED",
+  "readiness": {
+    "identity": {
+      "observed": true,
+      "loaded": true,
+      "model": "qwen3.8-flash-next-iq3_s",
+      "max_context": 131072,
+      "residency": {
+        "components": [
+          {
+            "name": "experts_gpu",
+            "reported": true,
+            "resident": true,
+            "evidence": "the expert cache holds 4803 of 4803 slots in VRAM"
+          },
+          {
+            "name": "experts_ram",
+            "reported": true,
+            "resident": true,
+            "evidence": "a RAM cache complement holds 47.57 GiB (47.57 GiB pinned)"
+          },
+          {
+            "name": "experts_fallback",
+            "reported": true,
+            "resident": false,
+            "evidence": "the engine's own start-up statement: the file tier is 0.0 GiB (0%), and the swaps read no file"
+          },
+          {
+            "name": "ple_ram",
+            "reported": true,
+            "resident": true,
+            "evidence": "the PLE table is locked in RAM"
+          },
+          {
+            "name": "ple_direct",
+            "reported": true,
+            "resident": false,
+            "evidence": "the PLE table is mapped, not read from the drive"
+          }
+        ],
+        "serve_locked_bytes": 57600278528,
+        "serve_pids": [
+          2090355,
+          2090390,
+          2090390
+        ]
+      },
+      "error": ""
+    },
+    "inference": {
+      "ok": true,
+      "status": 200
+    }
+  }
+}

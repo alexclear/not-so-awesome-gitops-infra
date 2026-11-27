@@ -1,0 +1,7 @@
+=== arm B task T1: reconnaissance and a small functional implementation
+    disposition=timeout acceptance=False elapsed=720.1s tools=47
+=== arm B task T2: tool-heavy debugging with actual test execution
+    disposition=timeout acceptance=False elapsed=720.1s tools=58
+=== arm B task T3: a longer multi-turn task with meaningful context accumulation
+    disposition=error acceptance=False elapsed=66.2s tools=9
+wrote /tmp/dogfood-B.json

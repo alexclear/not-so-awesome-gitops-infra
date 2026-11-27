@@ -1,0 +1,548 @@
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimCreateRequiresRunID4173665244/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimCreateRequiresID626540608/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimCreateRequiresStatement597600821/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimCreateCreatesClaim3995911998/001/run-test-20260101T000000Z-create01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimCreateJSONOutput2724582162/001/run-test-20260101T000000Z-json01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimCreateRejectsInvalidClaimID2491591889/001/run-test-20260101T000000Z-smoke01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceIsIdempotent4268413427/001/run-test-20260101T000000Z-attach05
+created claim: claim-test-idempotent
+run bundle: run-test-20260101T000000Z-attach05
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceIsIdempotent4268413427/001/run-test-20260101T000000Z-attach05/claims/claim-test-idempotent.json
+created evidence: evidence-test-idempotent
+run bundle: run-test-20260101T000000Z-attach05
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceIsIdempotent4268413427/001/run-test-20260101T000000Z-attach05/evidence/evidence-test-idempotent.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceJSONIdempotentOutput1937435976/001/run-test-20260101T000000Z-attach09
+created claim: claim-test-json2
+run bundle: run-test-20260101T000000Z-attach09
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceJSONIdempotentOutput1937435976/001/run-test-20260101T000000Z-attach09/claims/claim-test-json2.json
+created evidence: evidence-test-json2
+run bundle: run-test-20260101T000000Z-attach09
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceJSONIdempotentOutput1937435976/001/run-test-20260101T000000Z-attach09/evidence/evidence-test-json2.json
+attached evidence evidence-test-json2 to claim claim-test-json2
+run bundle: run-test-20260101T000000Z-attach09
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRequiresRunID1659435359/001/run-test-20260101T000000Z-attach01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRequiresClaimID261952732/001/run-test-20260101T000000Z-attach02
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRequiresEvidenceID3562081892/001/run-test-20260101T000000Z-attach03
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceLinksEvidence2212440847/001/run-test-20260101T000000Z-attach04
+created claim: claim-test-attach
+run bundle: run-test-20260101T000000Z-attach04
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceLinksEvidence2212440847/001/run-test-20260101T000000Z-attach04/claims/claim-test-attach.json
+created evidence: evidence-test-attach
+run bundle: run-test-20260101T000000Z-attach04
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceLinksEvidence2212440847/001/run-test-20260101T000000Z-attach04/evidence/evidence-test-attach.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsMissingClaim2160412927/001/run-test-20260101T000000Z-attach06
+created evidence: evidence-missing-claim
+run bundle: run-test-20260101T000000Z-attach06
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsMissingClaim2160412927/001/run-test-20260101T000000Z-attach06/evidence/evidence-missing-claim.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsMissingEvidence596844495/001/run-test-20260101T000000Z-attach07
+created claim: claim-missing-evidence
+run bundle: run-test-20260101T000000Z-attach07
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsMissingEvidence596844495/001/run-test-20260101T000000Z-attach07/claims/claim-missing-evidence.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceJSONOutput20879602/001/run-test-20260101T000000Z-attach08
+created claim: claim-test-json
+run bundle: run-test-20260101T000000Z-attach08
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceJSONOutput20879602/001/run-test-20260101T000000Z-attach08/claims/claim-test-json.json
+created evidence: evidence-test-json
+run bundle: run-test-20260101T000000Z-attach08
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceJSONOutput20879602/001/run-test-20260101T000000Z-attach08/evidence/evidence-test-json.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsInvalidClaimID352077555/001/run-test-20260101T000000Z-attach10
+created evidence: evidence-invalid-claim
+run bundle: run-test-20260101T000000Z-attach10
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsInvalidClaimID352077555/001/run-test-20260101T000000Z-attach10/evidence/evidence-invalid-claim.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsInvalidEvidenceID3899889838/001/run-test-20260101T000000Z-attach11
+created claim: claim-invalid-evidence
+run bundle: run-test-20260101T000000Z-attach11
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessClaimAttachEvidenceRejectsInvalidEvidenceID3899889838/001/run-test-20260101T000000Z-attach11/claims/claim-invalid-evidence.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRequiresRunID2633690456/001/run-test-20260101T000000Z-ev01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRequiresID1773909486/001/run-test-20260101T000000Z-ev02
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRequiresKind2125502126/001/run-test-20260101T000000Z-ev03
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRequiresRole937633947/001/run-test-20260101T000000Z-ev04
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRequiresTitle437894230/001/run-test-20260101T000000Z-ev05
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRejectsBadKind2760494923/001/run-test-20260101T000000Z-ev06
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRejectsBadRole3375804746/001/run-test-20260101T000000Z-ev07
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateRejectsUnsafeRelativePath3936133883/001/run-test-20260101T000000Z-ev08
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateCreatesEvidence3060583911/001/run-test-20260101T000000Z-ev09
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestWitnessEvidenceCreateJSONOutput1788304211/001/run-test-20260101T000000Z-ev10
+--- FAIL: TestClosureCLIEndToEndSubprocess (0.89s)
+    factory_close_subprocess_test.go:31: run verdict="" stderr="factory close run: runner has no full VCS revision: runner vcs revision is not a valid 40- or 64-character lowercase hex OID\n" err=exit status 1
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_ValidationRejectsPathSeparator2482570521/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_NotFoundTranslation3016593592/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_NonNotFoundError4169593660/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_SpecPolicyInvoked2801008876/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_NoBundleMutation1751452735/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_Text_Success254715347/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_JSON_Success2684685678/001/run-test-20260101T000000Z-minrec01
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunRecordShow_DeterministicOutput1944732333/001/run-test-20260101T000000Z-minrec01
+ERROR: claim create requires --run-id
+Usage of create:
+  -id string
+    	claim ID (required)
+  -json
+    	output JSON
+  -notes string
+    	claim notes
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -statement string
+    	claim statement (required)
+ERROR: claim list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: claim show requires <claim-id>
+Usage of claim show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: attach-evidence requires --run-id
+Usage of attach-evidence:
+  -claim-id string
+    	claim ID (required)
+  -evidence-id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: unknown
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: Create
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: LIST
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+unknown claim subcommand: unknown
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+Usage: leamas witness claim <subcommand> [flags]
+
+Subcommands:
+  create                   Create a new claim
+  list                     List claims in a run bundle
+  show <claim-id>          Show a claim
+  attach-evidence          Attach evidence to a claim
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json           Output JSON format
+  --help, -h       Show this help
+ERROR: claim list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: invalid run ID: run ID must start with "run-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessClaimList_AcceptsJSON3808046578/001/run-test-20260101T000000Z-list01
+{
+  "ok": true,
+  "root": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessClaimList_AcceptsJSON3808046578/001",
+  "run_id": "run-test-20260101T000000Z-list01",
+  "claims": []
+}
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessClaimShow_RequiresClaimID101798676/001/run-test-20260101T000000Z-show01
+ERROR: claim show requires <claim-id>
+Usage of claim show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: claim show requires --run-id
+Usage of claim show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence create requires --run-id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+ERROR: evidence list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence show requires <evidence-id>
+Usage of evidence show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: unknown
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: Create
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: LIST
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+unknown evidence subcommand: unknown
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+Usage: leamas witness evidence <subcommand> [flags]
+
+Subcommands:
+  create              Create new evidence
+  list                List evidence in a run bundle
+  show <evidence-id>  Show evidence
+
+Flags:
+  --root <path>    Root directory for run bundles (default: .leamas/runs)
+  --run-id <id>    Run bundle ID (required)
+  --json            Output JSON format
+  --help, -h        Show this help
+ERROR: evidence list requires --run-id
+Usage of list:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: invalid run ID: run ID must start with "run-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceList_AcceptsJSON3903600209/001/run-test-20260101T000000Z-evlist01
+{
+  "ok": true,
+  "root": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceList_AcceptsJSON3903600209/001",
+  "run_id": "run-test-20260101T000000Z-evlist01",
+  "evidence": []
+}
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceShow_RequiresEvidenceID3637508141/001/run-test-20260101T000000Z-evshow01
+ERROR: evidence show requires <evidence-id>
+Usage of evidence show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence show requires --run-id
+Usage of evidence show:
+  -json
+    	output JSON
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+ERROR: evidence create requires --run-id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_RequiresID2599457821/001/run-test-20260101T000000Z-evcreate01
+ERROR: evidence create requires --id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_RequiresKind3324529864/001/run-test-20260101T000000Z-evcreate02
+ERROR: evidence create requires --kind
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_RequiresRole3541428966/001/run-test-20260101T000000Z-evcreate03
+ERROR: evidence create requires --role
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_RequiresTitle482312864/001/run-test-20260101T000000Z-evcreate04
+ERROR: evidence create requires --title
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_RejectsInvalidEvidenceID3232880019/001/run-test-20260101T000000Z-evcreate05
+ERROR: evidence create requires --id
+Usage of create:
+  -id string
+    	evidence ID (required)
+  -json
+    	output JSON
+  -kind string
+    	evidence kind (required)
+  -relative-path string
+    	relative path to evidence artifact
+  -role string
+    	evidence role (required)
+  -root string
+    	root directory for run bundles (default ".leamas/runs")
+  -run-id string
+    	run bundle ID (required)
+  -summary string
+    	evidence summary
+  -title string
+    	evidence title (required)
+ERROR: invalid evidence ID: evidence ID must start with "evidence-"
+ERROR: invalid evidence ID: ID must be a local filename (no path separators)
+ERROR: invalid evidence ID: ID must be a local filename (no path separators)
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_RejectsInvalidKind3577628067/001/run-test-20260101T000000Z-evcreate06
+ERROR: invalid evidence ID: evidence ID must start with "evidence-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_RejectsInvalidRole2837020264/001/run-test-20260101T000000Z-evcreate07
+ERROR: invalid evidence ID: evidence ID must start with "evidence-"
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_Success1748697333/001/run-test-20260101T000000Z-evcreate08
+created evidence: evidence-gate-passed
+run bundle: run-test-20260101T000000Z-evcreate08
+path: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_Success1748697333/001/run-test-20260101T000000Z-evcreate08/evidence/evidence-gate-passed.json
+created run bundle: /private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_JSONOutput3552143507/001/run-test-20260101T000000Z-evcreate09
+{
+  "ok": true,
+  "run_id": "run-test-20260101T000000Z-evcreate09",
+  "evidence_id": "evidence-test-json",
+  "path": "/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-9iDrKg/TestRunWitnessEvidenceCreate_JSONOutput3552143507/001/run-test-20260101T000000Z-evcreate09/evidence/evidence-test-json.json"
+}
+FAIL
+FAIL	github.com/s1onique/leamas/cmd/leamas	32.080s
+FAIL

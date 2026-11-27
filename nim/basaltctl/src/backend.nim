@@ -19,6 +19,22 @@ type
     incumbentStopCommand*: proc(argv: seq[string]): string
     incumbentPidsCommand*: proc(pattern: string): PidsObservation
     incumbentStartCommand*: proc(argv: seq[string]): string
+    ## The **persistent service** of the incumbent. The restoration starts
+    ## this unit and not a program of the controller: a program that the
+    ## controller starts belongs to the controller's own control group,
+    ## and the service manager kills that group when the controller's
+    ## unit ends. The incumbent must be restored under its **own**
+    ## ownership, and the unit is that ownership.
+    incumbentUnitStart*: proc(unit: string): string
+    incumbentUnitStop*: proc(unit: string): string
+    incumbentUnitState*: proc(unit: string): EngineUnitState
+    ## Whether the unit owns the given processes: the control group of
+    ## the unit must be the control group of every one of them.
+    incumbentUnitOwns*: proc(unit: string, pids: seq[int]): (bool, string)
+    ## The identity of the **installed controller**: the digest of the
+    ## executable that is running, and the reason when it could not be
+    ## established.
+    controllerIdentity*: proc(): (bool, string, string)
     incumbentPids*: proc(): PidsObservation
     gpuLedger*: proc(): GpuLedger
     engineUnitState*: proc(): EngineUnitState
@@ -28,6 +44,20 @@ type
     engineIdentity*: proc(): EngineIdentity
     engineInference*: proc(): InferenceOutcome
     artifactState*: proc(): ArtifactState
+    ## The **invocation-specific boundary** of the engine's own log.
+    ##
+    ## It is established **before** the engine is started: the size of
+    ## the log at that moment is the exact place at which the invocation
+    ## that is running now began to write. It is never discovered
+    ## afterwards by looking for the last historical header.
+    ##
+    ## A boundary of **-1** means that no boundary was established, and
+    ## the evidence of the residency is then **absent**: the log is
+    ## never read whole and the observations of an unknown generation are
+    ## never used.
+    logBoundary*: int64
+    ## The path of the log whose boundary was established.
+    logBoundaryPath*: string
 
 # --- the parsing of the host's answers ---------------------------------------
 
@@ -178,7 +208,39 @@ proc extractResidency*(payload: JsonNode, requirements: seq[ResidencyRequirement
                                           else: bsIndeterminate),
                                   requirement: requirement.requirement)
 
-proc generationOf(text: string): string =
+proc generationOffsetOf(text: string): int64 =
+  ## The byte offset at which the **current** generation of the engine's
+  ## log begins.
+  ##
+  ## The engine writes its header ("basalt: system: ...") once per
+  ## invocation, and everything after the **last** header belongs to the
+  ## invocation that is running now. The offset of that header is the
+  ## exact boundary of the invocation inside the shared, append-only log.
+  ##
+  ## A modification time is **not** a boundary: every writer of the file
+  ## shares it, and it cannot say where one invocation's writing ended
+  ## and the next one began. The header is a **content** boundary, and it
+  ## is the engine's own.
+  var offset = 0'i64
+  var start = 0
+  var found = false
+  var index = 0
+  while index < text.len:
+    let lineEnd = text.find('\n', index)
+    let stop = if lineEnd < 0: text.len else: lineEnd
+    let line = text[index ..< stop]
+    if line.contains("basalt: system:"):
+      start = if lineEnd < 0: text.len else: lineEnd + 1
+      offset = int64(start)
+      found = true
+    if lineEnd < 0:
+      break
+    index = lineEnd + 1
+  if not found:
+    return -1'i64
+  offset
+
+proc generationOf*(text: string): string =
   ## The **current** generation of the engine's log.
   ##
   ## The engine writes its header ("basalt: system: ...") once per
@@ -213,7 +275,7 @@ proc numberAfter(words: seq[string], anchor: string): int =
         return 0
   0
 
-proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): seq[ResidencyComponent] =
+proc residencyFromLogText*(text: string, requirements: seq[ResidencyRequirement]): seq[ResidencyComponent] =
   ## The residency of the engine, from the engine's **own** evidence.
   ##
   ## The pinned v0.5.7 engine states its placement in its start-up log,
@@ -234,16 +296,23 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
   ##                                                  complement
   ##   "experts via mmap (--mmap-experts)"            the experts are read
   ##                                                  from the model file
+  ##   "expert tiers: ... files N blobs M.M MB read"  the engine's own count
+  ##                                                  of the expert blobs
+  ##                                                  that were read from
+  ##                                                  the file
   ##
   ## The tiers are distinguished, the row count of the PLE table proves
   ## nothing about its backing, and a GPU cache never establishes the
   ## RAM backing of the experts that it does not hold. An observation
   ## that does not establish a tier is **indeterminate**, and it never
   ## authorises anything.
-  let (present, text) = readFileOptional(path)
-  var generation = ""
-  if present:
-    generation = generationOf(text)
+  ##
+  ## A **file mapping** and a **storage fallback** are two different
+  ## things, and they are never confused: the mapping is the source of
+  ## the experts and it is allowed, and the fallback is the engine's own
+  ## count of the blobs that had to be read from the drive, and it is
+  ## forbidden. A partial complement residency is never a full one.
+  var generation = generationOf(text)
   var pleLockedInRam = false
   var pleMappedNotLocked = false
   var pleDirect = false
@@ -258,6 +327,41 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
   var complementPinned = 0.0
   var fileBacked = false
   var fileBackedPartial = false
+  # The **authoritative** counters of the nonresident storage fallback.
+  #
+  # The pinned v0.5.7 engine states them at the end of every request:
+  #
+  #   expert tiers: GPU N hits this request; since the start RAM N blobs,
+  #                 files N blobs M.M MB read
+  #
+  # The "files N blobs" and the "M.M MB read" are the engine's own count
+  # of the expert blobs that had to be **read from the file** instead of
+  # being served from the RAM tier or the GPU cache. A file mapping is
+  # allowed and it is not this counter: the mapping is the *source*, and
+  # this counter is the *fallback*. A zero here is the engine's own
+  # statement that nothing fell back to the drive.
+  var fallbackBlobs = -1
+  var fallbackBytes = -1.0
+  var fallbackReported = false
+  # A counter that was reported and could not be read. It is **not** an
+  # absence: it is a contradiction, and it fails closed.
+  var fallbackMalformed = false
+  # The **start-up** statement of the same fact.
+  #
+  # The per-request counter ("expert tiers: ... files N blobs M.M MB
+  # read") is emitted when a request is served, and the readiness of the
+  # engine is established **before** the first request. The engine
+  # therefore states the same fact at start-up, and the two agree:
+  #
+  #   "resident RAM mode: ... adaptive swaps exchange them with the GPU
+  #    cache (no file reads)"          nothing is read from the file
+  #   "experts live in VRAM ..., RAM ... (80%), file (SSD) 0.0 GiB (0%)"
+  #                                     the file tier is empty
+  #
+  # The start-up statement is the authority of the readiness, and the
+  # per-request counter corroborates it afterwards.
+  var startupNoFileReads = false
+  var startupFileGib = -1.0
   for line in generation.splitLines():
     let trimmed = line.strip()
     if trimmed.len == 0:
@@ -314,6 +418,67 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
     if trimmed.contains("are read from the file when lent"):
       fileBacked = true
       fileBackedPartial = true
+    if trimmed.contains("resident RAM mode:") and trimmed.contains("no file reads"):
+      # The engine's own start-up statement that the adaptive swaps
+      # exchange the experts with the GPU cache and that nothing is read
+      # from the file.
+      startupNoFileReads = true
+    if trimmed.contains("file (SSD)"):
+      # The engine's own start-up statement of the size of the file tier:
+      #
+      #   experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%),
+      #   RAM 37.6 GiB (80%), file (SSD) 0.0 GiB (0%); 46.8 GiB in all
+      #
+      # The figure of the file tier is the authority of the fallback at
+      # start-up, and it is zero when nothing fell back to the drive.
+      let ssdAt = trimmed.find("file (SSD)")
+      if ssdAt >= 0:
+        let after = trimmed[ssdAt + "file (SSD)".len .. ^1].splitWhitespace()
+        if after.len >= 1:
+          try:
+            startupFileGib = parseFloat(after[0])
+          except ValueError:
+            startupFileGib = -1.0
+    if trimmed.contains("expert tiers:"):
+      # The engine's own count of the fallback to the file:
+      #
+      #   expert tiers: GPU N hits this request; since the start RAM N
+      #                 blobs, files N blobs M.M MB read
+      #
+      # The counter is taken from the **last** statement of the
+      # generation, because it is a running count: the last one is the
+      # count of the invocation that is running now.
+      #
+      # A **malformed** counter is a counter that was **reported** and
+      # could not be read. The predecessor set it to "unknown" and then
+      # fell through to the start-up statement, and the start-up
+      # statement was then used as if it were the per-request counter.
+      # A malformed counter now **fails closed**: the fallback is
+      # indeterminate, and it never authorises anything.
+      let filesAt = trimmed.find("files ")
+      if filesAt >= 0:
+        let after = trimmed[filesAt + 6 .. ^1].splitWhitespace()
+        fallbackReported = true
+        if after.len < 3:
+          # The statement of the counter is there, but its figures are
+          # not: the counter is malformed.
+          fallbackMalformed = true
+          fallbackBlobs = -1
+          fallbackBytes = -1.0
+        else:
+          try:
+            fallbackBlobs = parseInt(after[0])
+          except ValueError:
+            fallbackMalformed = true
+            fallbackBlobs = -1
+          try:
+            fallbackBytes = parseFloat(after[2])
+          except ValueError:
+            fallbackMalformed = true
+            fallbackBytes = -1.0
+          if fallbackBlobs < 0 or fallbackBytes < 0.0:
+            # A negative figure is not a count of anything.
+            fallbackMalformed = true
   for requirement in requirements:
     let name = requirement.name
     var component = ResidencyComponent(name: name, reported: false,
@@ -333,7 +498,17 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
       else:
         component.evidence = "the engine reported no expert cache"
     of "experts_ram":
-      if arena:
+      if fileBackedPartial:
+        # A **partial** complement is never a full residency. The engine
+        # itself says that the experts that the RAM cannot hold are read
+        # from the file, and that is a fallback whatever the size of the
+        # complement is. The predecessor took the size of the complement
+        # first and reported a full residency, and the size of a partial
+        # complement was then used as the proof of a complete one.
+        component.reported = true
+        component.state = bsNotResident
+        component.evidence = "the experts that the RAM cannot hold are read from the file"
+      elif arena:
         component.reported = true
         component.state = bsResident
         component.evidence = "the experts are in a RAM arena"
@@ -346,23 +521,99 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
         component.reported = true
         component.state = bsIndeterminate
         component.evidence = "a RAM cache complement was announced; its residency is not established"
-      elif fileBackedPartial:
-        component.reported = true
-        component.state = bsNotResident
-        component.evidence = "the experts that the RAM cannot hold are read from the file"
       else:
         component.evidence = "the engine reported no RAM backing of the experts"
     of "experts_file":
-      if fileBacked:
+      # The file mapping of the experts is **allowed and informational**.
+      # It is the *source* of the experts and it is not a fallback: the
+      # fallback is the engine's own count of the blobs that had to be
+      # read from the file, which is the "experts_fallback" component.
+      # The component is reported, and it is neither required nor
+      # forbidden by the policy: the policy does not name it.
+      if fileBacked and arena:
+        # **Contradictory** observations. The engine says at once that
+        # the experts are in a RAM arena and that they are read from the
+        # model file. The predecessor took the mapping and reported it as
+        # resident, and the contradiction was silently resolved. It now
+        # fails closed: a contradiction is not a residency.
+        component.reported = true
+        component.state = bsIndeterminate
+        component.evidence = "the engine reported both a RAM arena and a file mapping of the experts"
+      elif fileBacked:
         component.reported = true
         component.state = bsResident
-        component.evidence = "the experts are read from the model file"
+        component.evidence = "the experts are read from the model file (an allowed mapping, not a fallback)"
       elif arena:
         component.reported = true
         component.state = bsNotResident
         component.evidence = "the experts come from the RAM arena"
       else:
         component.evidence = "the engine reported no file-backed expert tier"
+    of "experts_fallback":
+      # The **nonresident expert storage fallback**, forbidden by the
+      # amended policy.
+      #
+      # The engine's own counter is the authority: it counts the expert
+      # blobs that were read from the file instead of being served from
+      # the RAM tier or the GPU cache. A zero is the engine's own
+      # statement that nothing fell back to the drive.
+      #
+      # A **partial** complement residency is never a full residency: a
+      # RAM complement that the engine itself describes as falling back
+      # to the file ("are read from the file when lent") is a fallback,
+      # whatever the size of the complement.
+      if fallbackMalformed:
+        # A **malformed** counter fails closed. The predecessor fell
+        # through to the start-up statement, and the start-up statement
+        # was then used as if it were the counter of the invocation that
+        # is running now. A malformed counter is now indeterminate, and
+        # an indeterminate fallback never authorises anything.
+        component.reported = true
+        component.state = bsIndeterminate
+        component.evidence = "the engine's own fallback counter was reported and could not be read"
+      elif fallbackBlobs >= 0 and fallbackBytes >= 0.0:
+        component.reported = true
+        if fallbackBlobs == 0 and fallbackBytes == 0.0:
+          component.state = bsNotResident
+          component.evidence = "the engine's own counter: 0 expert blobs read from the file, 0.0 MB read"
+        else:
+          component.state = bsResident
+          component.evidence = "the engine's own counter: " & $fallbackBlobs &
+                               " expert blobs read from the file, " & $fallbackBytes & " MB read"
+      elif startupFileGib >= 0.0 or startupNoFileReads:
+        # The **start-up** statement of the same fact: the file tier is
+        # empty and the adaptive swaps read nothing from the file.
+        #
+        # A **nonzero** file tier at start-up is a fallback: the experts
+        # that the RAM did not hold were read from the drive.
+        component.reported = true
+        if startupFileGib == 0.0 or (startupNoFileReads and startupFileGib < 0.0):
+          component.state = bsNotResident
+          if startupFileGib >= 0.0:
+            component.evidence = "the engine's own start-up statement: the file tier is " &
+                                 $startupFileGib & " GiB (0%), and the swaps read no file"
+          else:
+            component.evidence = "the engine's own start-up statement: the swaps read no file"
+        else:
+          component.state = bsResident
+          component.evidence = "the engine's own start-up statement: the file tier is " &
+                               $startupFileGib & " GiB"
+      elif fileBackedPartial:
+        component.reported = true
+        component.state = bsResident
+        component.evidence = "the experts that the RAM cannot hold are read from the file"
+      elif fallbackReported:
+        component.reported = true
+        component.state = bsIndeterminate
+        component.evidence = "the engine reported a fallback counter that could not be read"
+      else:
+        # The engine stated no counter at all. The fallback is then **not
+        # established**: it is neither absent nor present, and it never
+        # authorises anything. The component is reported, because the
+        # absence of a counter is an observation and not a silence.
+        component.reported = true
+        component.state = bsIndeterminate
+        component.evidence = "the engine reported no fallback counter"
     of "ple_ram":
       if pleLockedInRam:
         component.reported = true
@@ -408,6 +659,17 @@ proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): s
       component.evidence = "the component " & name & " is not known to the controller"
     component.resident = component.state == bsResident
     result.add component
+
+proc residencyFromLog*(path: string, requirements: seq[ResidencyRequirement]): seq[ResidencyComponent] =
+  ## The residency of the engine, from the engine's **own** evidence.
+  ##
+  ## The whole of the log is read, and the **last generation** of it is
+  ## the evidence. The observations of the earlier generations are never
+  ## combined with it.
+  let (present, text) = readFileOptional(path)
+  if not present:
+    return residencyFromLogText("", requirements)
+  residencyFromLogText(text, requirements)
 
 # --- the production adapter --------------------------------------------------
 
@@ -572,8 +834,45 @@ proc unitPids(config: Config): PidsObservation =
   except ValueError:
     PidsObservation(known: false, error: "the main process is malformed: " & value)
 
+proc engineLogPathsFrom*(stdoutText: string): seq[string] =
+  ## The paths that the engine's own log has been announced under, in the
+  ## order of the announcements.
+  ##
+  ## The server writes one line into its own standard output at every
+  ## start:
+  ##
+  ##   [server] engine log: /root/.cache/basalt/<model-hash>/engine.log
+  ##
+  ## That line is written by the invocation that is running now, so the
+  ## path it names belongs to that invocation. The engine's own log is
+  ## the file that carries its placement statements; the server's standard
+  ## output carries none of them.
+  ##
+  ## The standard output is **appended** to by the unit, and the file is
+  ## therefore shared by several invocations. Every announcement is
+  ## therefore collected, and the caller picks the one whose log is
+  ## actually the log of the invocation that is running now.
+  for line in stdoutText.splitLines():
+    let trimmed = line.strip()
+    let index = trimmed.find("engine log:")
+    if index < 0:
+      continue
+    let rest = trimmed[index + "engine log:".len .. ^1].strip()
+    if rest.len > 0:
+      result.add rest
+
+proc engineLogPathFrom*(stdoutText: string): string =
+  ## The path of the engine's **own** log, as the running invocation
+  ## announces it. The **last** announcement wins: it is the one that the
+  ## most recent invocation wrote.
+  var found = ""
+  for path in engineLogPathsFrom(stdoutText):
+    found = path
+  found
+
 proc residencyComponents*(payload: JsonNode, config: Config, logPath: string,
-                          invocationKnown: bool, startedAt: float): seq[ResidencyComponent] =
+                          invocationKnown: bool, startedAt: float,
+                          logOffset: int64 = -1): seq[ResidencyComponent] =
   ## The residency of the engine: the extraction of its own status
   ## surface, the evidence of its own start-up log, and the merger that
   ## leaves exactly one observation per required component.
@@ -582,6 +881,11 @@ proc residencyComponents*(payload: JsonNode, config: Config, logPath: string,
   ## now: the identity of that invocation must be established, and the
   ## log must not be older than it. The modification time of the file
   ## alone is not the identity of the invocation.
+  ##
+  ## The **boundary** of the evidence is the log's own content: the
+  ## invocation's generation header. A log that carries no header of the
+  ## invocation that is running now carries no evidence about it, and the
+  ## observations of the earlier generations are never combined with it.
   let requirements = config.residencyRequirements
   var observed = extractResidency(payload, requirements)
   var proven: seq[ResidencyComponent] = @[]
@@ -601,20 +905,229 @@ proc residencyComponents*(payload: JsonNode, config: Config, logPath: string,
           state: bsIndeterminate, requirement: requirement.requirement,
           evidence: reason)
     else:
-      proven = residencyFromLog(logPath, requirements)
+      # The **fresh offset** is the boundary: only the bytes that the
+      # invocation that is running now wrote are read. A log that is
+      # shorter than the offset was replaced rather than appended to, and
+      # the whole of it is read instead.
+      #
+      # A boundary of **-1** means that no boundary was established: the
+      # log is **not** read whole, and the evidence of the log is
+      # **absent**. The predecessor read the whole of the log and used
+      # its last generation, and a log that no invocation of the running
+      # one ever wrote was then used as its evidence.
+      var text = ""
+      if logOffset >= 0:
+        let (present, tail) = readFileFrom(logPath, logOffset)
+        if present:
+          text = tail
+      else:
+        for requirement in requirements:
+          observed.add ResidencyComponent(name: requirement.name, reported: false,
+            state: bsIndeterminate, requirement: requirement.requirement,
+            evidence: "the invocation-specific boundary of the engine's log was not established")
+      proven = residencyFromLogText(text, requirements)
   mergeResidency(observed, proven, requirements)
 
+proc invocationLogOffset*(path: string, startedAt: float): int64 =
+  ## The **byte offset** at which the invocation that is running now
+  ## began to write into the engine's own log.
+  ##
+  ## The engine writes one header ("basalt: system: ...") per invocation,
+  ## and everything after the **last** header belongs to the invocation
+  ## that is running now. The offset of that header is the exact
+  ## boundary of the invocation inside the shared, append-only log.
+  ##
+  ## The boundary is a **content** boundary, and a modification time is
+  ## not one: every writer of the shared log shares the time, and it
+  ## cannot say where one invocation's writing ended and the next one
+  ## began.
+  ##
+  ## The header carries no moment of its own, so the boundary cannot be
+  ## chosen by a time inside it: it is the **last** header of the log,
+  ## and the log is bound to the running invocation by the caller, which
+  ## refuses a log that was not written by it.
+  ##
+  ## A log that carries no header at all has no boundary and no
+  ## evidence: the observations of an unknown generation are never
+  ## combined with the observations of the running one.
+  let (present, text) = readFileOptional(path)
+  if not present:
+    return -1'i64
+  var offset = -1'i64
+  var position = 0'i64
+  var index = 0
+  while index < text.len:
+    let lineEnd = text.find('\n', index)
+    let stop = if lineEnd < 0: text.len else: lineEnd
+    let line = text[index ..< stop]
+    if line.contains("basalt: system:"):
+      # The boundary is the **header itself**: the evidence of the
+      # invocation begins with it, because the header is what marks the
+      # generation. The offset therefore points **at** the header and not
+      # after it, and the reading keeps the mark that identifies the
+      # generation.
+      offset = position
+    if lineEnd < 0:
+      break
+    position = position + int64(lineEnd - index + 1)
+    index = lineEnd + 1
+  offset
+
+proc engineLogPathOf*(config: Config): string =
+  ## The path of the engine's own log, as it is known **before** the
+  ## engine is started.
+  ##
+  ## The server announces its log path in its own standard output, but
+  ## that announcement is written **by the invocation that is starting**,
+  ## and it is therefore not available before the start. The path is
+  ## nevertheless **deterministic**: the engine writes into a directory
+  ## that is named by the digest of the model, and the directory is
+  ## created by the engine itself.
+  ##
+  ## The configured path is the **server's** standard output, and it
+  ## carries the announcement of the log. The log of the model is found
+  ## under the engine's cache directory, and it is the **only** file that
+  ## is called ``engine.log`` there.
+  ##
+  ## An empty path means that the log is not known before the start, and
+  ## the residency evidence is then **absent**: the controller never
+  ## falls back to reading the shared log whole.
+  if config.engineCacheDir.len == 0:
+    return ""
+  var found = ""
+  try:
+    # The walk **descends**: the engine writes its log into a directory
+    # that is named by the digest of the model, and that directory is
+    # one level **below** the cache directory. A walk that does not
+    # descend sees the directory and nothing else, and the log of the
+    # model is then never found: the boundary of the invocation is
+    # never established, the evidence of the residency is absent, and
+    # the readiness can never be satisfied.
+    for path in walkDirRec(config.engineCacheDir):
+      if lastPathPart(path) != "engine.log" or not fileExists(path):
+        # The recursive walk yields the directories as well, and only a
+        # **file** can be the log of the engine.
+        continue
+      if found.len > 0:
+        # Two candidates: the log of the invocation is not identified,
+        # and the evidence is absent.
+        return ""
+      found = path
+  except OSError:
+    return ""
+  found
+
+proc preStartLogBoundary*(path: string): int64 =
+  ## The **pre-start boundary** of the engine's own log: the size of the
+  ## log at the moment **before** the engine was started.
+  ##
+  ## This is the boundary that the ACT requires. The predecessor
+  ## discovered the boundary **afterwards**: it read the shared server
+  ## standard output, took the **last** announcement of the log path,
+  ## and then took the **last** generation header inside that log. Both
+  ## of those are retrospective: a log that the *next* invocation
+  ## appends to, and a header that a *later* invocation wrote, would
+  ## then be mistaken for the evidence of the invocation that is running
+  ## now.
+  ##
+  ## The boundary is therefore established **before** the start: the
+  ## size of the log is recorded, and everything that the invocation
+  ## writes is what comes **after** that size. A log that does not
+  ## exist yet has a boundary of zero.
+  if path.len == 0:
+    return -1'i64
+  if not fileExists(path):
+    return 0'i64
+  let size = captureFileSize(path)
+  if size < 0:
+    return -1'i64
+  size
+
 proc residencyEvidence*(payload: JsonNode, config: Config,
-                        logPath: string): seq[ResidencyComponent] =
+                        logPath: string,
+                        serverStdout: string = "",
+                        boundary: int64 = -1,
+                        boundaryPath: string = ""): seq[ResidencyComponent] =
   ## The residency of the engine, bound to the invocation that the
   ## service manager is running now.
+  ##
+  ## The log that carries the engine's placement statements is the
+  ## engine's **own** log, and the running invocation names it in the
+  ## server's standard output. The configured path is the server's own
+  ## standard output, and it carries none of those statements: it is
+  ## therefore only a fallback, and the announcement of the running
+  ## invocation is the authority.
+  ##
+  ## The standard output is shared by several invocations, so the
+  ## announcement is bound to the running invocation by the log's own
+  ## freshness: only a log that was written after the invocation started
+  ## is the log of that invocation. An announcement of an earlier
+  ## invocation names a log that is older, and it is refused.
+  ##
+  ## The **evidence** is then bound to the invocation by the
+  ## **invocation-specific boundary** that was established **before** the
+  ## start: only the bytes that the running invocation wrote are read,
+  ## and the observations of the earlier generations are never combined
+  ## with them.
+  ##
+  ## The predecessor discovered the boundary **afterwards**, by taking
+  ## the last historical generation header of the log. That is a
+  ## retrospective discovery, and it is refused: when no boundary was
+  ## established before the start, the evidence of the log is **absent**.
   let (known, _, started) = unitInvocation(config)
-  residencyComponents(payload, config, logPath, known, started)
+  var effective = logPath
+  var candidates = engineLogPathsFrom(serverStdout)
+  # The announcements are written in the order of the invocations, so the
+  # **last** one is the most recent: it is examined first.
+  var index = candidates.len - 1
+  while index >= 0:
+    let candidate = candidates[index]
+    if fileExists(candidate):
+      let written = getFileInfo(candidate).lastWriteTime.toUnix.float
+      if not known or written + 1.0 >= started:
+        effective = candidate
+        break
+    dec index
+  # The **invocation-specific boundary** that was established **before**
+  # the start. It is used only when it belongs to the very log that is
+  # being read: a boundary of one log is not the boundary of another.
+  var offset = -1'i64
+  if boundary >= 0 and boundaryPath.len > 0 and boundaryPath == effective:
+    offset = boundary
+  residencyComponents(payload, config, effective, known, started, offset)
+
+proc unitControlGroup(config: Config, unit: string): string =
+  ## The control group of a unit, as the service manager states it.
+  ## An empty answer means that the control group is **not established**.
+  let answer = systemctl(config, @["show", unit, "-p", "ControlGroup", "--value"])
+  if answer.spawnFailed or answer.timedOut or answer.rc != 0:
+    return ""
+  answer.stdout.strip()
+
+proc processControlGroup(pid: int): string =
+  ## The control group of one process, as the kernel states it.
+  let (present, text) = readFileOptional("/proc/" & $pid & "/cgroup")
+  if not present:
+    return ""
+  for line in text.splitLines():
+    let parts = line.split(':')
+    if parts.len >= 3 and parts[0] == "0":
+      return parts[2].strip()
+  ""
 
 proc newHostBackend*(config: Config): Backend =
   ## The real host: the service manager, the incumbent's own control
   ## program, the card and the engine's own surface.
   new(result)
+  # The boundary is **absent** until the engine is started: a controller
+  # that never started the engine has no invocation, and the evidence of
+  # the log is then absent rather than retrospective.
+  result.logBoundary = -1
+  result.logBoundaryPath = ""
+  # The **backend itself**, captured by the closures below. Inside a
+  # closure the name ``result`` belongs to the closure's own return
+  # value, and the backend has to be reached by this name.
+  let host = result
 
   result.incumbentStatus = proc(): IncumbentState =
     let argv = @[config.incumbentPython, config.incumbentControl, "runtime",
@@ -657,6 +1170,83 @@ proc newHostBackend*(config: Config): Backend =
     if answer.rc != 0:
       return "the incumbent did not start: " & answer.stderr.strip()
     ""
+
+  result.incumbentUnitStart = proc(unit: string): string =
+    ## The incumbent is restored by **starting its own unit**. The unit
+    ## owns the incumbent's processes, and the unit's control group is
+    ## not the control group of the controller: the service manager
+    ## kills the control group of the controller's unit when that unit
+    ## ends, and the incumbent must not be inside it.
+    if unit.len == 0:
+      return "the recovery contract names no persistent service for the incumbent"
+    let answer = systemctl(config, @["start", unit])
+    if answer.spawnFailed:
+      return "the service manager could not be started"
+    if answer.timedOut:
+      return "the incumbent's unit did not start within its budget"
+    if answer.rc != 0:
+      return "the incumbent's unit did not start: " & answer.stderr.strip()
+    ""
+
+  result.incumbentUnitStop = proc(unit: string): string =
+    ## The incumbent is stopped by **stopping its own unit**. The unit
+    ## stops the incumbent with its own control program, and the
+    ## service manager then cleans the control group up.
+    if unit.len == 0:
+      return "the recovery contract names no persistent service for the incumbent"
+    let answer = systemctl(config, @["stop", unit])
+    if answer.spawnFailed:
+      return "the service manager could not be started"
+    if answer.timedOut:
+      return "the incumbent's unit did not stop within its budget"
+    if answer.rc != 0:
+      return "the incumbent's unit did not stop: " & answer.stderr.strip()
+    ""
+
+  result.incumbentUnitState = proc(unit: string): EngineUnitState =
+    if unit.len == 0:
+      return engUnknown
+    let answer = systemctl(config, @["is-active", unit])
+    if answer.spawnFailed or answer.timedOut:
+      return engUnknown
+    if answer.rc != 0 and answer.rc != 3 and answer.rc != 4:
+      return engUnknown
+    parseEngineUnitState(answer.stdout)
+
+  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): (bool, string) =
+    ## Whether the unit owns the processes. The control group of the
+    ## unit must be the control group of every one of the processes:
+    ## a process that belongs to the controller's own group is **not**
+    ## owned by the unit of the incumbent.
+    if unit.len == 0:
+      return (false, "no unit names the incumbent")
+    if pids.len == 0:
+      return (false, "the incumbent's processes are not observed")
+    let group = unitControlGroup(config, unit)
+    if group.len == 0:
+      return (false, "the control group of the unit " & unit & " is not established")
+    for pid in pids:
+      let processGroup = processControlGroup(pid)
+      if processGroup.len == 0:
+        return (false, "the control group of the process " & $pid & " is not established")
+      if processGroup != group:
+        return (false, "the process " & $pid & " belongs to the control group " &
+                 processGroup & " and not to the control group " & group &
+                 " of the unit " & unit)
+    (true, group)
+
+  result.controllerIdentity = proc(): (bool, string, string) =
+    ## The identity of the **installed** controller. The gate of the
+    ## deployment compares it with the identity of the qualified
+    ## artifact: a controller that is not the qualified one may not
+    ## authorise the mutation of the incumbent.
+    let path = if config.controllerPath.len > 0: config.controllerPath else: "/proc/self/exe"
+    if not fileExists(path):
+      return (false, "", "the installed controller " & path & " is not readable")
+    let digest = sha256FileHex(path)
+    if digest.len == 0:
+      return (false, "", "the identity of the installed controller could not be established")
+    (true, digest, "")
 
   result.incumbentStatusCommand = proc(argv: seq[string]): IncumbentState =
     ## The incumbent's own control program, with the command vector of
@@ -726,6 +1316,17 @@ proc newHostBackend*(config: Config): Backend =
     parseEngineUnitState(answer.stdout)
 
   result.engineStart = proc(): string =
+    # The **invocation-specific boundary** is established **before** the
+    # start. The predecessor established it afterwards, by reading the
+    # shared server standard output and taking the last announcement of
+    # the log path, and then by taking the last generation header inside
+    # that log. Both are retrospective: a later invocation would then
+    # have its header mistaken for the evidence of this one.
+    #
+    # The boundary is the size of the log at this moment. Everything
+    # that the invocation writes is what comes after it.
+    let boundaryPath = engineLogPathOf(config)
+    let boundary = preStartLogBoundary(boundaryPath)
     let answer = systemctl(config, @["start", config.engineUnit])
     if answer.spawnFailed:
       return "the service manager could not be started"
@@ -733,6 +1334,11 @@ proc newHostBackend*(config: Config): Backend =
       return "the engine's unit did not start within its budget"
     if answer.rc != 0:
       return "the engine's unit did not start: " & answer.stderr.strip()
+    # The boundary is only **committed** when the start succeeded: a
+    # failed start has no invocation, and its boundary would be a
+    # boundary of nothing.
+    host.logBoundaryPath = boundaryPath
+    host.logBoundary = boundary
     ""
 
   result.engineStop = proc(): string =
@@ -783,8 +1389,12 @@ proc newHostBackend*(config: Config): Backend =
         elif context.kind == JInt:
           contextValue = context.getInt
       identity.maxContext = contextValue
+    let (stdoutPresent, stdoutText) = readFileOptional(config.engineLogPath)
     identity.residency.components = residencyEvidence(payload, config,
-                                                       config.engineLogPath)
+                                                       config.engineLogPath,
+                                                       if stdoutPresent: stdoutText else: "",
+                                                       host.logBoundary,
+                                                       host.logBoundaryPath)
     let pids = unitPids(config)
     if pids.known:
       for pid in pids.pids:
@@ -801,7 +1411,16 @@ proc newHostBackend*(config: Config): Backend =
       return InferenceOutcome(ok: false, status: 0, detail: "the API key file is not readable")
     let body = %* {"model": config.engineModel,
                    "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
-                   "max_tokens": 8, "temperature": 0, "stream": false}
+                   "max_tokens": 64,
+                   # The model of this release **thinks** before it answers,
+                   # and the thinking is charged to the completion. Without
+                   # a budget of its own, the whole of a short budget is
+                   # spent on the thinking and the answer is empty: the
+                   # engine says so itself ("max tokens reached while
+                   # thinking, no answer"). The budget of the thinking is
+                   # therefore stated, and the answer has room.
+                   "reasoning_budget_tokens": 8,
+                   "temperature": 0, "stream": false}
     let headers = @["Authorization: Bearer " & key.strip(),
                     "Content-Type: application/json"]
     let answer = httpRequest("POST", config.engineBaseUrl, "/v1/chat/completions",

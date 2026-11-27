@@ -1,0 +1,3185 @@
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt: gpus: RTX 5060 Ti (nvidia-smi 0)
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 0-0: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/Q2_0, layers 1-1: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 2-6: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 7-7: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/Q2_0, layers 8-8: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 9-9: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/Q2_0, layers 10-10: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 11-11: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/Q2_0, layers 12-12: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/Q2_0, layers 13-13: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 14-14: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 15-15: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 16-16: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_S/IQ4_NL, layers 17-17: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 18-18: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 19-19: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/Q2_0, layers 20-20: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_S/Q2_0, layers 21-21: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 22-22: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 23-24: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_S/IQ4_NL, layers 25-25: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 26-26: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_S/IQ4_NL, layers 27-29: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/Q2_0, layers 30-30: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 31-31: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 32-32: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 33-33: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 34-34: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_S/IQ4_NL, layers 35-35: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/Q2_0, layers 36-36: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 37-38: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ2_S/IQ4_NL, layers 39-39: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_S/IQ4_NL, layers 40-40: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 41-43: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_S/IQ4_NL, layers 44-45: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ3_XXS/IQ4_NL, layers 46-46: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: experts IQ4_XS/IQ4_NL, layers 47-47: decode device-planned tail + grouped kernels, prefill MMQ, CPU tier dot
+basalt generate: PCIe probe: 7.0 GB/s host->device (best of 7.0 7.0 7.0 6.9) -> pcie_frac 0.19 (default 0.55)
+basalt generate: warning: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+basalt load: planning
+basalt generate: /opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt experts (largest blob 2.66 MB), token embedding IQ4_XS in mapped host memory (322 MiB, 0.1 s), its first 8192 rows in VRAM (10.6 MiB)
+basalt generate: profile /opt/basalt/basalt-v0.5.7-linux-x64/data/profiles/qwen4exp-48x512.prof: 24576 ranked pairs, built for 24576 slots
+basalt generate: 254 MiB of weights from /opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt laid out in 0.0 s (496 tensors skipped: served from the source tensors)
+basalt hc8: 194 hyper-connection matrices held only as 8-bit copies (659 MiB of copies) in 0.0 s
+basalt generate: 300 native projection matrices, 2018.88 MiB of weights, in 0.0 s
+basalt load: ngram 0 28800138240
+basalt load: ngram 268435456 28800138240
+basalt load: ngram 536870912 28800138240
+basalt load: ngram 805306368 28800138240
+basalt load: ngram 1073741824 28800138240
+basalt load: ngram 1342177280 28800138240
+basalt load: ngram 1610612736 28800138240
+basalt load: ngram 1879048192 28800138240
+basalt load: ngram 2147483648 28800138240
+basalt load: ngram 2415919104 28800138240
+basalt load: ngram 2684354560 28800138240
+basalt load: ngram 2952790016 28800138240
+basalt load: ngram 3221225472 28800138240
+basalt load: ngram 3489660928 28800138240
+basalt load: ngram 3758096384 28800138240
+basalt load: ngram 4026531840 28800138240
+basalt load: ngram 4294967296 28800138240
+basalt load: ngram 4563402752 28800138240
+basalt load: ngram 4831838208 28800138240
+basalt load: ngram 5100273664 28800138240
+basalt load: ngram 5368709120 28800138240
+basalt load: ngram 5637144576 28800138240
+basalt load: ngram 5905580032 28800138240
+basalt load: ngram 6174015488 28800138240
+basalt load: ngram 6442450944 28800138240
+basalt load: ngram 6710886400 28800138240
+basalt load: ngram 6979321856 28800138240
+basalt load: ngram 7247757312 28800138240
+basalt load: ngram 7516192768 28800138240
+basalt load: ngram 7784628224 28800138240
+basalt load: ngram 8053063680 28800138240
+basalt load: ngram 8321499136 28800138240
+basalt load: ngram 8589934592 28800138240
+basalt load: ngram 8858370048 28800138240
+basalt load: ngram 9126805504 28800138240
+basalt load: ngram 9395240960 28800138240
+basalt load: ngram 9663676416 28800138240
+basalt load: ngram 9932111872 28800138240
+basalt load: ngram 10200547328 28800138240
+basalt load: ngram 10468982784 28800138240
+basalt load: ngram 10737418240 28800138240
+basalt load: ngram 11005853696 28800138240
+basalt load: ngram 11274289152 28800138240
+basalt load: ngram 11542724608 28800138240
+basalt load: ngram 11811160064 28800138240
+basalt load: ngram 12079595520 28800138240
+basalt load: ngram 12348030976 28800138240
+basalt load: ngram 12616466432 28800138240
+basalt load: ngram 12884901888 28800138240
+basalt load: ngram 13153337344 28800138240
+basalt load: ngram 13421772800 28800138240
+basalt load: ngram 13690208256 28800138240
+basalt load: ngram 13958643712 28800138240
+basalt load: ngram 14227079168 28800138240
+basalt load: ngram 14495514624 28800138240
+basalt load: ngram 14763950080 28800138240
+basalt load: ngram 15032385536 28800138240
+basalt load: ngram 15300820992 28800138240
+basalt load: ngram 15569256448 28800138240
+basalt load: ngram 15837691904 28800138240
+basalt load: ngram 16106127360 28800138240
+basalt load: ngram 16374562816 28800138240
+basalt load: ngram 16642998272 28800138240
+basalt load: ngram 16911433728 28800138240
+basalt load: ngram 17179869184 28800138240
+basalt load: ngram 17448304640 28800138240
+basalt load: ngram 17716740096 28800138240
+basalt load: ngram 17985175552 28800138240
+basalt load: ngram 18253611008 28800138240
+basalt load: ngram 18522046464 28800138240
+basalt load: ngram 18790481920 28800138240
+basalt load: ngram 19058917376 28800138240
+basalt load: ngram 19327352832 28800138240
+basalt load: ngram 19595788288 28800138240
+basalt load: ngram 19864223744 28800138240
+basalt load: ngram 20132659200 28800138240
+basalt load: ngram 20401094656 28800138240
+basalt load: ngram 20669530112 28800138240
+basalt load: ngram 20937965568 28800138240
+basalt load: ngram 21206401024 28800138240
+basalt load: ngram 21474836480 28800138240
+basalt load: ngram 21743271936 28800138240
+basalt load: ngram 22011707392 28800138240
+basalt load: ngram 22280142848 28800138240
+basalt load: ngram 22548578304 28800138240
+basalt load: ngram 22817013760 28800138240
+basalt load: ngram 23085449216 28800138240
+basalt load: ngram 23353884672 28800138240
+basalt load: ngram 23622320128 28800138240
+basalt load: ngram 23890755584 28800138240
+basalt load: ngram 24159191040 28800138240
+basalt load: ngram 24427626496 28800138240
+basalt load: ngram 24696061952 28800138240
+basalt load: ngram 24964497408 28800138240
+basalt load: ngram 25232932864 28800138240
+basalt load: ngram 25501368320 28800138240
+basalt load: ngram 25769803776 28800138240
+basalt load: ngram 26038239232 28800138240
+basalt load: ngram 26306674688 28800138240
+basalt load: ngram 26575110144 28800138240
+basalt load: ngram 26843545600 28800138240
+basalt load: ngram 27111981056 28800138240
+basalt load: ngram 27380416512 28800138240
+basalt load: ngram 27648851968 28800138240
+basalt load: ngram 27917287424 28800138240
+basalt load: ngram 28185722880 28800138240
+basalt load: ngram 28454158336 28800138240
+basalt load: ngram 28722593792 28800138240
+basalt load: ngram 28800138240 28800138240
+basalt load: ngram 28800138240 28800138240
+basalt generate: PLE table locked in RAM (--ple-io ram) in 366.8 s
+basalt generate: PLE on, table 320001536 rows of /opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt
+basalt load: kv cuda0 665898752 131072 2050019072
+basalt hc8: the draft layer's hyper-connection matrices as 8-bit copies only (37.5 MiB of bf16 left out)
+basalt load: kv draft cuda0 44173696 131072 157419904
+basalt mtp: draft layer loaded, 766 MiB of VRAM (experts 675, dense 73), files read in 0.01 s (139284 MiB/s)
+basalt generate: native head: Q6_K, 521472000 bytes, in 0.0 s
+basalt generate: GPU 0: NVIDIA GeForce RTX 5060 Ti, compute capability 12.0
+basalt generate: experts via mmap (--mmap-experts)
+basalt hc8: 8-bit hyper-connection copies, 680 MiB of VRAM
+basalt generate: expert cache auto: 10.20 GiB free, 700 MiB reserved (+39 MiB for the draft head, +283 MiB for what loads after) -> 3711 slots
+basalt generate: elastic KV: 32768 cells backed per session, the other 1.39 GiB of KV are the expert cache's last 736 slots until a request needs them
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+basalt generate: the GPU computes the experts in the cache; it rounds differently from the CPU,
+                 so a reply can differ slightly from a run without the cache (same quality).
+                 PROFILE, ranked by routing frequency, no eviction.
+basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+basalt generate: R4 hit path ON - resident experts are computed on the GPU
+basalt generate: session is up (engine 0.5.7)
+basalt generate: token graph hit path: 4803 resident experts, decided on the device
+basalt generate: 11 expert-pool workers + the host thread
+basalt: FileExpertSource: allocating 47.57 GiB page-locked cache complement
+basalt: FileExpertSource: 384 free places for the adaptive swaps (7 blob sizes, 749 MiB)
+basalt load: total 55032540672
+basalt load: weights 0 55032540672
+basalt load: share cuda0 0 14281334272
+basalt load: share ram 0 40751206400
+basalt load: stages cuda0 ram
+basalt load: into cuda0
+basalt load: weights 20679552 55032540672
+basalt load: share cuda0 3902336 14281334272
+basalt load: weights 118029824 55032540672
+basalt load: share cuda0 67698176 14281334272
+basalt load: weights 192017280 55032540672
+basalt load: share cuda0 108131200 14281334272
+basalt load: weights 229060992 55032540672
+basalt load: share cuda0 128397696 14281334272
+basalt load: weights 291370176 55032540672
+basalt load: share cuda0 173929664 14281334272
+basalt load: weights 349833600 55032540672
+basalt load: share cuda0 215615872 14281334272
+basalt load: weights 437122560 55032540672
+basalt load: share cuda0 269350400 14281334272
+basalt load: weights 487538176 55032540672
+basalt load: share cuda0 302988800 14281334272
+basalt load: weights 509287936 55032540672
+basalt load: share cuda0 324738560 14281334272
+basalt load: weights 543694336 55032540672
+basalt load: share cuda0 359144960 14281334272
+basalt load: weights 608352256 55032540672
+basalt load: share cuda0 423802880 14281334272
+basalt load: weights 667957248 55032540672
+basalt load: share cuda0 449853440 14281334272
+basalt load: weights 723143680 55032540672
+basalt load: share cuda0 471485440 14281334272
+basalt load: weights 765305856 55032540672
+basalt load: share cuda0 496870400 14281334272
+basalt load: weights 806720512 55032540672
+basalt load: share cuda0 521507840 14281334272
+basalt load: weights 861778944 55032540672
+basalt load: share cuda0 543011840 14281334272
+basalt load: weights 905835520 55032540672
+basalt load: share cuda0 570291200 14281334272
+basalt load: weights 963141120 55032540672
+basalt load: share cuda0 625425920 14281334272
+basalt load: weights 999390720 55032540672
+basalt load: share cuda0 661675520 14281334272
+basalt load: weights 1046197760 55032540672
+basalt load: share cuda0 708482560 14281334272
+basalt load: weights 1098302976 55032540672
+basalt load: share cuda0 760587776 14281334272
+basalt load: weights 1152418816 55032540672
+basalt load: share cuda0 814703616 14281334272
+basalt load: weights 1197825024 55032540672
+basalt load: share cuda0 860109824 14281334272
+basalt load: weights 1245203456 55032540672
+basalt load: share cuda0 907488256 14281334272
+basalt load: weights 1278574080 55032540672
+basalt load: share cuda0 940858880 14281334272
+basalt load: weights 1310123520 55032540672
+basalt load: share cuda0 972408320 14281334272
+basalt load: weights 1360401920 55032540672
+basalt load: share cuda0 1022686720 14281334272
+basalt load: weights 1400798720 55032540672
+basalt load: share cuda0 1063083520 14281334272
+basalt load: weights 1465012736 55032540672
+basalt load: share cuda0 1127297536 14281334272
+basalt load: weights 1509276160 55032540672
+basalt load: share cuda0 1171560960 14281334272
+basalt load: weights 1550653440 55032540672
+basalt load: share cuda0 1212938240 14281334272
+basalt load: weights 1575075840 55032540672
+basalt load: share cuda0 1237360640 14281334272
+basalt load: weights 1604669440 55032540672
+basalt load: share cuda0 1266954240 14281334272
+basalt load: weights 1643196416 55032540672
+basalt load: share cuda0 1305481216 14281334272
+basalt load: weights 1689692160 55032540672
+basalt load: share cuda0 1351976960 14281334272
+basalt load: weights 1723095040 55032540672
+basalt load: share cuda0 1385379840 14281334272
+basalt load: weights 1748899840 55032540672
+basalt load: share cuda0 1411184640 14281334272
+basalt load: weights 1765050880 55032540672
+basalt load: share cuda0 1427335680 14281334272
+basalt load: weights 1796753920 55032540672
+basalt load: share cuda0 1459038720 14281334272
+basalt load: weights 1840581120 55032540672
+basalt load: share cuda0 1502865920 14281334272
+basalt load: weights 1886149120 55032540672
+basalt load: share cuda0 1548433920 14281334272
+basalt load: weights 1916750336 55032540672
+basalt load: share cuda0 1579035136 14281334272
+basalt load: weights 1937492480 55032540672
+basalt load: share cuda0 1599777280 14281334272
+basalt load: weights 1955613696 55032540672
+basalt load: share cuda0 1617898496 14281334272
+basalt load: weights 1976852480 55032540672
+basalt load: share cuda0 1639137280 14281334272
+basalt load: weights 2002477056 55032540672
+basalt load: share cuda0 1664761856 14281334272
+basalt load: weights 2026365440 55032540672
+basalt load: share cuda0 1688650240 14281334272
+basalt load: weights 2068947456 55032540672
+basalt load: share cuda0 1731232256 14281334272
+basalt load: weights 2110650880 55032540672
+basalt load: share cuda0 1772935680 14281334272
+basalt load: weights 2158881280 55032540672
+basalt load: share cuda0 1821166080 14281334272
+basalt load: weights 2212500480 55032540672
+basalt load: share cuda0 1874785280 14281334272
+basalt load: weights 2236093440 55032540672
+basalt load: share cuda0 1898378240 14281334272
+basalt load: weights 2260116480 55032540672
+basalt load: share cuda0 1922401280 14281334272
+basalt load: weights 2280404480 55032540672
+basalt load: share cuda0 1942689280 14281334272
+basalt load: weights 2308154880 55032540672
+basalt load: share cuda0 1970439680 14281334272
+basalt load: weights 2364404224 55032540672
+basalt load: share cuda0 2026689024 14281334272
+basalt load: weights 2395107840 55032540672
+basalt load: share cuda0 2057392640 14281334272
+basalt load: weights 2424099840 55032540672
+basalt load: share cuda0 2086384640 14281334272
+basalt load: weights 2451690496 55032540672
+basalt load: share cuda0 2113975296 14281334272
+basalt load: weights 2480913920 55032540672
+basalt load: share cuda0 2143198720 14281334272
+basalt load: weights 2507793920 55032540672
+basalt load: share cuda0 2170078720 14281334272
+basalt load: weights 2537207296 55032540672
+basalt load: share cuda0 2199492096 14281334272
+basalt load: weights 2553917440 55032540672
+basalt load: share cuda0 2216202240 14281334272
+basalt load: weights 2579050496 55032540672
+basalt load: share cuda0 2241335296 14281334272
+basalt load: weights 2599866880 55032540672
+basalt load: share cuda0 2262151680 14281334272
+basalt load: weights 2630177280 55032540672
+basalt load: share cuda0 2292462080 14281334272
+basalt load: weights 2659047936 55032540672
+basalt load: share cuda0 2321332736 14281334272
+basalt load: weights 2675335680 55032540672
+basalt load: share cuda0 2337620480 14281334272
+basalt load: weights 2700960256 55032540672
+basalt load: share cuda0 2363245056 14281334272
+basalt load: weights 2763278848 55032540672
+basalt load: share cuda0 2425563648 14281334272
+basalt load: weights 2798160384 55032540672
+basalt load: share cuda0 2460445184 14281334272
+basalt load: weights 2814857728 55032540672
+basalt load: share cuda0 2477142528 14281334272
+basalt load: weights 2865189376 55032540672
+basalt load: share cuda0 2527474176 14281334272
+basalt load: weights 2915521024 55032540672
+basalt load: share cuda0 2577805824 14281334272
+basalt load: weights 2965852672 55032540672
+basalt load: share cuda0 2628137472 14281334272
+basalt load: weights 2999407104 55032540672
+basalt load: share cuda0 2661691904 14281334272
+basalt load: weights 3049738752 55032540672
+basalt load: share cuda0 2712023552 14281334272
+basalt load: weights 3100070400 55032540672
+basalt load: share cuda0 2762355200 14281334272
+basalt load: weights 3150402048 55032540672
+basalt load: share cuda0 2812686848 14281334272
+basalt load: weights 3217510912 55032540672
+basalt load: share cuda0 2879795712 14281334272
+basalt load: weights 3234288128 55032540672
+basalt load: share cuda0 2896572928 14281334272
+basalt load: weights 3251065344 55032540672
+basalt load: share cuda0 2913350144 14281334272
+basalt load: weights 3284619776 55032540672
+basalt load: share cuda0 2946904576 14281334272
+basalt load: weights 3421983232 55032540672
+basalt load: share cuda0 3084268032 14281334272
+basalt load: weights 3472314880 55032540672
+basalt load: share cuda0 3134599680 14281334272
+basalt load: weights 3522646528 55032540672
+basalt load: share cuda0 3184931328 14281334272
+basalt load: weights 3572978176 55032540672
+basalt load: share cuda0 3235262976 14281334272
+basalt load: weights 3606532608 55032540672
+basalt load: share cuda0 3268817408 14281334272
+basalt load: weights 3656864256 55032540672
+basalt load: share cuda0 3319149056 14281334272
+basalt load: weights 3723973120 55032540672
+basalt load: share cuda0 3386257920 14281334272
+basalt load: weights 3757527552 55032540672
+basalt load: share cuda0 3419812352 14281334272
+basalt load: weights 3807859200 55032540672
+basalt load: share cuda0 3470144000 14281334272
+basalt load: weights 3841413632 55032540672
+basalt load: share cuda0 3503698432 14281334272
+basalt load: weights 3874968064 55032540672
+basalt load: share cuda0 3537252864 14281334272
+basalt load: weights 3908522496 55032540672
+basalt load: share cuda0 3570807296 14281334272
+basalt load: weights 4045696512 55032540672
+basalt load: share cuda0 3707981312 14281334272
+basalt load: weights 4067072512 55032540672
+basalt load: share cuda0 3729357312 14281334272
+basalt load: weights 4100352512 55032540672
+basalt load: share cuda0 3762637312 14281334272
+basalt load: weights 4124851712 55032540672
+basalt load: share cuda0 3787136512 14281334272
+basalt load: weights 4151629312 55032540672
+basalt load: share cuda0 3813914112 14281334272
+basalt load: weights 4182272512 55032540672
+basalt load: share cuda0 3844557312 14281334272
+basalt load: weights 4211584512 55032540672
+basalt load: share cuda0 3873869312 14281334272
+basalt load: weights 4245043712 55032540672
+basalt load: share cuda0 3907328512 14281334272
+basalt load: weights 4281011712 55032540672
+basalt load: share cuda0 3943296512 14281334272
+basalt load: weights 4320026112 55032540672
+basalt load: share cuda0 3982310912 14281334272
+basalt load: weights 4356045312 55032540672
+basalt load: share cuda0 4018330112 14281334272
+basalt load: weights 4392781312 55032540672
+basalt load: share cuda0 4055066112 14281334272
+basalt load: weights 4437043712 55032540672
+basalt load: share cuda0 4099328512 14281334272
+basalt load: weights 4479232512 55032540672
+basalt load: share cuda0 4141517312 14281334272
+basalt load: weights 4526694912 55032540672
+basalt load: share cuda0 4188979712 14281334272
+basalt load: weights 4580992512 55032540672
+basalt load: share cuda0 4243277312 14281334272
+basalt load: weights 4622285312 55032540672
+basalt load: share cuda0 4284570112 14281334272
+basalt load: weights 4661965312 55032540672
+basalt load: share cuda0 4324250112 14281334272
+basalt load: weights 4714061312 55032540672
+basalt load: share cuda0 4376346112 14281334272
+basalt load: weights 4764877312 55032540672
+basalt load: share cuda0 4427162112 14281334272
+basalt load: weights 4800179712 55032540672
+basalt load: share cuda0 4462464512 14281334272
+basalt load: weights 4848486912 55032540672
+basalt load: share cuda0 4510771712 14281334272
+basalt load: weights 4888730112 55032540672
+basalt load: share cuda0 4551014912 14281334272
+basalt load: weights 4927334912 55032540672
+basalt load: share cuda0 4589619712 14281334272
+basalt load: weights 4978202112 55032540672
+basalt load: share cuda0 4640486912 14281334272
+basalt load: weights 5028557312 55032540672
+basalt load: share cuda0 4690842112 14281334272
+basalt load: weights 5076915712 55032540672
+basalt load: share cuda0 4739200512 14281334272
+basalt load: weights 5124301312 55032540672
+basalt load: share cuda0 4786586112 14281334272
+basalt load: weights 5162291712 55032540672
+basalt load: share cuda0 4824576512 14281334272
+basalt load: weights 5198336512 55032540672
+basalt load: share cuda0 4860621312 14281334272
+basalt load: weights 5245133312 55032540672
+basalt load: share cuda0 4907418112 14281334272
+basalt load: weights 5295923712 55032540672
+basalt load: share cuda0 4958208512 14281334272
+basalt load: weights 5337677312 55032540672
+basalt load: share cuda0 4999962112 14281334272
+basalt load: weights 5379149312 55032540672
+basalt load: share cuda0 5041434112 14281334272
+basalt load: weights 5421875712 55032540672
+basalt load: share cuda0 5084160512 14281334272
+basalt load: weights 5446707712 55032540672
+basalt load: share cuda0 5108992512 14281334272
+basalt load: weights 5477606912 55032540672
+basalt load: share cuda0 5139891712 14281334272
+basalt load: weights 5525453312 55032540672
+basalt load: share cuda0 5187738112 14281334272
+basalt load: weights 5571686912 55032540672
+basalt load: share cuda0 5233971712 14281334272
+basalt load: weights 5617613312 55032540672
+basalt load: share cuda0 5279898112 14281334272
+basalt load: weights 5660928512 55032540672
+basalt load: share cuda0 5323213312 14281334272
+basalt load: weights 5687373312 55032540672
+basalt load: share cuda0 5349658112 14281334272
+basalt load: weights 5722573312 55032540672
+basalt load: share cuda0 5384858112 14281334272
+basalt load: weights 5761382912 55032540672
+basalt load: share cuda0 5423667712 14281334272
+basalt load: weights 5800678912 55032540672
+basalt load: share cuda0 5462963712 14281334272
+basalt load: weights 5843302912 55032540672
+basalt load: share cuda0 5505587712 14281334272
+basalt load: weights 5879322112 55032540672
+basalt load: share cuda0 5541606912 14281334272
+basalt load: weights 5928192512 55032540672
+basalt load: share cuda0 5590477312 14281334272
+basalt load: weights 5975680512 55032540672
+basalt load: share cuda0 5637965312 14281334272
+basalt load: weights 6018944512 55032540672
+basalt load: share cuda0 5681229312 14281334272
+basalt load: weights 6052326912 55032540672
+basalt load: share cuda0 5714611712 14281334272
+basalt load: weights 6092570112 55032540672
+basalt load: share cuda0 5754854912 14281334272
+basalt load: weights 6143411712 55032540672
+basalt load: share cuda0 5805696512 14281334272
+basalt load: weights 6190387712 55032540672
+basalt load: share cuda0 5852672512 14281334272
+basalt load: weights 6230298112 55032540672
+basalt load: share cuda0 5892582912 14281334272
+basalt load: weights 6264678912 55032540672
+basalt load: share cuda0 5926963712 14281334272
+basalt load: weights 6304077312 55032540672
+basalt load: share cuda0 5966362112 14281334272
+basalt load: weights 6341325312 55032540672
+basalt load: share cuda0 6003610112 14281334272
+basalt load: weights 6374016512 55032540672
+basalt load: share cuda0 6036301312 14281334272
+basalt load: weights 6423219712 55032540672
+basalt load: share cuda0 6085504512 14281334272
+basalt load: weights 6453299712 55032540672
+basalt load: share cuda0 6115584512 14281334272
+basalt load: weights 6479872512 55032540672
+basalt load: share cuda0 6142157312 14281334272
+basalt load: weights 6521498112 55032540672
+basalt load: share cuda0 6183782912 14281334272
+basalt load: weights 6556032512 55032540672
+basalt load: share cuda0 6218317312 14281334272
+basalt load: weights 6598016512 55032540672
+basalt load: share cuda0 6260301312 14281334272
+basalt load: weights 6654310912 55032540672
+basalt load: share cuda0 6316595712 14281334272
+basalt load: weights 6698854912 55032540672
+basalt load: share cuda0 6361139712 14281334272
+basalt load: weights 6733286912 55032540672
+basalt load: share cuda0 6395571712 14281334272
+basalt load: weights 6762829312 55032540672
+basalt load: share cuda0 6425114112 14281334272
+basalt load: weights 6789043712 55032540672
+basalt load: share cuda0 6451328512 14281334272
+basalt load: weights 6811853312 55032540672
+basalt load: share cuda0 6474138112 14281334272
+basalt load: weights 6829133312 55032540672
+basalt load: share cuda0 6491418112 14281334272
+basalt load: weights 6845978112 55032540672
+basalt load: share cuda0 6508262912 14281334272
+basalt load: weights 6867405312 55032540672
+basalt load: share cuda0 6529690112 14281334272
+basalt load: weights 6887066112 55032540672
+basalt load: share cuda0 6549350912 14281334272
+basalt load: weights 6924570112 55032540672
+basalt load: share cuda0 6586854912 14281334272
+basalt load: weights 6957670912 55032540672
+basalt load: share cuda0 6619955712 14281334272
+basalt load: weights 6976614912 55032540672
+basalt load: share cuda0 6638899712 14281334272
+basalt load: weights 7009536512 55032540672
+basalt load: share cuda0 6671821312 14281334272
+basalt load: weights 7045094912 55032540672
+basalt load: share cuda0 6707379712 14281334272
+basalt load: weights 7076710912 55032540672
+basalt load: share cuda0 6738995712 14281334272
+basalt load: weights 7107558912 55032540672
+basalt load: share cuda0 6769843712 14281334272
+basalt load: weights 7140019712 55032540672
+basalt load: share cuda0 6802304512 14281334272
+basalt load: weights 7187046912 55032540672
+basalt load: share cuda0 6849331712 14281334272
+basalt load: weights 7233126912 55032540672
+basalt load: share cuda0 6895411712 14281334272
+basalt load: weights 7277926912 55032540672
+basalt load: share cuda0 6940211712 14281334272
+basalt load: weights 7315968512 55032540672
+basalt load: share cuda0 6978253312 14281334272
+basalt load: weights 7365350912 55032540672
+basalt load: share cuda0 7027635712 14281334272
+basalt load: weights 7421696512 55032540672
+basalt load: share cuda0 7083981312 14281334272
+basalt load: weights 7469286912 55032540672
+basalt load: share cuda0 7131571712 14281334272
+basalt load: weights 7507763712 55032540672
+basalt load: share cuda0 7170048512 14281334272
+basalt load: weights 7544013312 55032540672
+basalt load: share cuda0 7206298112 14281334272
+basalt load: weights 7586278912 55032540672
+basalt load: share cuda0 7248563712 14281334272
+basalt load: weights 7632973312 55032540672
+basalt load: share cuda0 7295258112 14281334272
+basalt load: weights 7672448512 55032540672
+basalt load: share cuda0 7334733312 14281334272
+basalt load: weights 7713024512 55032540672
+basalt load: share cuda0 7375309312 14281334272
+basalt load: weights 7755085312 55032540672
+basalt load: share cuda0 7417370112 14281334272
+basalt load: weights 7786086912 55032540672
+basalt load: share cuda0 7448371712 14281334272
+basalt load: weights 7810611712 55032540672
+basalt load: share cuda0 7472896512 14281334272
+basalt load: weights 7826688512 55032540672
+basalt load: share cuda0 7488973312 14281334272
+basalt load: weights 7858355712 55032540672
+basalt load: share cuda0 7520640512 14281334272
+basalt load: weights 7895629312 55032540672
+basalt load: share cuda0 7557914112 14281334272
+basalt load: weights 7930522112 55032540672
+basalt load: share cuda0 7592806912 14281334272
+basalt load: weights 7961677312 55032540672
+basalt load: share cuda0 7623962112 14281334272
+basalt load: weights 7990963712 55032540672
+basalt load: share cuda0 7653248512 14281334272
+basalt load: weights 8024704512 55032540672
+basalt load: share cuda0 7686989312 14281334272
+basalt load: weights 8063539712 55032540672
+basalt load: share cuda0 7725824512 14281334272
+basalt load: weights 8112333312 55032540672
+basalt load: share cuda0 7774618112 14281334272
+basalt load: weights 8147968512 55032540672
+basalt load: share cuda0 7810253312 14281334272
+basalt load: weights 8186675712 55032540672
+basalt load: share cuda0 7848960512 14281334272
+basalt load: weights 8224794112 55032540672
+basalt load: share cuda0 7887078912 14281334272
+basalt load: weights 8258611712 55032540672
+basalt load: share cuda0 7920896512 14281334272
+basalt load: weights 8307610112 55032540672
+basalt load: share cuda0 7969894912 14281334272
+basalt load: weights 8350106112 55032540672
+basalt load: share cuda0 8012390912 14281334272
+basalt load: weights 8385536512 55032540672
+basalt load: share cuda0 8047821312 14281334272
+basalt load: weights 8421632512 55032540672
+basalt load: share cuda0 8083917312 14281334272
+basalt load: weights 8466714112 55032540672
+basalt load: share cuda0 8128998912 14281334272
+basalt load: weights 8499584512 55032540672
+basalt load: share cuda0 8161869312 14281334272
+basalt load: weights 8527258112 55032540672
+basalt load: share cuda0 8189542912 14281334272
+basalt load: weights 8559155712 55032540672
+basalt load: share cuda0 8221440512 14281334272
+basalt load: weights 8604774912 55032540672
+basalt load: share cuda0 8267059712 14281334272
+basalt load: weights 8640102912 55032540672
+basalt load: share cuda0 8302387712 14281334272
+basalt load: weights 8657843712 55032540672
+basalt load: share cuda0 8320128512 14281334272
+basalt load: weights 8699622912 55032540672
+basalt load: share cuda0 8361907712 14281334272
+basalt load: weights 8730880512 55032540672
+basalt load: share cuda0 8393165312 14281334272
+basalt load: weights 8763571712 55032540672
+basalt load: share cuda0 8425856512 14281334272
+basalt load: weights 8809165312 55032540672
+basalt load: share cuda0 8471450112 14281334272
+basalt load: weights 8862720512 55032540672
+basalt load: share cuda0 8525005312 14281334272
+basalt load: weights 8917658112 55032540672
+basalt load: share cuda0 8579942912 14281334272
+basalt load: weights 8955187712 55032540672
+basalt load: share cuda0 8617472512 14281334272
+basalt load: weights 8986752512 55032540672
+basalt load: share cuda0 8649037312 14281334272
+basalt load: weights 9019110912 55032540672
+basalt load: share cuda0 8681395712 14281334272
+basalt load: weights 9061581312 55032540672
+basalt load: share cuda0 8723866112 14281334272
+basalt load: weights 9099264512 55032540672
+basalt load: share cuda0 8761549312 14281334272
+basalt load: weights 9132262912 55032540672
+basalt load: share cuda0 8794547712 14281334272
+basalt load: weights 9166566912 55032540672
+basalt load: share cuda0 8828851712 14281334272
+basalt load: weights 9211366912 55032540672
+basalt load: share cuda0 8873651712 14281334272
+basalt load: weights 9248077312 55032540672
+basalt load: share cuda0 8910362112 14281334272
+basalt load: weights 9289421312 55032540672
+basalt load: share cuda0 8951706112 14281334272
+basalt load: weights 9329434112 55032540672
+basalt load: share cuda0 8991718912 14281334272
+basalt load: weights 9359872512 55032540672
+basalt load: share cuda0 9022157312 14281334272
+basalt load: weights 9383782912 55032540672
+basalt load: share cuda0 9046067712 14281334272
+basalt load: weights 9420211712 55032540672
+basalt load: share cuda0 9082496512 14281334272
+basalt load: weights 9461632512 55032540672
+basalt load: share cuda0 9123917312 14281334272
+basalt load: weights 9495501312 55032540672
+basalt load: share cuda0 9157786112 14281334272
+basalt load: weights 9544781312 55032540672
+basalt load: share cuda0 9207066112 14281334272
+basalt load: weights 9584461312 55032540672
+basalt load: share cuda0 9246746112 14281334272
+basalt load: weights 9611802112 55032540672
+basalt load: share cuda0 9274086912 14281334272
+basalt load: weights 9642317312 55032540672
+basalt load: share cuda0 9304602112 14281334272
+basalt load: weights 9683405312 55032540672
+basalt load: share cuda0 9345690112 14281334272
+basalt load: weights 9718554112 55032540672
+basalt load: share cuda0 9380838912 14281334272
+basalt load: weights 9749581312 55032540672
+basalt load: share cuda0 9411866112 14281334272
+basalt load: weights 9796070912 55032540672
+basalt load: share cuda0 9458355712 14281334272
+basalt load: weights 9831142912 55032540672
+basalt load: share cuda0 9493427712 14281334272
+basalt load: weights 9871334912 55032540672
+basalt load: share cuda0 9533619712 14281334272
+basalt load: weights 9903898112 55032540672
+basalt load: share cuda0 9566182912 14281334272
+basalt load: weights 9934234112 55032540672
+basalt load: share cuda0 9596518912 14281334272
+basalt load: weights 9968435712 55032540672
+basalt load: share cuda0 9630720512 14281334272
+basalt load: weights 10004045312 55032540672
+basalt load: share cuda0 9666330112 14281334272
+basalt load: weights 10050125312 55032540672
+basalt load: share cuda0 9712410112 14281334272
+basalt load: weights 10105421312 55032540672
+basalt load: share cuda0 9767706112 14281334272
+basalt load: weights 10147994112 55032540672
+basalt load: share cuda0 9810278912 14281334272
+basalt load: weights 10182579712 55032540672
+basalt load: share cuda0 9844864512 14281334272
+basalt load: weights 10220186112 55032540672
+basalt load: share cuda0 9882470912 14281334272
+basalt load: weights 10261939712 55032540672
+basalt load: share cuda0 9924224512 14281334272
+basalt load: weights 10305024512 55032540672
+basalt load: share cuda0 9967309312 14281334272
+basalt load: weights 10337562112 55032540672
+basalt load: share cuda0 9999846912 14281334272
+basalt load: weights 10368256512 55032540672
+basalt load: share cuda0 10030541312 14281334272
+basalt load: weights 10397005312 55032540672
+basalt load: share cuda0 10059290112 14281334272
+basalt load: weights 10423706112 55032540672
+basalt load: share cuda0 10085990912 14281334272
+basalt load: weights 10457344512 55032540672
+basalt load: share cuda0 10119629312 14281334272
+basalt load: weights 10490138112 55032540672
+basalt load: share cuda0 10152422912 14281334272
+basalt load: weights 10518835712 55032540672
+basalt load: share cuda0 10181120512 14281334272
+basalt load: weights 10556698112 55032540672
+basalt load: share cuda0 10218982912 14281334272
+basalt load: weights 10585754112 55032540672
+basalt load: share cuda0 10248038912 14281334272
+basalt load: weights 10617216512 55032540672
+basalt load: share cuda0 10279501312 14281334272
+basalt load: weights 10641792512 55032540672
+basalt load: share cuda0 10304077312 14281334272
+basalt load: weights 10679936512 55032540672
+basalt load: share cuda0 10342221312 14281334272
+basalt load: weights 10712960512 55032540672
+basalt load: share cuda0 10375245312 14281334272
+basalt load: weights 10751590912 55032540672
+basalt load: share cuda0 10413875712 14281334272
+basalt load: weights 10789965312 55032540672
+basalt load: share cuda0 10452250112 14281334272
+basalt load: weights 10822067712 55032540672
+basalt load: share cuda0 10484352512 14281334272
+basalt load: weights 10857011712 55032540672
+basalt load: share cuda0 10519296512 14281334272
+basalt load: weights 10904832512 55032540672
+basalt load: share cuda0 10567117312 14281334272
+basalt load: weights 10962688512 55032540672
+basalt load: share cuda0 10624973312 14281334272
+basalt load: weights 11003315712 55032540672
+basalt load: share cuda0 10665600512 14281334272
+basalt load: weights 11039309312 55032540672
+basalt load: share cuda0 10701594112 14281334272
+basalt load: weights 11080986112 55032540672
+basalt load: share cuda0 10743270912 14281334272
+basalt load: weights 11114445312 55032540672
+basalt load: share cuda0 10776730112 14281334272
+basalt load: weights 11154688512 55032540672
+basalt load: share cuda0 10816973312 14281334272
+basalt load: weights 11204864512 55032540672
+basalt load: share cuda0 10867149312 14281334272
+basalt load: weights 11241370112 55032540672
+basalt load: share cuda0 10903654912 14281334272
+basalt load: weights 11274086912 55032540672
+basalt load: share cuda0 10936371712 14281334272
+basalt load: weights 11303731712 55032540672
+basalt load: share cuda0 10966016512 14281334272
+basalt load: weights 11328051712 55032540672
+basalt load: share cuda0 10990336512 14281334272
+basalt load: weights 11372826112 55032540672
+basalt load: share cuda0 11035110912 14281334272
+basalt load: weights 11407642112 55032540672
+basalt load: share cuda0 11069926912 14281334272
+basalt load: weights 11441306112 55032540672
+basalt load: share cuda0 11103590912 14281334272
+basalt load: weights 11483469312 55032540672
+basalt load: share cuda0 11145754112 14281334272
+basalt load: weights 11529805312 55032540672
+basalt load: share cuda0 11192090112 14281334272
+basalt load: weights 11568717312 55032540672
+basalt load: share cuda0 11231002112 14281334272
+basalt load: weights 11605197312 55032540672
+basalt load: share cuda0 11267482112 14281334272
+basalt load: weights 11645952512 55032540672
+basalt load: share cuda0 11308237312 14281334272
+basalt load: weights 11681408512 55032540672
+basalt load: share cuda0 11343693312 14281334272
+basalt load: weights 11723085312 55032540672
+basalt load: share cuda0 11385370112 14281334272
+basalt load: weights 11777638912 55032540672
+basalt load: share cuda0 11439923712 14281334272
+basalt load: weights 11823002112 55032540672
+basalt load: share cuda0 11485286912 14281334272
+basalt load: weights 11859405312 55032540672
+basalt load: share cuda0 11521690112 14281334272
+basalt load: weights 11892275712 55032540672
+basalt load: share cuda0 11554560512 14281334272
+basalt load: weights 11942784512 55032540672
+basalt load: share cuda0 11605069312 14281334272
+basalt load: weights 11994291712 55032540672
+basalt load: share cuda0 11656576512 14281334272
+basalt load: weights 12030106112 55032540672
+basalt load: share cuda0 11692390912 14281334272
+basalt load: weights 12069530112 55032540672
+basalt load: share cuda0 11731814912 14281334272
+basalt load: weights 12109670912 55032540672
+basalt load: share cuda0 11771955712 14281334272
+basalt load: weights 12139290112 55032540672
+basalt load: share cuda0 11801574912 14281334272
+basalt load: weights 12162074112 55032540672
+basalt load: share cuda0 11824358912 14281334272
+basalt load: weights 12207590912 55032540672
+basalt load: share cuda0 11869875712 14281334272
+basalt load: weights 12248397312 55032540672
+basalt load: share cuda0 11910682112 14281334272
+basalt load: weights 12275149312 55032540672
+basalt load: share cuda0 11937434112 14281334272
+basalt load: weights 12303949312 55032540672
+basalt load: share cuda0 11966234112 14281334272
+basalt load: weights 12338918912 55032540672
+basalt load: share cuda0 12001203712 14281334272
+basalt load: weights 12387584512 55032540672
+basalt load: share cuda0 12049869312 14281334272
+basalt load: weights 12422298112 55032540672
+basalt load: share cuda0 12084582912 14281334272
+basalt load: weights 12463949312 55032540672
+basalt load: share cuda0 12126234112 14281334272
+basalt load: weights 12504550912 55032540672
+basalt load: share cuda0 12166835712 14281334272
+basalt load: weights 12539853312 55032540672
+basalt load: share cuda0 12202138112 14281334272
+basalt load: weights 12580787712 55032540672
+basalt load: share cuda0 12243072512 14281334272
+basalt load: weights 12615475712 55032540672
+basalt load: share cuda0 12277760512 14281334272
+basalt load: weights 12648166912 55032540672
+basalt load: share cuda0 12310451712 14281334272
+basalt load: weights 12691994112 55032540672
+basalt load: share cuda0 12354278912 14281334272
+basalt load: weights 12719642112 55032540672
+basalt load: share cuda0 12381926912 14281334272
+basalt load: weights 12743731712 55032540672
+basalt load: share cuda0 12406016512 14281334272
+basalt load: weights 12759859712 55032540672
+basalt load: share cuda0 12422144512 14281334272
+basalt load: weights 12773914112 55032540672
+basalt load: share cuda0 12436198912 14281334272
+basalt load: weights 12790502912 55032540672
+basalt load: share cuda0 12452787712 14281334272
+basalt load: weights 12819456512 55032540672
+basalt load: share cuda0 12481741312 14281334272
+basalt load: weights 12841267712 55032540672
+basalt load: share cuda0 12503552512 14281334272
+basalt load: weights 12857574912 55032540672
+basalt load: share cuda0 12519859712 14281334272
+basalt load: weights 12881408512 55032540672
+basalt load: share cuda0 12543693312 14281334272
+basalt load: weights 12910387712 55032540672
+basalt load: share cuda0 12572672512 14281334272
+basalt load: weights 12934426112 55032540672
+basalt load: share cuda0 12596710912 14281334272
+basalt load: weights 12984909312 55032540672
+basalt load: share cuda0 12647194112 14281334272
+basalt load: weights 13017882112 55032540672
+basalt load: share cuda0 12680166912 14281334272
+basalt load: weights 13045683712 55032540672
+basalt load: share cuda0 12707968512 14281334272
+basalt load: weights 13077197312 55032540672
+basalt load: share cuda0 12739482112 14281334272
+basalt load: weights 13112218112 55032540672
+basalt load: share cuda0 12774502912 14281334272
+basalt load: weights 13148877312 55032540672
+basalt load: share cuda0 12811162112 14281334272
+basalt load: weights 13187046912 55032540672
+basalt load: share cuda0 12849331712 14281334272
+basalt load: weights 13222093312 55032540672
+basalt load: share cuda0 12884378112 14281334272
+basalt load: weights 13255347712 55032540672
+basalt load: share cuda0 12917632512 14281334272
+basalt load: weights 13309875712 55032540672
+basalt load: share cuda0 12972160512 14281334272
+basalt load: weights 13346765312 55032540672
+basalt load: share cuda0 13009050112 14281334272
+basalt load: weights 13387366912 55032540672
+basalt load: share cuda0 13049651712 14281334272
+basalt load: weights 13425075712 55032540672
+basalt load: share cuda0 13087360512 14281334272
+basalt load: weights 13457357312 55032540672
+basalt load: share cuda0 13119642112 14281334272
+basalt load: weights 13490278912 55032540672
+basalt load: share cuda0 13152563712 14281334272
+basalt load: weights 13527757312 55032540672
+basalt load: share cuda0 13190042112 14281334272
+basalt load: weights 13561882112 55032540672
+basalt load: share cuda0 13224166912 14281334272
+basalt load: weights 13597773312 55032540672
+basalt load: share cuda0 13260058112 14281334272
+basalt load: weights 13636429312 55032540672
+basalt load: share cuda0 13298714112 14281334272
+basalt load: weights 13677414912 55032540672
+basalt load: share cuda0 13339699712 14281334272
+basalt load: weights 13710182912 55032540672
+basalt load: share cuda0 13372467712 14281334272
+basalt load: weights 13752986112 55032540672
+basalt load: share cuda0 13415270912 14281334272
+basalt load: weights 13787571712 55032540672
+basalt load: share cuda0 13449856512 14281334272
+basalt load: weights 13824742912 55032540672
+basalt load: share cuda0 13487027712 14281334272
+basalt load: weights 13861504512 55032540672
+basalt load: share cuda0 13523789312 14281334272
+basalt load: weights 13895066112 55032540672
+basalt load: share cuda0 13557350912 14281334272
+basalt load: into ram
+basalt loader: the cards' share is read (12.64 GiB in 104.8 s); RAM next
+basalt load: weights 13933139905 55032540672
+basalt load: share ram 364678593 40751206400
+basalt load: weights 13973584993 55032540672
+basalt load: share ram 405123681 40751206400
+basalt load: weights 14014030082 55032540672
+basalt load: share ram 445568770 40751206400
+basalt load: weights 14054475171 55032540672
+basalt load: share ram 486013859 40751206400
+basalt load: weights 14175810438 55032540672
+basalt load: share ram 607349126 40751206400
+basalt load: weights 14202773830 55032540672
+basalt load: share ram 634312518 40751206400
+basalt load: weights 14229737223 55032540672
+basalt load: share ram 661275911 40751206400
+basalt load: weights 14256700616 55032540672
+basalt load: share ram 688239304 40751206400
+basalt load: weights 14283664008 55032540672
+basalt load: share ram 715202696 40751206400
+basalt load: weights 14310627401 55032540672
+basalt load: share ram 742166089 40751206400
+basalt load: weights 14337590793 55032540672
+basalt load: share ram 769129481 40751206400
+basalt load: weights 14364554186 55032540672
+basalt load: share ram 796092874 40751206400
+basalt load: weights 14391517579 55032540672
+basalt load: share ram 823056267 40751206400
+basalt load: weights 14418480971 55032540672
+basalt load: share ram 850019659 40751206400
+basalt load: weights 14472407756 55032540672
+basalt load: share ram 903946444 40751206400
+basalt load: weights 14512852845 55032540672
+basalt load: share ram 944391533 40751206400
+basalt load: weights 14539816238 55032540672
+basalt load: share ram 971354926 40751206400
+basalt load: weights 14566779630 55032540672
+basalt load: share ram 998318318 40751206400
+basalt load: weights 14593743023 55032540672
+basalt load: share ram 1025281711 40751206400
+basalt load: weights 14620706416 55032540672
+basalt load: share ram 1052245104 40751206400
+basalt load: weights 14647669808 55032540672
+basalt load: share ram 1079208496 40751206400
+basalt load: weights 14674633201 55032540672
+basalt load: share ram 1106171889 40751206400
+basalt load: weights 14701596594 55032540672
+basalt load: share ram 1133135282 40751206400
+basalt load: weights 14728559986 55032540672
+basalt load: share ram 1160098674 40751206400
+basalt load: weights 14755523379 55032540672
+basalt load: share ram 1187062067 40751206400
+basalt load: weights 14782486772 55032540672
+basalt load: share ram 1214025460 40751206400
+basalt load: weights 14809450164 55032540672
+basalt load: share ram 1240988852 40751206400
+basalt load: weights 14836413557 55032540672
+basalt load: share ram 1267952245 40751206400
+basalt load: weights 14863376949 55032540672
+basalt load: share ram 1294915637 40751206400
+basalt load: weights 14890340342 55032540672
+basalt load: share ram 1321879030 40751206400
+basalt load: weights 14917303735 55032540672
+basalt load: share ram 1348842423 40751206400
+basalt load: weights 14944267127 55032540672
+basalt load: share ram 1375805815 40751206400
+basalt load: weights 14998193913 55032540672
+basalt load: share ram 1429732601 40751206400
+basalt load: weights 15038639001 55032540672
+basalt load: share ram 1470177689 40751206400
+basalt load: weights 15092565786 55032540672
+basalt load: share ram 1524104474 40751206400
+basalt load: weights 15146492572 55032540672
+basalt load: share ram 1578031260 40751206400
+basalt load: weights 15173455965 55032540672
+basalt load: share ram 1604994653 40751206400
+basalt load: weights 15200419357 55032540672
+basalt load: share ram 1631958045 40751206400
+basalt load: weights 15227382750 55032540672
+basalt load: share ram 1658921438 40751206400
+basalt load: weights 15254346142 55032540672
+basalt load: share ram 1685884830 40751206400
+basalt load: weights 15281309535 55032540672
+basalt load: share ram 1712848223 40751206400
+basalt load: weights 15308272928 55032540672
+basalt load: share ram 1739811616 40751206400
+basalt load: weights 15429608194 55032540672
+basalt load: share ram 1861146882 40751206400
+basalt load: weights 15456571587 55032540672
+basalt load: share ram 1888110275 40751206400
+basalt load: weights 15483534980 55032540672
+basalt load: share ram 1915073668 40751206400
+basalt load: weights 15510498373 55032540672
+basalt load: share ram 1942037061 40751206400
+basalt load: weights 15537461765 55032540672
+basalt load: share ram 1969000453 40751206400
+basalt load: weights 15577906854 55032540672
+basalt load: share ram 2009445542 40751206400
+basalt load: weights 15604870246 55032540672
+basalt load: share ram 2036408934 40751206400
+basalt load: weights 15631833639 55032540672
+basalt load: share ram 2063372327 40751206400
+basalt load: weights 15658797032 55032540672
+basalt load: share ram 2090335720 40751206400
+basalt load: weights 15685760424 55032540672
+basalt load: share ram 2117299112 40751206400
+basalt load: weights 15712723817 55032540672
+basalt load: share ram 2144262505 40751206400
+basalt load: weights 15820577387 55032540672
+basalt load: share ram 2252116075 40751206400
+basalt load: weights 15861022476 55032540672
+basalt load: share ram 2292561164 40751206400
+basalt load: weights 15887985868 55032540672
+basalt load: share ram 2319524556 40751206400
+basalt load: weights 15928430958 55032540672
+basalt load: share ram 2359969646 40751206400
+basalt load: weights 15955394350 55032540672
+basalt load: share ram 2386933038 40751206400
+basalt load: weights 15982357743 55032540672
+basalt load: share ram 2413896431 40751206400
+basalt load: weights 16009321136 55032540672
+basalt load: share ram 2440859824 40751206400
+basalt load: weights 16036284528 55032540672
+basalt load: share ram 2467823216 40751206400
+basalt load: weights 16063247921 55032540672
+basalt load: share ram 2494786609 40751206400
+basalt load: weights 16103693010 55032540672
+basalt load: share ram 2535231698 40751206400
+basalt load: weights 16144138100 55032540672
+basalt load: share ram 2575676788 40751206400
+basalt load: weights 16171101493 55032540672
+basalt load: share ram 2602640181 40751206400
+basalt load: weights 16198064885 55032540672
+basalt load: share ram 2629603573 40751206400
+basalt load: weights 16251991669 55032540672
+basalt load: share ram 2683530357 40751206400
+basalt load: weights 16359845239 55032540672
+basalt load: share ram 2791383927 40751206400
+basalt load: weights 16400290328 55032540672
+basalt load: share ram 2831829016 40751206400
+basalt load: weights 16440735418 55032540672
+basalt load: share ram 2872274106 40751206400
+basalt load: weights 16467698810 55032540672
+basalt load: share ram 2899237498 40751206400
+basalt load: weights 16508143899 55032540672
+basalt load: share ram 2939682587 40751206400
+basalt load: weights 16535107292 55032540672
+basalt load: share ram 2966645980 40751206400
+basalt load: weights 16562070684 55032540672
+basalt load: share ram 2993609372 40751206400
+basalt load: weights 16575552381 55032540672
+basalt load: share ram 3007091069 40751206400
+basalt load: weights 16602515773 55032540672
+basalt load: share ram 3034054461 40751206400
+basalt load: weights 16629479166 55032540672
+basalt load: share ram 3061017854 40751206400
+basalt load: weights 16656442558 55032540672
+basalt load: share ram 3087981246 40751206400
+basalt load: weights 16683405951 55032540672
+basalt load: share ram 3114944639 40751206400
+basalt load: weights 16710369344 55032540672
+basalt load: share ram 3141908032 40751206400
+basalt load: weights 16737332736 55032540672
+basalt load: share ram 3168871424 40751206400
+basalt load: weights 16764296129 55032540672
+basalt load: share ram 3195834817 40751206400
+basalt load: weights 16791259522 55032540672
+basalt load: share ram 3222798210 40751206400
+basalt load: weights 16818222914 55032540672
+basalt load: share ram 3249761602 40751206400
+basalt load: weights 16845186307 55032540672
+basalt load: share ram 3276724995 40751206400
+basalt load: weights 16872149699 55032540672
+basalt load: share ram 3303688387 40751206400
+basalt load: weights 16912594788 55032540672
+basalt load: share ram 3344133476 40751206400
+basalt load: weights 16926076485 55032540672
+basalt load: share ram 3357615173 40751206400
+basalt load: weights 16953039877 55032540672
+basalt load: share ram 3384578565 40751206400
+basalt load: weights 16980003270 55032540672
+basalt load: share ram 3411541958 40751206400
+basalt load: weights 17006966662 55032540672
+basalt load: share ram 3438505350 40751206400
+basalt load: weights 17033930055 55032540672
+basalt load: share ram 3465468743 40751206400
+basalt load: weights 17060893448 55032540672
+basalt load: share ram 3492432136 40751206400
+basalt load: weights 17087856840 55032540672
+basalt load: share ram 3519395528 40751206400
+basalt load: weights 17114820233 55032540672
+basalt load: share ram 3546358921 40751206400
+basalt load: weights 17141783626 55032540672
+basalt load: share ram 3573322314 40751206400
+basalt load: weights 17168747018 55032540672
+basalt load: share ram 3600285706 40751206400
+basalt load: weights 17276600589 55032540672
+basalt load: share ram 3708139277 40751206400
+basalt load: weights 17290082285 55032540672
+basalt load: share ram 3721620973 40751206400
+basalt load: weights 17344009070 55032540672
+basalt load: share ram 3775547758 40751206400
+basalt load: weights 17370972463 55032540672
+basalt load: share ram 3802511151 40751206400
+basalt load: weights 17397935855 55032540672
+basalt load: share ram 3829474543 40751206400
+basalt load: weights 17424899248 55032540672
+basalt load: share ram 3856437936 40751206400
+basalt load: weights 17451862641 55032540672
+basalt load: share ram 3883401329 40751206400
+basalt load: weights 17478826033 55032540672
+basalt load: share ram 3910364721 40751206400
+basalt load: weights 17505789426 55032540672
+basalt load: share ram 3937328114 40751206400
+basalt load: weights 17532752819 55032540672
+basalt load: share ram 3964291507 40751206400
+basalt load: weights 17559716211 55032540672
+basalt load: share ram 3991254899 40751206400
+basalt load: weights 17586679604 55032540672
+basalt load: share ram 4018218292 40751206400
+basalt load: weights 17613642996 55032540672
+basalt load: share ram 4045181684 40751206400
+basalt load: weights 17640606389 55032540672
+basalt load: share ram 4072145077 40751206400
+basalt load: weights 17654088085 55032540672
+basalt load: share ram 4085626773 40751206400
+basalt load: weights 17761941656 55032540672
+basalt load: share ram 4193480344 40751206400
+basalt load: weights 17775423352 55032540672
+basalt load: share ram 4206962040 40751206400
+basalt load: weights 17802386745 55032540672
+basalt load: share ram 4233925433 40751206400
+basalt load: weights 17829350137 55032540672
+basalt load: share ram 4260888825 40751206400
+basalt load: weights 17856313530 55032540672
+basalt load: share ram 4287852218 40751206400
+basalt load: weights 17883276923 55032540672
+basalt load: share ram 4314815611 40751206400
+basalt load: weights 17910240315 55032540672
+basalt load: share ram 4341779003 40751206400
+basalt load: weights 17937203708 55032540672
+basalt load: share ram 4368742396 40751206400
+basalt load: weights 17964167100 55032540672
+basalt load: share ram 4395705788 40751206400
+basalt load: weights 17991130493 55032540672
+basalt load: share ram 4422669181 40751206400
+basalt load: weights 18018093886 55032540672
+basalt load: share ram 4449632574 40751206400
+basalt load: weights 18045057278 55032540672
+basalt load: share ram 4476595966 40751206400
+basalt load: weights 18072020671 55032540672
+basalt load: share ram 4503559359 40751206400
+basalt load: weights 18098984063 55032540672
+basalt load: share ram 4530522751 40751206400
+basalt load: weights 18125947456 55032540672
+basalt load: share ram 4557486144 40751206400
+basalt load: weights 18247282723 55032540672
+basalt load: share ram 4678821411 40751206400
+basalt load: weights 18274246115 55032540672
+basalt load: share ram 4705784803 40751206400
+basalt load: weights 18301209508 55032540672
+basalt load: share ram 4732748196 40751206400
+basalt load: weights 18328172901 55032540672
+basalt load: share ram 4759711589 40751206400
+basalt load: weights 18355136293 55032540672
+basalt load: share ram 4786674981 40751206400
+basalt load: weights 18382099686 55032540672
+basalt load: share ram 4813638374 40751206400
+basalt load: weights 18395581382 55032540672
+basalt load: share ram 4827120070 40751206400
+basalt load: weights 18422544775 55032540672
+basalt load: share ram 4854083463 40751206400
+basalt load: weights 18449508167 55032540672
+basalt load: share ram 4881046855 40751206400
+basalt load: weights 18476471560 55032540672
+basalt load: share ram 4908010248 40751206400
+basalt load: weights 18503434953 55032540672
+basalt load: share ram 4934973641 40751206400
+basalt load: weights 18530398345 55032540672
+basalt load: share ram 4961937033 40751206400
+basalt load: weights 18557361738 55032540672
+basalt load: share ram 4988900426 40751206400
+basalt load: weights 18584325131 55032540672
+basalt load: share ram 5015863819 40751206400
+basalt load: weights 18705660398 55032540672
+basalt load: share ram 5137199086 40751206400
+basalt load: weights 18746105486 55032540672
+basalt load: share ram 5177644174 40751206400
+basalt load: weights 18773068879 55032540672
+basalt load: share ram 5204607567 40751206400
+basalt load: weights 18800032272 55032540672
+basalt load: share ram 5231570960 40751206400
+basalt load: weights 18826995664 55032540672
+basalt load: share ram 5258534352 40751206400
+basalt load: weights 18853959057 55032540672
+basalt load: share ram 5285497745 40751206400
+basalt load: weights 18880922449 55032540672
+basalt load: share ram 5312461137 40751206400
+basalt load: weights 18907885842 55032540672
+basalt load: share ram 5339424530 40751206400
+basalt load: weights 18934849235 55032540672
+basalt load: share ram 5366387923 40751206400
+basalt load: weights 18961812627 55032540672
+basalt load: share ram 5393351315 40751206400
+basalt load: weights 18988776020 55032540672
+basalt load: share ram 5420314708 40751206400
+basalt load: weights 19015739412 55032540672
+basalt load: share ram 5447278100 40751206400
+basalt load: weights 19042702805 55032540672
+basalt load: share ram 5474241493 40751206400
+basalt load: weights 19069666198 55032540672
+basalt load: share ram 5501204886 40751206400
+basalt load: weights 19177519768 55032540672
+basalt load: share ram 5609058456 40751206400
+basalt load: weights 19204483161 55032540672
+basalt load: share ram 5636021849 40751206400
+basalt load: weights 19231446553 55032540672
+basalt load: share ram 5662985241 40751206400
+basalt load: weights 19271891643 55032540672
+basalt load: share ram 5703430331 40751206400
+basalt load: weights 19325818428 55032540672
+basalt load: share ram 5757357116 40751206400
+basalt load: weights 19366263516 55032540672
+basalt load: share ram 5797802204 40751206400
+basalt load: weights 19420190302 55032540672
+basalt load: share ram 5851728990 40751206400
+basalt load: weights 19460635391 55032540672
+basalt load: share ram 5892174079 40751206400
+basalt load: weights 19501080479 55032540672
+basalt load: share ram 5932619167 40751206400
+basalt load: weights 19541525569 55032540672
+basalt load: share ram 5973064257 40751206400
+basalt load: weights 19662860836 55032540672
+basalt load: share ram 6094399524 40751206400
+basalt load: weights 19689824228 55032540672
+basalt load: share ram 6121362916 40751206400
+basalt load: weights 19730269317 55032540672
+basalt load: share ram 6161808005 40751206400
+basalt load: weights 19784196102 55032540672
+basalt load: share ram 6215734790 40751206400
+basalt load: weights 19838122887 55032540672
+basalt load: share ram 6269661575 40751206400
+basalt load: weights 19892049673 55032540672
+basalt load: share ram 6323588361 40751206400
+basalt load: weights 19919013065 55032540672
+basalt load: share ram 6350551753 40751206400
+basalt load: weights 19945976458 55032540672
+basalt load: share ram 6377515146 40751206400
+basalt load: weights 19972939851 55032540672
+basalt load: share ram 6404478539 40751206400
+basalt load: weights 20013384940 55032540672
+basalt load: share ram 6444923628 40751206400
+basalt load: weights 20067311724 55032540672
+basalt load: share ram 6498850412 40751206400
+basalt load: weights 20107756814 55032540672
+basalt load: share ram 6539295502 40751206400
+basalt load: weights 20161683599 55032540672
+basalt load: share ram 6593222287 40751206400
+basalt load: weights 20283018866 55032540672
+basalt load: share ram 6714557554 40751206400
+basalt load: weights 20323463954 55032540672
+basalt load: share ram 6755002642 40751206400
+basalt load: weights 20350427346 55032540672
+basalt load: share ram 6781966034 40751206400
+basalt load: weights 20404354132 55032540672
+basalt load: share ram 6835892820 40751206400
+basalt load: weights 20458280917 55032540672
+basalt load: share ram 6889819605 40751206400
+basalt load: weights 20498726006 55032540672
+basalt load: share ram 6930264694 40751206400
+basalt load: weights 20539171096 55032540672
+basalt load: share ram 6970709784 40751206400
+basalt load: weights 20566134489 55032540672
+basalt load: share ram 6997673177 40751206400
+basalt load: weights 20620061273 55032540672
+basalt load: share ram 7051599961 40751206400
+basalt load: weights 20673988059 55032540672
+basalt load: share ram 7105526747 40751206400
+basalt load: weights 20714433147 55032540672
+basalt load: share ram 7145971835 40751206400
+basalt load: weights 20741396540 55032540672
+basalt load: share ram 7172935228 40751206400
+basalt load: weights 20768359933 55032540672
+basalt load: share ram 7199898621 40751206400
+basalt load: weights 20795323325 55032540672
+basalt load: share ram 7226862013 40751206400
+basalt load: weights 20916658592 55032540672
+basalt load: share ram 7348197280 40751206400
+basalt load: weights 20930140288 55032540672
+basalt load: share ram 7361678976 40751206400
+basalt load: weights 20970585377 55032540672
+basalt load: share ram 7402124065 40751206400
+basalt load: weights 20997548770 55032540672
+basalt load: share ram 7429087458 40751206400
+basalt load: weights 21024512162 55032540672
+basalt load: share ram 7456050850 40751206400
+basalt load: weights 21051475555 55032540672
+basalt load: share ram 7483014243 40751206400
+basalt load: weights 21078438948 55032540672
+basalt load: share ram 7509977636 40751206400
+basalt load: weights 21105402340 55032540672
+basalt load: share ram 7536941028 40751206400
+basalt load: weights 21132365733 55032540672
+basalt load: share ram 7563904421 40751206400
+basalt load: weights 21159329126 55032540672
+basalt load: share ram 7590867814 40751206400
+basalt load: weights 21186292518 55032540672
+basalt load: share ram 7617831206 40751206400
+basalt load: weights 21213255911 55032540672
+basalt load: share ram 7644794599 40751206400
+basalt load: weights 21240219303 55032540672
+basalt load: share ram 7671757991 40751206400
+basalt load: weights 21267182696 55032540672
+basalt load: share ram 7698721384 40751206400
+basalt load: weights 21294146089 55032540672
+basalt load: share ram 7725684777 40751206400
+basalt load: weights 21321109481 55032540672
+basalt load: share ram 7752648169 40751206400
+basalt load: weights 21348072874 55032540672
+basalt load: share ram 7779611562 40751206400
+basalt load: weights 21375036266 55032540672
+basalt load: share ram 7806574954 40751206400
+basalt load: weights 21401999659 55032540672
+basalt load: share ram 7833538347 40751206400
+basalt load: weights 21428963052 55032540672
+basalt load: share ram 7860501740 40751206400
+basalt load: weights 21442444748 55032540672
+basalt load: share ram 7873983436 40751206400
+basalt load: weights 21469408141 55032540672
+basalt load: share ram 7900946829 40751206400
+basalt load: weights 21496371533 55032540672
+basalt load: share ram 7927910221 40751206400
+basalt load: weights 21523334926 55032540672
+basalt load: share ram 7954873614 40751206400
+basalt load: weights 21550298318 55032540672
+basalt load: share ram 7981837006 40751206400
+basalt load: weights 21577261711 55032540672
+basalt load: share ram 8008800399 40751206400
+basalt load: weights 21698596977 55032540672
+basalt load: share ram 8130135665 40751206400
+basalt load: weights 21739042066 55032540672
+basalt load: share ram 8170580754 40751206400
+basalt load: weights 21779487156 55032540672
+basalt load: share ram 8211025844 40751206400
+basalt load: weights 21846895637 55032540672
+basalt load: share ram 8278434325 40751206400
+basalt load: weights 21873859030 55032540672
+basalt load: share ram 8305397718 40751206400
+basalt load: weights 21900822423 55032540672
+basalt load: share ram 8332361111 40751206400
+basalt load: weights 21941267511 55032540672
+basalt load: share ram 8372806199 40751206400
+basalt load: weights 21995194296 55032540672
+basalt load: share ram 8426732984 40751206400
+basalt load: weights 22035639385 55032540672
+basalt load: share ram 8467178073 40751206400
+basalt load: weights 22076084474 55032540672
+basalt load: share ram 8507623162 40751206400
+basalt load: weights 22116529563 55032540672
+basalt load: share ram 8548068251 40751206400
+basalt load: weights 22210901437 55032540672
+basalt load: share ram 8642440125 40751206400
+basalt load: weights 22264828223 55032540672
+basalt load: share ram 8696366911 40751206400
+basalt load: weights 22305273312 55032540672
+basalt load: share ram 8736812000 40751206400
+basalt load: weights 22345718401 55032540672
+basalt load: share ram 8777257089 40751206400
+basalt load: weights 22386163490 55032540672
+basalt load: share ram 8817702178 40751206400
+basalt load: weights 22440090275 55032540672
+basalt load: share ram 8871628963 40751206400
+basalt load: weights 22467053667 55032540672
+basalt load: share ram 8898592355 40751206400
+basalt load: weights 22494017060 55032540672
+basalt load: share ram 8925555748 40751206400
+basalt load: weights 22520980453 55032540672
+basalt load: share ram 8952519141 40751206400
+basalt load: weights 22547943845 55032540672
+basalt load: share ram 8979482533 40751206400
+basalt load: weights 22574907238 55032540672
+basalt load: share ram 9006445926 40751206400
+basalt load: weights 22601870631 55032540672
+basalt load: share ram 9033409319 40751206400
+basalt load: weights 22709724201 55032540672
+basalt load: share ram 9141262889 40751206400
+basalt load: weights 22736687594 55032540672
+basalt load: share ram 9168226282 40751206400
+basalt load: weights 22763650986 55032540672
+basalt load: share ram 9195189674 40751206400
+basalt load: weights 22790614379 55032540672
+basalt load: share ram 9222153067 40751206400
+basalt load: weights 22817577771 55032540672
+basalt load: share ram 9249116459 40751206400
+basalt load: weights 22844541164 55032540672
+basalt load: share ram 9276079852 40751206400
+basalt load: weights 22871504557 55032540672
+basalt load: share ram 9303043245 40751206400
+basalt load: weights 22898467949 55032540672
+basalt load: share ram 9330006637 40751206400
+basalt load: weights 22925431342 55032540672
+basalt load: share ram 9356970030 40751206400
+basalt load: weights 22952394735 55032540672
+basalt load: share ram 9383933423 40751206400
+basalt load: weights 22979358127 55032540672
+basalt load: share ram 9410896815 40751206400
+basalt load: weights 23006321520 55032540672
+basalt load: share ram 9437860208 40751206400
+basalt load: weights 23033284912 55032540672
+basalt load: share ram 9464823600 40751206400
+basalt load: weights 23060248305 55032540672
+basalt load: share ram 9491786993 40751206400
+basalt load: weights 23087211698 55032540672
+basalt load: share ram 9518750386 40751206400
+basalt load: weights 23114175090 55032540672
+basalt load: share ram 9545713778 40751206400
+basalt load: weights 23141138483 55032540672
+basalt load: share ram 9572677171 40751206400
+basalt load: weights 23168101875 55032540672
+basalt load: share ram 9599640563 40751206400
+basalt load: weights 23195065268 55032540672
+basalt load: share ram 9626603956 40751206400
+basalt load: weights 23222028661 55032540672
+basalt load: share ram 9653567349 40751206400
+basalt load: weights 23248992053 55032540672
+basalt load: share ram 9680530741 40751206400
+basalt load: weights 23275955446 55032540672
+basalt load: share ram 9707494134 40751206400
+basalt load: weights 23302918839 55032540672
+basalt load: share ram 9734457527 40751206400
+basalt load: weights 23329882231 55032540672
+basalt load: share ram 9761420919 40751206400
+basalt load: weights 23356845624 55032540672
+basalt load: share ram 9788384312 40751206400
+basalt load: weights 23464699194 55032540672
+basalt load: share ram 9896237882 40751206400
+basalt load: weights 23505144283 55032540672
+basalt load: share ram 9936682971 40751206400
+basalt load: weights 23532107676 55032540672
+basalt load: share ram 9963646364 40751206400
+basalt load: weights 23572552764 55032540672
+basalt load: share ram 10004091452 40751206400
+basalt load: weights 23586034461 55032540672
+basalt load: share ram 10017573149 40751206400
+basalt load: weights 23612997854 55032540672
+basalt load: share ram 10044536542 40751206400
+basalt load: weights 23626479550 55032540672
+basalt load: share ram 10058018238 40751206400
+basalt load: weights 23666924639 55032540672
+basalt load: share ram 10098463327 40751206400
+basalt load: weights 23693888032 55032540672
+basalt load: share ram 10125426720 40751206400
+basalt load: weights 23720851424 55032540672
+basalt load: share ram 10152390112 40751206400
+basalt load: weights 23747814817 55032540672
+basalt load: share ram 10179353505 40751206400
+basalt load: weights 23774778209 55032540672
+basalt load: share ram 10206316897 40751206400
+basalt load: weights 23882631780 55032540672
+basalt load: share ram 10314170468 40751206400
+basalt load: weights 23923076868 55032540672
+basalt load: share ram 10354615556 40751206400
+basalt load: weights 23936558564 55032540672
+basalt load: share ram 10368097252 40751206400
+basalt load: weights 23977003654 55032540672
+basalt load: share ram 10408542342 40751206400
+basalt load: weights 24003967047 55032540672
+basalt load: share ram 10435505735 40751206400
+basalt load: weights 24057893832 55032540672
+basalt load: share ram 10489432520 40751206400
+basalt load: weights 24111820617 55032540672
+basalt load: share ram 10543359305 40751206400
+basalt load: weights 24138784010 55032540672
+basalt load: share ram 10570322698 40751206400
+basalt load: weights 24165747402 55032540672
+basalt load: share ram 10597286090 40751206400
+basalt load: weights 24192710795 55032540672
+basalt load: share ram 10624249483 40751206400
+basalt load: weights 24219674188 55032540672
+basalt load: share ram 10651212876 40751206400
+basalt load: weights 24246637580 55032540672
+basalt load: share ram 10678176268 40751206400
+basalt load: weights 24273600973 55032540672
+basalt load: share ram 10705139661 40751206400
+basalt load: weights 24300564365 55032540672
+basalt load: share ram 10732103053 40751206400
+basalt load: weights 24327527758 55032540672
+basalt load: share ram 10759066446 40751206400
+basalt load: weights 24435381328 55032540672
+basalt load: share ram 10866920016 40751206400
+basalt load: weights 24475826417 55032540672
+basalt load: share ram 10907365105 40751206400
+basalt load: weights 24502789810 55032540672
+basalt load: share ram 10934328498 40751206400
+basalt load: weights 24529753203 55032540672
+basalt load: share ram 10961291891 40751206400
+basalt load: weights 24556716595 55032540672
+basalt load: share ram 10988255283 40751206400
+basalt load: weights 24583679988 55032540672
+basalt load: share ram 11015218676 40751206400
+basalt load: weights 24610643381 55032540672
+basalt load: share ram 11042182069 40751206400
+basalt load: weights 24637606773 55032540672
+basalt load: share ram 11069145461 40751206400
+basalt load: weights 24664570166 55032540672
+basalt load: share ram 11096108854 40751206400
+basalt load: weights 24691533558 55032540672
+basalt load: share ram 11123072246 40751206400
+basalt load: weights 24718496951 55032540672
+basalt load: share ram 11150035639 40751206400
+basalt load: weights 24745460344 55032540672
+basalt load: share ram 11176999032 40751206400
+basalt load: weights 24772423736 55032540672
+basalt load: share ram 11203962424 40751206400
+basalt load: weights 24799387129 55032540672
+basalt load: share ram 11230925817 40751206400
+basalt load: weights 24812868825 55032540672
+basalt load: share ram 11244407513 40751206400
+basalt load: weights 24839832218 55032540672
+basalt load: share ram 11271370906 40751206400
+basalt load: weights 24853313914 55032540672
+basalt load: share ram 11284852602 40751206400
+basalt load: weights 24880277307 55032540672
+basalt load: share ram 11311815995 40751206400
+basalt load: weights 24907240699 55032540672
+basalt load: share ram 11338779387 40751206400
+basalt load: weights 24934204092 55032540672
+basalt load: share ram 11365742780 40751206400
+basalt load: weights 24961167485 55032540672
+basalt load: share ram 11392706173 40751206400
+basalt load: weights 24988130877 55032540672
+basalt load: share ram 11419669565 40751206400
+basalt load: weights 25015094270 55032540672
+basalt load: share ram 11446632958 40751206400
+basalt load: weights 25028575966 55032540672
+basalt load: share ram 11460114654 40751206400
+basalt load: weights 25055539359 55032540672
+basalt load: share ram 11487078047 40751206400
+basalt load: weights 25082502751 55032540672
+basalt load: share ram 11514041439 40751206400
+basalt load: weights 25190356321 55032540672
+basalt load: share ram 11621895009 40751206400
+basalt load: weights 25217319714 55032540672
+basalt load: share ram 11648858402 40751206400
+basalt load: weights 25230801410 55032540672
+basalt load: share ram 11662340098 40751206400
+basalt load: weights 25271246499 55032540672
+basalt load: share ram 11702785187 40751206400
+basalt load: weights 25298209892 55032540672
+basalt load: share ram 11729748580 40751206400
+basalt load: weights 25325173285 55032540672
+basalt load: share ram 11756711973 40751206400
+basalt load: weights 25352136677 55032540672
+basalt load: share ram 11783675365 40751206400
+basalt load: weights 25379100070 55032540672
+basalt load: share ram 11810638758 40751206400
+basalt load: weights 25406063463 55032540672
+basalt load: share ram 11837602151 40751206400
+basalt load: weights 25433026855 55032540672
+basalt load: share ram 11864565543 40751206400
+basalt load: weights 25459990248 55032540672
+basalt load: share ram 11891528936 40751206400
+basalt load: weights 25581325514 55032540672
+basalt load: share ram 12012864202 40751206400
+basalt load: weights 25608288907 55032540672
+basalt load: share ram 12039827595 40751206400
+basalt load: weights 25648733997 55032540672
+basalt load: share ram 12080272685 40751206400
+basalt load: weights 25689179086 55032540672
+basalt load: share ram 12120717774 40751206400
+basalt load: weights 25716142479 55032540672
+basalt load: share ram 12147681167 40751206400
+basalt load: weights 25743105871 55032540672
+basalt load: share ram 12174644559 40751206400
+basalt load: weights 25770069263 55032540672
+basalt load: share ram 12201607951 40751206400
+basalt load: weights 25797032656 55032540672
+basalt load: share ram 12228571344 40751206400
+basalt load: weights 25837477744 55032540672
+basalt load: share ram 12269016432 40751206400
+basalt load: weights 25891404530 55032540672
+basalt load: share ram 12322943218 40751206400
+basalt load: weights 25945331315 55032540672
+basalt load: share ram 12376870003 40751206400
+basalt load: weights 25999258100 55032540672
+basalt load: share ram 12430796788 40751206400
+basalt load: weights 26053184885 55032540672
+basalt load: share ram 12484723573 40751206400
+basalt load: weights 26093629974 55032540672
+basalt load: share ram 12525168662 40751206400
+basalt load: weights 26120593367 55032540672
+basalt load: share ram 12552132055 40751206400
+basalt load: weights 26147556760 55032540672
+basalt load: share ram 12579095448 40751206400
+basalt load: weights 26174520152 55032540672
+basalt load: share ram 12606058840 40751206400
+basalt load: weights 26188001849 55032540672
+basalt load: share ram 12619540537 40751206400
+basalt load: weights 26214965241 55032540672
+basalt load: share ram 12646503929 40751206400
+basalt load: weights 26268892027 55032540672
+basalt load: share ram 12700430715 40751206400
+basalt load: weights 26322818812 55032540672
+basalt load: share ram 12754357500 40751206400
+basalt load: weights 26363263901 55032540672
+basalt load: share ram 12794802589 40751206400
+basalt load: weights 26417190686 55032540672
+basalt load: share ram 12848729374 40751206400
+basalt load: weights 26444154078 55032540672
+basalt load: share ram 12875692766 40751206400
+basalt load: weights 26471117471 55032540672
+basalt load: share ram 12902656159 40751206400
+basalt load: weights 26498080864 55032540672
+basalt load: share ram 12929619552 40751206400
+basalt load: weights 26605934434 55032540672
+basalt load: share ram 13037473122 40751206400
+basalt load: weights 26632897827 55032540672
+basalt load: share ram 13064436515 40751206400
+basalt load: weights 26659861219 55032540672
+basalt load: share ram 13091399907 40751206400
+basalt load: weights 26686824612 55032540672
+basalt load: share ram 13118363300 40751206400
+basalt load: weights 26713788005 55032540672
+basalt load: share ram 13145326693 40751206400
+basalt load: weights 26740751397 55032540672
+basalt load: share ram 13172290085 40751206400
+basalt load: weights 26767714790 55032540672
+basalt load: share ram 13199253478 40751206400
+basalt load: weights 26794678182 55032540672
+basalt load: share ram 13226216870 40751206400
+basalt load: weights 26821641575 55032540672
+basalt load: share ram 13253180263 40751206400
+basalt load: weights 26848604968 55032540672
+basalt load: share ram 13280143656 40751206400
+basalt load: weights 26875568360 55032540672
+basalt load: share ram 13307107048 40751206400
+basalt load: weights 26902531753 55032540672
+basalt load: share ram 13334070441 40751206400
+basalt load: weights 26916013449 55032540672
+basalt load: share ram 13347552137 40751206400
+basalt load: weights 26942976842 55032540672
+basalt load: share ram 13374515530 40751206400
+basalt load: weights 26956458538 55032540672
+basalt load: share ram 13387997226 40751206400
+basalt load: weights 27010385324 55032540672
+basalt load: share ram 13441924012 40751206400
+basalt load: weights 27050830412 55032540672
+basalt load: share ram 13482369100 40751206400
+basalt load: weights 27077793805 55032540672
+basalt load: share ram 13509332493 40751206400
+basalt load: weights 27104757198 55032540672
+basalt load: share ram 13536295886 40751206400
+basalt load: weights 27131720590 55032540672
+basalt load: share ram 13563259278 40751206400
+basalt load: weights 27239574160 55032540672
+basalt load: share ram 13671112848 40751206400
+basalt load: weights 27266537553 55032540672
+basalt load: share ram 13698076241 40751206400
+basalt load: weights 27293500945 55032540672
+basalt load: share ram 13725039633 40751206400
+basalt load: weights 27320464338 55032540672
+basalt load: share ram 13752003026 40751206400
+basalt load: weights 27347427731 55032540672
+basalt load: share ram 13778966419 40751206400
+basalt load: weights 27374391124 55032540672
+basalt load: share ram 13805929812 40751206400
+basalt load: weights 27401354516 55032540672
+basalt load: share ram 13832893204 40751206400
+basalt load: weights 27441799605 55032540672
+basalt load: share ram 13873338293 40751206400
+basalt load: weights 27495726390 55032540672
+basalt load: share ram 13927265078 40751206400
+basalt load: weights 27549653175 55032540672
+basalt load: share ram 13981191863 40751206400
+basalt load: weights 27603579961 55032540672
+basalt load: share ram 14035118649 40751206400
+basalt load: weights 27630543354 55032540672
+basalt load: share ram 14062082042 40751206400
+basalt load: weights 27644025050 55032540672
+basalt load: share ram 14075563738 40751206400
+basalt load: weights 27684470139 55032540672
+basalt load: share ram 14116008827 40751206400
+basalt load: weights 27792323709 55032540672
+basalt load: share ram 14223862397 40751206400
+basalt load: weights 27832768798 55032540672
+basalt load: share ram 14264307486 40751206400
+basalt load: weights 27859732190 55032540672
+basalt load: share ram 14291270878 40751206400
+basalt load: weights 27886695583 55032540672
+basalt load: share ram 14318234271 40751206400
+basalt load: weights 27900177280 55032540672
+basalt load: share ram 14331715968 40751206400
+basalt load: weights 27927140672 55032540672
+basalt load: share ram 14358679360 40751206400
+basalt load: weights 27954104065 55032540672
+basalt load: share ram 14385642753 40751206400
+basalt load: weights 27967585762 55032540672
+basalt load: share ram 14399124450 40751206400
+basalt load: weights 28008030850 55032540672
+basalt load: share ram 14439569538 40751206400
+basalt load: weights 28034994243 55032540672
+basalt load: share ram 14466532931 40751206400
+basalt load: weights 28088921028 55032540672
+basalt load: share ram 14520459716 40751206400
+basalt load: weights 28129366117 55032540672
+basalt load: share ram 14560904805 40751206400
+basalt load: weights 28169811205 55032540672
+basalt load: share ram 14601349893 40751206400
+basalt load: weights 28291146472 55032540672
+basalt load: share ram 14722685160 40751206400
+basalt load: weights 28331591561 55032540672
+basalt load: share ram 14763130249 40751206400
+basalt load: weights 28358554954 55032540672
+basalt load: share ram 14790093642 40751206400
+basalt load: weights 28385518347 55032540672
+basalt load: share ram 14817057035 40751206400
+basalt load: weights 28412481740 55032540672
+basalt load: share ram 14844020428 40751206400
+basalt load: weights 28439445132 55032540672
+basalt load: share ram 14870983820 40751206400
+basalt load: weights 28466408525 55032540672
+basalt load: share ram 14897947213 40751206400
+basalt load: weights 28493371917 55032540672
+basalt load: share ram 14924910605 40751206400
+basalt load: weights 28520335310 55032540672
+basalt load: share ram 14951873998 40751206400
+basalt load: weights 28547298703 55032540672
+basalt load: share ram 14978837391 40751206400
+basalt load: weights 28574262095 55032540672
+basalt load: share ram 15005800783 40751206400
+basalt load: weights 28614707185 55032540672
+basalt load: share ram 15046245873 40751206400
+basalt load: weights 28668633969 55032540672
+basalt load: share ram 15100172657 40751206400
+basalt load: weights 28776487540 55032540672
+basalt load: share ram 15208026228 40751206400
+basalt load: weights 28816932629 55032540672
+basalt load: share ram 15248471317 40751206400
+basalt load: weights 28857377718 55032540672
+basalt load: share ram 15288916406 40751206400
+basalt load: weights 28897822807 55032540672
+basalt load: share ram 15329361495 40751206400
+basalt load: weights 28938267896 55032540672
+basalt load: share ram 15369806584 40751206400
+basalt load: weights 28978712984 55032540672
+basalt load: share ram 15410251672 40751206400
+basalt load: weights 29005676377 55032540672
+basalt load: share ram 15437215065 40751206400
+basalt load: weights 29046121465 55032540672
+basalt load: share ram 15477660153 40751206400
+basalt load: weights 29086566555 55032540672
+basalt load: share ram 15518105243 40751206400
+basalt load: weights 29153975036 55032540672
+basalt load: share ram 15585513724 40751206400
+basalt load: weights 29180938429 55032540672
+basalt load: share ram 15612477117 40751206400
+basalt load: weights 29207901822 55032540672
+basalt load: share ram 15639440510 40751206400
+basalt load: weights 29234865214 55032540672
+basalt load: share ram 15666403902 40751206400
+basalt load: weights 29275310303 55032540672
+basalt load: share ram 15706848991 40751206400
+basalt load: weights 29329237088 55032540672
+basalt load: share ram 15760775776 40751206400
+basalt load: weights 29369682178 55032540672
+basalt load: share ram 15801220866 40751206400
+basalt load: weights 29410127266 55032540672
+basalt load: share ram 15841665954 40751206400
+basalt load: weights 29450572355 55032540672
+basalt load: share ram 15882111043 40751206400
+basalt load: weights 29491017444 55032540672
+basalt load: share ram 15922556132 40751206400
+basalt load: weights 29517980837 55032540672
+basalt load: share ram 15949519525 40751206400
+basalt load: weights 29544944229 55032540672
+basalt load: share ram 15976482917 40751206400
+basalt load: weights 29571907622 55032540672
+basalt load: share ram 16003446310 40751206400
+basalt load: weights 29598871015 55032540672
+basalt load: share ram 16030409703 40751206400
+basalt load: weights 29625834407 55032540672
+basalt load: share ram 16057373095 40751206400
+basalt load: weights 29652797800 55032540672
+basalt load: share ram 16084336488 40751206400
+basalt load: weights 29679761193 55032540672
+basalt load: share ram 16111299881 40751206400
+basalt load: weights 29706724585 55032540672
+basalt load: share ram 16138263273 40751206400
+basalt load: weights 29733687978 55032540672
+basalt load: share ram 16165226666 40751206400
+basalt load: weights 29760651370 55032540672
+basalt load: share ram 16192190058 40751206400
+basalt load: weights 29868504941 55032540672
+basalt load: share ram 16300043629 40751206400
+basalt load: weights 29895468333 55032540672
+basalt load: share ram 16327007021 40751206400
+basalt load: weights 29922431726 55032540672
+basalt load: share ram 16353970414 40751206400
+basalt load: weights 29949395119 55032540672
+basalt load: share ram 16380933807 40751206400
+basalt load: weights 29976358511 55032540672
+basalt load: share ram 16407897199 40751206400
+basalt load: weights 30003321904 55032540672
+basalt load: share ram 16434860592 40751206400
+basalt load: weights 30030285297 55032540672
+basalt load: share ram 16461823985 40751206400
+basalt load: weights 30043766993 55032540672
+basalt load: share ram 16475305681 40751206400
+basalt load: weights 30070730385 55032540672
+basalt load: share ram 16502269073 40751206400
+basalt load: weights 30097693778 55032540672
+basalt load: share ram 16529232466 40751206400
+basalt load: weights 30124657171 55032540672
+basalt load: share ram 16556195859 40751206400
+basalt load: weights 30151620563 55032540672
+basalt load: share ram 16583159251 40751206400
+basalt load: weights 30178583956 55032540672
+basalt load: share ram 16610122644 40751206400
+basalt load: weights 30205547349 55032540672
+basalt load: share ram 16637086037 40751206400
+basalt load: weights 30232510741 55032540672
+basalt load: share ram 16664049429 40751206400
+basalt load: weights 30272955830 55032540672
+basalt load: share ram 16704494518 40751206400
+basalt load: weights 30326882616 55032540672
+basalt load: share ram 16758421304 40751206400
+basalt load: weights 30367327704 55032540672
+basalt load: share ram 16798866392 40751206400
+basalt load: weights 30421254490 55032540672
+basalt load: share ram 16852793178 40751206400
+basalt load: weights 30461699578 55032540672
+basalt load: share ram 16893238266 40751206400
+basalt load: weights 30488662971 55032540672
+basalt load: share ram 16920201659 40751206400
+basalt load: weights 30515626364 55032540672
+basalt load: share ram 16947165052 40751206400
+basalt load: weights 30542589756 55032540672
+basalt load: share ram 16974128444 40751206400
+basalt load: weights 30569553149 55032540672
+basalt load: share ram 17001091837 40751206400
+basalt load: weights 30596516542 55032540672
+basalt load: share ram 17028055230 40751206400
+basalt load: weights 30623479934 55032540672
+basalt load: share ram 17055018622 40751206400
+basalt load: weights 30650443327 55032540672
+basalt load: share ram 17081982015 40751206400
+basalt load: weights 30677406719 55032540672
+basalt load: share ram 17108945407 40751206400
+basalt load: weights 30704370112 55032540672
+basalt load: share ram 17135908800 40751206400
+basalt load: weights 30731333505 55032540672
+basalt load: share ram 17162872193 40751206400
+basalt load: weights 30758296897 55032540672
+basalt load: share ram 17189835585 40751206400
+basalt load: weights 30785260290 55032540672
+basalt load: share ram 17216798978 40751206400
+basalt load: weights 30812223682 55032540672
+basalt load: share ram 17243762370 40751206400
+basalt load: weights 30839187075 55032540672
+basalt load: share ram 17270725763 40751206400
+basalt load: weights 30866150468 55032540672
+basalt load: share ram 17297689156 40751206400
+basalt load: weights 30893113860 55032540672
+basalt load: share ram 17324652548 40751206400
+basalt load: weights 30920077253 55032540672
+basalt load: share ram 17351615941 40751206400
+basalt load: weights 30947040646 55032540672
+basalt load: share ram 17378579334 40751206400
+basalt load: weights 30974004038 55032540672
+basalt load: share ram 17405542726 40751206400
+basalt load: weights 31000967431 55032540672
+basalt load: share ram 17432506119 40751206400
+basalt load: weights 31027930823 55032540672
+basalt load: share ram 17459469511 40751206400
+basalt load: weights 31054894216 55032540672
+basalt load: share ram 17486432904 40751206400
+basalt load: weights 31081857609 55032540672
+basalt load: share ram 17513396297 40751206400
+basalt load: weights 31095339305 55032540672
+basalt load: share ram 17526877993 40751206400
+basalt load: weights 31203192876 55032540672
+basalt load: share ram 17634731564 40751206400
+basalt load: weights 31243637964 55032540672
+basalt load: share ram 17675176652 40751206400
+basalt load: weights 31270601357 55032540672
+basalt load: share ram 17702140045 40751206400
+basalt load: weights 31297564750 55032540672
+basalt load: share ram 17729103438 40751206400
+basalt load: weights 31324528142 55032540672
+basalt load: share ram 17756066830 40751206400
+basalt load: weights 31351491535 55032540672
+basalt load: share ram 17783030223 40751206400
+basalt load: weights 31378454927 55032540672
+basalt load: share ram 17809993615 40751206400
+basalt load: weights 31405418320 55032540672
+basalt load: share ram 17836957008 40751206400
+basalt load: weights 31432381713 55032540672
+basalt load: share ram 17863920401 40751206400
+basalt load: weights 31459345105 55032540672
+basalt load: share ram 17890883793 40751206400
+basalt load: weights 31486308498 55032540672
+basalt load: share ram 17917847186 40751206400
+basalt load: weights 31594162068 55032540672
+basalt load: share ram 18025700756 40751206400
+basalt load: weights 31621125461 55032540672
+basalt load: share ram 18052664149 40751206400
+basalt load: weights 31648088854 55032540672
+basalt load: share ram 18079627542 40751206400
+basalt load: weights 31675052246 55032540672
+basalt load: share ram 18106590934 40751206400
+basalt load: weights 31702015639 55032540672
+basalt load: share ram 18133554327 40751206400
+basalt load: weights 31728979031 55032540672
+basalt load: share ram 18160517719 40751206400
+basalt load: weights 31755942424 55032540672
+basalt load: share ram 18187481112 40751206400
+basalt load: weights 31782905817 55032540672
+basalt load: share ram 18214444505 40751206400
+basalt load: weights 31809869209 55032540672
+basalt load: share ram 18241407897 40751206400
+basalt load: weights 31836832602 55032540672
+basalt load: share ram 18268371290 40751206400
+basalt load: weights 31863795995 55032540672
+basalt load: share ram 18295334683 40751206400
+basalt load: weights 31958167869 55032540672
+basalt load: share ram 18389706557 40751206400
+basalt load: weights 31971649565 55032540672
+basalt load: share ram 18403188253 40751206400
+basalt load: weights 32025576351 55032540672
+basalt load: share ram 18457115039 40751206400
+basalt load: weights 32066021439 55032540672
+basalt load: share ram 18497560127 40751206400
+basalt load: weights 32092984832 55032540672
+basalt load: share ram 18524523520 40751206400
+basalt load: weights 32119948224 55032540672
+basalt load: share ram 18551486912 40751206400
+basalt load: weights 32146911617 55032540672
+basalt load: share ram 18578450305 40751206400
+basalt load: weights 32173875010 55032540672
+basalt load: share ram 18605413698 40751206400
+basalt load: weights 32200838402 55032540672
+basalt load: share ram 18632377090 40751206400
+basalt load: weights 32227801795 55032540672
+basalt load: share ram 18659340483 40751206400
+basalt load: weights 32254765187 55032540672
+basalt load: share ram 18686303875 40751206400
+basalt load: weights 32281728580 55032540672
+basalt load: share ram 18713267268 40751206400
+basalt load: weights 32308691973 55032540672
+basalt load: share ram 18740230661 40751206400
+basalt load: weights 32335655365 55032540672
+basalt load: share ram 18767194053 40751206400
+basalt load: weights 32362618758 55032540672
+basalt load: share ram 18794157446 40751206400
+basalt load: weights 32389582151 55032540672
+basalt load: share ram 18821120839 40751206400
+basalt load: weights 32416545543 55032540672
+basalt load: share ram 18848084231 40751206400
+basalt load: weights 32524399113 55032540672
+basalt load: share ram 18955937801 40751206400
+basalt load: weights 32564844203 55032540672
+basalt load: share ram 18996382891 40751206400
+basalt load: weights 32605289291 55032540672
+basalt load: share ram 19036827979 40751206400
+basalt load: weights 32632252684 55032540672
+basalt load: share ram 19063791372 40751206400
+basalt load: weights 32659216077 55032540672
+basalt load: share ram 19090754765 40751206400
+basalt load: weights 32686179469 55032540672
+basalt load: share ram 19117718157 40751206400
+basalt load: weights 32713142862 55032540672
+basalt load: share ram 19144681550 40751206400
+basalt load: weights 32740106255 55032540672
+basalt load: share ram 19171644943 40751206400
+basalt load: weights 32767069647 55032540672
+basalt load: share ram 19198608335 40751206400
+basalt load: weights 32794033040 55032540672
+basalt load: share ram 19225571728 40751206400
+basalt load: weights 32820996432 55032540672
+basalt load: share ram 19252535120 40751206400
+basalt load: weights 32847959825 55032540672
+basalt load: share ram 19279498513 40751206400
+basalt load: weights 32874923218 55032540672
+basalt load: share ram 19306461906 40751206400
+basalt load: weights 32901886610 55032540672
+basalt load: share ram 19333425298 40751206400
+basalt load: weights 33009740180 55032540672
+basalt load: share ram 19441278868 40751206400
+basalt load: weights 33036703572 55032540672
+basalt load: share ram 19468242260 40751206400
+basalt load: weights 33063666965 55032540672
+basalt load: share ram 19495205653 40751206400
+basalt load: weights 33090630358 55032540672
+basalt load: share ram 19522169046 40751206400
+basalt load: weights 33131075447 55032540672
+basalt load: share ram 19562614135 40751206400
+basalt load: weights 33185002233 55032540672
+basalt load: share ram 19616540921 40751206400
+basalt load: weights 33238929018 55032540672
+basalt load: share ram 19670467706 40751206400
+basalt load: weights 33292855804 55032540672
+basalt load: share ram 19724394492 40751206400
+basalt load: weights 33319819196 55032540672
+basalt load: share ram 19751357884 40751206400
+basalt load: weights 33346782588 55032540672
+basalt load: share ram 19778321276 40751206400
+basalt load: weights 33373745981 55032540672
+basalt load: share ram 19805284669 40751206400
+basalt load: weights 33481599551 55032540672
+basalt load: share ram 19913138239 40751206400
+basalt load: weights 33522044641 55032540672
+basalt load: share ram 19953583329 40751206400
+basalt load: weights 33549008033 55032540672
+basalt load: share ram 19980546721 40751206400
+basalt load: weights 33562489729 55032540672
+basalt load: share ram 19994028417 40751206400
+basalt load: weights 33589453122 55032540672
+basalt load: share ram 20020991810 40751206400
+basalt load: weights 33616416515 55032540672
+basalt load: share ram 20047955203 40751206400
+basalt load: weights 33643379907 55032540672
+basalt load: share ram 20074918595 40751206400
+basalt load: weights 33670343300 55032540672
+basalt load: share ram 20101881988 40751206400
+basalt load: weights 33710788388 55032540672
+basalt load: share ram 20142327076 40751206400
+basalt load: weights 33764715174 55032540672
+basalt load: share ram 20196253862 40751206400
+basalt load: weights 33818641960 55032540672
+basalt load: share ram 20250180648 40751206400
+basalt load: weights 33872568744 55032540672
+basalt load: share ram 20304107432 40751206400
+basalt load: weights 33899532137 55032540672
+basalt load: share ram 20331070825 40751206400
+basalt load: weights 33993904011 55032540672
+basalt load: share ram 20425442699 40751206400
+basalt load: weights 34047830796 55032540672
+basalt load: share ram 20479369484 40751206400
+basalt load: weights 34074794190 55032540672
+basalt load: share ram 20506332878 40751206400
+basalt load: weights 34142202671 55032540672
+basalt load: share ram 20573741359 40751206400
+basalt load: weights 34182647760 55032540672
+basalt load: share ram 20614186448 40751206400
+basalt load: weights 34209611152 55032540672
+basalt load: share ram 20641149840 40751206400
+basalt load: weights 34263537938 55032540672
+basalt load: share ram 20695076626 40751206400
+basalt load: weights 34303983026 55032540672
+basalt load: share ram 20735521714 40751206400
+basalt load: weights 34344428115 55032540672
+basalt load: share ram 20775966803 40751206400
+basalt load: weights 34398354901 55032540672
+basalt load: share ram 20829893589 40751206400
+basalt load: weights 34425318293 55032540672
+basalt load: share ram 20856856981 40751206400
+basalt load: weights 34465763383 55032540672
+basalt load: share ram 20897302071 40751206400
+basalt load: weights 34519690167 55032540672
+basalt load: share ram 20951228855 40751206400
+basalt load: weights 34627543737 55032540672
+basalt load: share ram 21059082425 40751206400
+basalt load: weights 34641025433 55032540672
+basalt load: share ram 21072564121 40751206400
+basalt load: weights 34654507129 55032540672
+basalt load: share ram 21086045817 40751206400
+basalt load: weights 34681470522 55032540672
+basalt load: share ram 21113009210 40751206400
+basalt load: weights 34708433915 55032540672
+basalt load: share ram 21139972603 40751206400
+basalt load: weights 34775842397 55032540672
+basalt load: share ram 21207381085 40751206400
+basalt load: weights 34843250879 55032540672
+basalt load: share ram 21274789567 40751206400
+basalt load: weights 34870214271 55032540672
+basalt load: share ram 21301752959 40751206400
+basalt load: weights 34910659361 55032540672
+basalt load: share ram 21342198049 40751206400
+basalt load: weights 34964586146 55032540672
+basalt load: share ram 21396124834 40751206400
+basalt load: weights 35018512931 55032540672
+basalt load: share ram 21450051619 40751206400
+basalt load: weights 35058958020 55032540672
+basalt load: share ram 21490496708 40751206400
+basalt load: weights 35166811590 55032540672
+basalt load: share ram 21598350278 40751206400
+basalt load: weights 35193774983 55032540672
+basalt load: share ram 21625313671 40751206400
+basalt load: weights 35207256679 55032540672
+basalt load: share ram 21638795367 40751206400
+basalt load: weights 35234220072 55032540672
+basalt load: share ram 21665758760 40751206400
+basalt load: weights 35274665161 55032540672
+basalt load: share ram 21706203849 40751206400
+basalt load: weights 35301628553 55032540672
+basalt load: share ram 21733167241 40751206400
+basalt load: weights 35315110250 55032540672
+basalt load: share ram 21746648938 40751206400
+basalt load: weights 35342073642 55032540672
+basalt load: share ram 21773612330 40751206400
+basalt load: weights 35369037035 55032540672
+basalt load: share ram 21800575723 40751206400
+basalt load: weights 35396000427 55032540672
+basalt load: share ram 21827539115 40751206400
+basalt load: weights 35422963820 55032540672
+basalt load: share ram 21854502508 40751206400
+basalt load: weights 35449927213 55032540672
+basalt load: share ram 21881465901 40751206400
+basalt load: weights 35557780783 55032540672
+basalt load: share ram 21989319471 40751206400
+basalt load: weights 35584744176 55032540672
+basalt load: share ram 22016282864 40751206400
+basalt load: weights 35611707568 55032540672
+basalt load: share ram 22043246256 40751206400
+basalt load: weights 35638670961 55032540672
+basalt load: share ram 22070209649 40751206400
+basalt load: weights 35665634354 55032540672
+basalt load: share ram 22097173042 40751206400
+basalt load: weights 35692597746 55032540672
+basalt load: share ram 22124136434 40751206400
+basalt load: weights 35719561139 55032540672
+basalt load: share ram 22151099827 40751206400
+basalt load: weights 35746524531 55032540672
+basalt load: share ram 22178063219 40751206400
+basalt load: weights 35773487924 55032540672
+basalt load: share ram 22205026612 40751206400
+basalt load: weights 35800451317 55032540672
+basalt load: share ram 22231990005 40751206400
+basalt load: weights 35827414709 55032540672
+basalt load: share ram 22258953397 40751206400
+basalt load: weights 35854378102 55032540672
+basalt load: share ram 22285916790 40751206400
+basalt load: weights 35881341494 55032540672
+basalt load: share ram 22312880182 40751206400
+basalt load: weights 35908304887 55032540672
+basalt load: share ram 22339843575 40751206400
+basalt load: weights 36029640154 55032540672
+basalt load: share ram 22461178842 40751206400
+basalt load: weights 36056603546 55032540672
+basalt load: share ram 22488142234 40751206400
+basalt load: weights 36083566939 55032540672
+basalt load: share ram 22515105627 40751206400
+basalt load: weights 36110530332 55032540672
+basalt load: share ram 22542069020 40751206400
+basalt load: weights 36137493724 55032540672
+basalt load: share ram 22569032412 40751206400
+basalt load: weights 36164457117 55032540672
+basalt load: share ram 22595995805 40751206400
+basalt load: weights 36191420510 55032540672
+basalt load: share ram 22622959198 40751206400
+basalt load: weights 36218383902 55032540672
+basalt load: share ram 22649922590 40751206400
+basalt load: weights 36245347295 55032540672
+basalt load: share ram 22676885983 40751206400
+basalt load: weights 36272310687 55032540672
+basalt load: share ram 22703849375 40751206400
+basalt load: weights 36299274080 55032540672
+basalt load: share ram 22730812768 40751206400
+basalt load: weights 36326237473 55032540672
+basalt load: share ram 22757776161 40751206400
+basalt load: weights 36353200865 55032540672
+basalt load: share ram 22784739553 40751206400
+basalt load: weights 36366682562 55032540672
+basalt load: share ram 22798221250 40751206400
+basalt load: weights 36393645954 55032540672
+basalt load: share ram 22825184642 40751206400
+basalt load: weights 36420609347 55032540672
+basalt load: share ram 22852148035 40751206400
+basalt load: weights 36447572739 55032540672
+basalt load: share ram 22879111427 40751206400
+basalt load: weights 36474536132 55032540672
+basalt load: share ram 22906074820 40751206400
+basalt load: weights 36514981221 55032540672
+basalt load: share ram 22946519909 40751206400
+basalt load: weights 36541944614 55032540672
+basalt load: share ram 22973483302 40751206400
+basalt load: weights 36568908006 55032540672
+basalt load: share ram 23000446694 40751206400
+basalt load: weights 36595871399 55032540672
+basalt load: share ram 23027410087 40751206400
+basalt load: weights 36622834791 55032540672
+basalt load: share ram 23054373479 40751206400
+basalt load: weights 36649798184 55032540672
+basalt load: share ram 23081336872 40751206400
+basalt load: weights 36676761577 55032540672
+basalt load: share ram 23108300265 40751206400
+basalt load: weights 36798096843 55032540672
+basalt load: share ram 23229635531 40751206400
+basalt load: weights 36838541932 55032540672
+basalt load: share ram 23270080620 40751206400
+basalt load: weights 36865505325 55032540672
+basalt load: share ram 23297044013 40751206400
+basalt load: weights 36892468718 55032540672
+basalt load: share ram 23324007406 40751206400
+basalt load: weights 36919432110 55032540672
+basalt load: share ram 23350970798 40751206400
+basalt load: weights 36946395503 55032540672
+basalt load: share ram 23377934191 40751206400
+basalt load: weights 36973358895 55032540672
+basalt load: share ram 23404897583 40751206400
+basalt load: weights 37000322288 55032540672
+basalt load: share ram 23431860976 40751206400
+basalt load: weights 37027285681 55032540672
+basalt load: share ram 23458824369 40751206400
+basalt load: weights 37054249073 55032540672
+basalt load: share ram 23485787761 40751206400
+basalt load: weights 37081212466 55032540672
+basalt load: share ram 23512751154 40751206400
+basalt load: weights 37189066036 55032540672
+basalt load: share ram 23620604724 40751206400
+basalt load: weights 37202547733 55032540672
+basalt load: share ram 23634086421 40751206400
+basalt load: weights 37229511125 55032540672
+basalt load: share ram 23661049813 40751206400
+basalt load: weights 37256474518 55032540672
+basalt load: share ram 23688013206 40751206400
+basalt load: weights 37283437911 55032540672
+basalt load: share ram 23714976599 40751206400
+basalt load: weights 37310401303 55032540672
+basalt load: share ram 23741939991 40751206400
+basalt load: weights 37337364696 55032540672
+basalt load: share ram 23768903384 40751206400
+basalt load: weights 37364328088 55032540672
+basalt load: share ram 23795866776 40751206400
+basalt load: weights 37391291481 55032540672
+basalt load: share ram 23822830169 40751206400
+basalt load: weights 37418254874 55032540672
+basalt load: share ram 23849793562 40751206400
+basalt load: weights 37445218266 55032540672
+basalt load: share ram 23876756954 40751206400
+basalt load: weights 37553071837 55032540672
+basalt load: share ram 23984610525 40751206400
+basalt load: weights 37566553534 55032540672
+basalt load: share ram 23998092222 40751206400
+basalt load: weights 37593516926 55032540672
+basalt load: share ram 24025055614 40751206400
+basalt load: weights 37633962015 55032540672
+basalt load: share ram 24065500703 40751206400
+basalt load: weights 37660925408 55032540672
+basalt load: share ram 24092464096 40751206400
+basalt load: weights 37687888800 55032540672
+basalt load: share ram 24119427488 40751206400
+basalt load: weights 37714852192 55032540672
+basalt load: share ram 24146390880 40751206400
+basalt load: weights 37741815585 55032540672
+basalt load: share ram 24173354273 40751206400
+basalt load: weights 37768778978 55032540672
+basalt load: share ram 24200317666 40751206400
+basalt load: weights 37795742370 55032540672
+basalt load: share ram 24227281058 40751206400
+basalt load: weights 37822705763 55032540672
+basalt load: share ram 24254244451 40751206400
+basalt load: weights 37849669156 55032540672
+basalt load: share ram 24281207844 40751206400
+basalt load: weights 37876632548 55032540672
+basalt load: share ram 24308171236 40751206400
+basalt load: weights 37984486118 55032540672
+basalt load: share ram 24416024806 40751206400
+basalt load: weights 38024931208 55032540672
+basalt load: share ram 24456469896 40751206400
+basalt load: weights 38065376296 55032540672
+basalt load: share ram 24496914984 40751206400
+basalt load: weights 38092339689 55032540672
+basalt load: share ram 24523878377 40751206400
+basalt load: weights 38119303082 55032540672
+basalt load: share ram 24550841770 40751206400
+basalt load: weights 38146266474 55032540672
+basalt load: share ram 24577805162 40751206400
+basalt load: weights 38173229867 55032540672
+basalt load: share ram 24604768555 40751206400
+basalt load: weights 38200193260 55032540672
+basalt load: share ram 24631731948 40751206400
+basalt load: weights 38227156652 55032540672
+basalt load: share ram 24658695340 40751206400
+basalt load: weights 38254120045 55032540672
+basalt load: share ram 24685658733 40751206400
+basalt load: weights 38267601741 55032540672
+basalt load: share ram 24699140429 40751206400
+basalt load: weights 38294565134 55032540672
+basalt load: share ram 24726103822 40751206400
+basalt load: weights 38321528526 55032540672
+basalt load: share ram 24753067214 40751206400
+basalt load: weights 38348491919 55032540672
+basalt load: share ram 24780030607 40751206400
+basalt load: weights 38375455312 55032540672
+basalt load: share ram 24806994000 40751206400
+basalt load: weights 38415900400 55032540672
+basalt load: share ram 24847439088 40751206400
+basalt load: weights 38483308882 55032540672
+basalt load: share ram 24914847570 40751206400
+basalt load: weights 38537235667 55032540672
+basalt load: share ram 24968774355 40751206400
+basalt load: weights 38564199060 55032540672
+basalt load: share ram 24995737748 40751206400
+basalt load: weights 38604644148 55032540672
+basalt load: share ram 25036182836 40751206400
+basalt load: weights 38658570934 55032540672
+basalt load: share ram 25090109622 40751206400
+basalt load: weights 38712497720 55032540672
+basalt load: share ram 25144036408 40751206400
+basalt load: weights 38766424505 55032540672
+basalt load: share ram 25197963193 40751206400
+basalt load: weights 38793387897 55032540672
+basalt load: share ram 25224926585 40751206400
+basalt load: weights 38820351290 55032540672
+basalt load: share ram 25251889978 40751206400
+basalt load: weights 38874278074 55032540672
+basalt load: share ram 25305816762 40751206400
+basalt load: weights 38928204860 55032540672
+basalt load: share ram 25359743548 40751206400
+basalt load: weights 38995613342 55032540672
+basalt load: share ram 25427152030 40751206400
+basalt load: weights 39022576735 55032540672
+basalt load: share ram 25454115423 40751206400
+basalt load: weights 39076503520 55032540672
+basalt load: share ram 25508042208 40751206400
+basalt load: weights 39116948608 55032540672
+basalt load: share ram 25548487296 40751206400
+basalt load: weights 39157393698 55032540672
+basalt load: share ram 25588932386 40751206400
+basalt load: weights 39197838786 55032540672
+basalt load: share ram 25629377474 40751206400
+basalt load: weights 39238283875 55032540672
+basalt load: share ram 25669822563 40751206400
+basalt load: weights 39292210660 55032540672
+basalt load: share ram 25723749348 40751206400
+basalt load: weights 39346137445 55032540672
+basalt load: share ram 25777676133 40751206400
+basalt load: weights 39400064231 55032540672
+basalt load: share ram 25831602919 40751206400
+basalt load: weights 39427027624 55032540672
+basalt load: share ram 25858566312 40751206400
+basalt load: weights 39467472712 55032540672
+basalt load: share ram 25899011400 40751206400
+basalt load: weights 39521399498 55032540672
+basalt load: share ram 25952938186 40751206400
+basalt load: weights 39575326282 55032540672
+basalt load: share ram 26006864970 40751206400
+basalt load: weights 39615771372 55032540672
+basalt load: share ram 26047310060 40751206400
+basalt load: weights 39629253069 55032540672
+basalt load: share ram 26060791757 40751206400
+basalt load: weights 39750588335 55032540672
+basalt load: share ram 26182127023 40751206400
+basalt load: weights 39777551728 55032540672
+basalt load: share ram 26209090416 40751206400
+basalt load: weights 39804515120 55032540672
+basalt load: share ram 26236053808 40751206400
+basalt load: weights 39831478513 55032540672
+basalt load: share ram 26263017201 40751206400
+basalt load: weights 39858441906 55032540672
+basalt load: share ram 26289980594 40751206400
+basalt load: weights 39885405298 55032540672
+basalt load: share ram 26316943986 40751206400
+basalt load: weights 39912368691 55032540672
+basalt load: share ram 26343907379 40751206400
+basalt load: weights 39939332083 55032540672
+basalt load: share ram 26370870771 40751206400
+basalt load: weights 39952813780 55032540672
+basalt load: share ram 26384352468 40751206400
+basalt load: weights 39993258868 55032540672
+basalt load: share ram 26424797556 40751206400
+basalt load: weights 40047185654 55032540672
+basalt load: share ram 26478724342 40751206400
+basalt load: weights 40141557528 55032540672
+basalt load: share ram 26573096216 40751206400
+basalt load: weights 40168520921 55032540672
+basalt load: share ram 26600059609 40751206400
+basalt load: weights 40195484313 55032540672
+basalt load: share ram 26627023001 40751206400
+basalt load: weights 40222447706 55032540672
+basalt load: share ram 26653986394 40751206400
+basalt load: weights 40249411098 55032540672
+basalt load: share ram 26680949786 40751206400
+basalt load: weights 40276374491 55032540672
+basalt load: share ram 26707913179 40751206400
+basalt load: weights 40316819580 55032540672
+basalt load: share ram 26748358268 40751206400
+basalt load: weights 40357264669 55032540672
+basalt load: share ram 26788803357 40751206400
+basalt load: weights 40411191454 55032540672
+basalt load: share ram 26842730142 40751206400
+basalt load: weights 40465118239 55032540672
+basalt load: share ram 26896656927 40751206400
+basalt load: weights 40492081632 55032540672
+basalt load: share ram 26923620320 40751206400
+basalt load: weights 40519045024 55032540672
+basalt load: share ram 26950583712 40751206400
+basalt load: weights 40559490114 55032540672
+basalt load: share ram 26991028802 40751206400
+basalt load: weights 40667343684 55032540672
+basalt load: share ram 27098882372 40751206400
+basalt load: weights 40707788772 55032540672
+basalt load: share ram 27139327460 40751206400
+basalt load: weights 40748233861 55032540672
+basalt load: share ram 27179772549 40751206400
+basalt load: weights 40775197254 55032540672
+basalt load: share ram 27206735942 40751206400
+basalt load: weights 40802160647 55032540672
+basalt load: share ram 27233699335 40751206400
+basalt load: weights 40829124040 55032540672
+basalt load: share ram 27260662728 40751206400
+basalt load: weights 40856087432 55032540672
+basalt load: share ram 27287626120 40751206400
+basalt load: weights 40883050825 55032540672
+basalt load: share ram 27314589513 40751206400
+basalt load: weights 40910014218 55032540672
+basalt load: share ram 27341552906 40751206400
+basalt load: weights 40936977610 55032540672
+basalt load: share ram 27368516298 40751206400
+basalt load: weights 41044831181 55032540672
+basalt load: share ram 27476369869 40751206400
+basalt load: weights 41071794573 55032540672
+basalt load: share ram 27503333261 40751206400
+basalt load: weights 41098757966 55032540672
+basalt load: share ram 27530296654 40751206400
+basalt load: weights 41125721359 55032540672
+basalt load: share ram 27557260047 40751206400
+basalt load: weights 41152684751 55032540672
+basalt load: share ram 27584223439 40751206400
+basalt load: weights 41179648144 55032540672
+basalt load: share ram 27611186832 40751206400
+basalt load: weights 41233574930 55032540672
+basalt load: share ram 27665113618 40751206400
+basalt load: weights 41300983411 55032540672
+basalt load: share ram 27732522099 40751206400
+basalt load: weights 41422318677 55032540672
+basalt load: share ram 27853857365 40751206400
+basalt load: weights 41449282069 55032540672
+basalt load: share ram 27880820757 40751206400
+basalt load: weights 41503208855 55032540672
+basalt load: share ram 27934747543 40751206400
+basalt load: weights 41543653944 55032540672
+basalt load: share ram 27975192632 40751206400
+basalt load: weights 41570617336 55032540672
+basalt load: share ram 28002156024 40751206400
+basalt load: weights 41624544122 55032540672
+basalt load: share ram 28056082810 40751206400
+basalt load: weights 41651507515 55032540672
+basalt load: share ram 28083046203 40751206400
+basalt load: weights 41664989211 55032540672
+basalt load: share ram 28096527899 40751206400
+basalt load: weights 41691952603 55032540672
+basalt load: share ram 28123491291 40751206400
+basalt load: weights 41732397692 55032540672
+basalt load: share ram 28163936380 40751206400
+basalt load: weights 41772842781 55032540672
+basalt load: share ram 28204381469 40751206400
+basalt load: weights 41826769566 55032540672
+basalt load: share ram 28258308254 40751206400
+basalt load: weights 41867214655 55032540672
+basalt load: share ram 28298753343 40751206400
+basalt load: weights 41934623137 55032540672
+basalt load: share ram 28366161825 40751206400
+basalt load: weights 42055958404 55032540672
+basalt load: share ram 28487497092 40751206400
+basalt load: weights 42082921797 55032540672
+basalt load: share ram 28514460485 40751206400
+basalt load: weights 42123366886 55032540672
+basalt load: share ram 28554905574 40751206400
+basalt load: weights 42177293671 55032540672
+basalt load: share ram 28608832359 40751206400
+basalt load: weights 42231220455 55032540672
+basalt load: share ram 28662759143 40751206400
+basalt load: weights 42271665545 55032540672
+basalt load: share ram 28703204233 40751206400
+basalt load: weights 42298628937 55032540672
+basalt load: share ram 28730167625 40751206400
+basalt load: weights 42325592330 55032540672
+basalt load: share ram 28757131018 40751206400
+basalt load: weights 42379519115 55032540672
+basalt load: share ram 28811057803 40751206400
+basalt load: weights 42419964204 55032540672
+basalt load: share ram 28851502892 40751206400
+basalt load: weights 42460409293 55032540672
+basalt load: share ram 28891947981 40751206400
+basalt load: weights 42568262864 55032540672
+basalt load: share ram 28999801552 40751206400
+basalt load: weights 42595226256 55032540672
+basalt load: share ram 29026764944 40751206400
+basalt load: weights 42622189649 55032540672
+basalt load: share ram 29053728337 40751206400
+basalt load: weights 42649153041 55032540672
+basalt load: share ram 29080691729 40751206400
+basalt load: weights 42676116434 55032540672
+basalt load: share ram 29107655122 40751206400
+basalt load: weights 42703079827 55032540672
+basalt load: share ram 29134618515 40751206400
+basalt load: weights 42730043219 55032540672
+basalt load: share ram 29161581907 40751206400
+basalt load: weights 42757006612 55032540672
+basalt load: share ram 29188545300 40751206400
+basalt load: weights 42783970004 55032540672
+basalt load: share ram 29215508692 40751206400
+basalt load: weights 42810933397 55032540672
+basalt load: share ram 29242472085 40751206400
+basalt load: weights 42918786968 55032540672
+basalt load: share ram 29350325656 40751206400
+basalt load: weights 42945750360 55032540672
+basalt load: share ram 29377289048 40751206400
+basalt load: weights 42972713753 55032540672
+basalt load: share ram 29404252441 40751206400
+basalt load: weights 42999677145 55032540672
+basalt load: share ram 29431215833 40751206400
+basalt load: weights 43026640538 55032540672
+basalt load: share ram 29458179226 40751206400
+basalt load: weights 43053603931 55032540672
+basalt load: share ram 29485142619 40751206400
+basalt load: weights 43080567323 55032540672
+basalt load: share ram 29512106011 40751206400
+basalt load: weights 43107530716 55032540672
+basalt load: share ram 29539069404 40751206400
+basalt load: weights 43134494108 55032540672
+basalt load: share ram 29566032796 40751206400
+basalt load: weights 43161457501 55032540672
+basalt load: share ram 29592996189 40751206400
+basalt load: weights 43188420893 55032540672
+basalt load: share ram 29619959581 40751206400
+basalt load: weights 43309756160 55032540672
+basalt load: share ram 29741294848 40751206400
+basalt load: weights 43350201250 55032540672
+basalt load: share ram 29781739938 40751206400
+basalt load: weights 43377164643 55032540672
+basalt load: share ram 29808703331 40751206400
+basalt load: weights 43417609732 55032540672
+basalt load: share ram 29849148420 40751206400
+basalt load: weights 43458054820 55032540672
+basalt load: share ram 29889593508 40751206400
+basalt load: weights 43511981605 55032540672
+basalt load: share ram 29943520293 40751206400
+basalt load: weights 43538944998 55032540672
+basalt load: share ram 29970483686 40751206400
+basalt load: weights 43565908390 55032540672
+basalt load: share ram 29997447078 40751206400
+basalt load: weights 43592871783 55032540672
+basalt load: share ram 30024410471 40751206400
+basalt load: weights 43619835176 55032540672
+basalt load: share ram 30051373864 40751206400
+basalt load: weights 43646798568 55032540672
+basalt load: share ram 30078337256 40751206400
+basalt load: weights 43673761961 55032540672
+basalt load: share ram 30105300649 40751206400
+basalt load: weights 43741170442 55032540672
+basalt load: share ram 30172709130 40751206400
+basalt load: weights 43768133835 55032540672
+basalt load: share ram 30199672523 40751206400
+basalt load: weights 43795097227 55032540672
+basalt load: share ram 30226635915 40751206400
+basalt load: weights 43822060621 55032540672
+basalt load: share ram 30253599309 40751206400
+basalt load: weights 43849024013 55032540672
+basalt load: share ram 30280562701 40751206400
+basalt load: weights 43875987405 55032540672
+basalt load: share ram 30307526093 40751206400
+basalt load: weights 43902950798 55032540672
+basalt load: share ram 30334489486 40751206400
+basalt load: weights 43943395887 55032540672
+basalt load: share ram 30374934575 40751206400
+basalt load: weights 43970359279 55032540672
+basalt load: share ram 30401897967 40751206400
+basalt load: weights 44037767761 55032540672
+basalt load: share ram 30469306449 40751206400
+basalt load: weights 44091694546 55032540672
+basalt load: share ram 30523233234 40751206400
+basalt load: weights 44118657939 55032540672
+basalt load: share ram 30550196627 40751206400
+basalt load: weights 44145621332 55032540672
+basalt load: share ram 30577160020 40751206400
+basalt load: weights 44253474902 55032540672
+basalt load: share ram 30685013590 40751206400
+basalt load: weights 44280438295 55032540672
+basalt load: share ram 30711976983 40751206400
+basalt load: weights 44320883383 55032540672
+basalt load: share ram 30752422071 40751206400
+basalt load: weights 44374810169 55032540672
+basalt load: share ram 30806348857 40751206400
+basalt load: weights 44415255258 55032540672
+basalt load: share ram 30846793946 40751206400
+basalt load: weights 44469182043 55032540672
+basalt load: share ram 30900720731 40751206400
+basalt load: weights 44496145436 55032540672
+basalt load: share ram 30927684124 40751206400
+basalt load: weights 44523108828 55032540672
+basalt load: share ram 30954647516 40751206400
+basalt load: weights 44536590525 55032540672
+basalt load: share ram 30968129213 40751206400
+basalt load: weights 44563553917 55032540672
+basalt load: share ram 30995092605 40751206400
+basalt load: weights 44590517310 55032540672
+basalt load: share ram 31022055998 40751206400
+basalt load: weights 44630962398 55032540672
+basalt load: share ram 31062501086 40751206400
+basalt load: weights 44671407488 55032540672
+basalt load: share ram 31102946176 40751206400
+basalt load: weights 44725334273 55032540672
+basalt load: share ram 31156872961 40751206400
+basalt load: weights 44779261058 55032540672
+basalt load: share ram 31210799746 40751206400
+basalt load: weights 44819706147 55032540672
+basalt load: share ram 31251244835 40751206400
+basalt load: weights 44887114629 55032540672
+basalt load: share ram 31318653317 40751206400
+basalt load: weights 44941041414 55032540672
+basalt load: share ram 31372580102 40751206400
+basalt load: weights 44968004806 55032540672
+basalt load: share ram 31399543494 40751206400
+basalt load: weights 45008449896 55032540672
+basalt load: share ram 31439988584 40751206400
+basalt load: weights 45062376681 55032540672
+basalt load: share ram 31493915369 40751206400
+basalt load: weights 45116303466 55032540672
+basalt load: share ram 31547842154 40751206400
+basalt load: weights 45156748555 55032540672
+basalt load: share ram 31588287243 40751206400
+basalt load: weights 45183711947 55032540672
+basalt load: share ram 31615250635 40751206400
+basalt load: weights 45305047214 55032540672
+basalt load: share ram 31736585902 40751206400
+basalt load: weights 45345492303 55032540672
+basalt load: share ram 31777030991 40751206400
+basalt load: weights 45399419089 55032540672
+basalt load: share ram 31830957777 40751206400
+basalt load: weights 45453345874 55032540672
+basalt load: share ram 31884884562 40751206400
+basalt load: weights 45480309266 55032540672
+basalt load: share ram 31911847954 40751206400
+basalt load: weights 45507272659 55032540672
+basalt load: share ram 31938811347 40751206400
+basalt load: weights 45520754355 55032540672
+basalt load: share ram 31952293043 40751206400
+basalt load: weights 45547717748 55032540672
+basalt load: share ram 31979256436 40751206400
+basalt load: weights 45574681140 55032540672
+basalt load: share ram 32006219828 40751206400
+basalt load: weights 45601644533 55032540672
+basalt load: share ram 32033183221 40751206400
+basalt load: weights 45709498103 55032540672
+basalt load: share ram 32141036791 40751206400
+basalt load: weights 45736461496 55032540672
+basalt load: share ram 32168000184 40751206400
+basalt load: weights 45763424889 55032540672
+basalt load: share ram 32194963577 40751206400
+basalt load: weights 45830833370 55032540672
+basalt load: share ram 32262372058 40751206400
+basalt load: weights 45884760155 55032540672
+basalt load: share ram 32316298843 40751206400
+basalt load: weights 45925205244 55032540672
+basalt load: share ram 32356743932 40751206400
+basalt load: weights 45965650334 55032540672
+basalt load: share ram 32397189022 40751206400
+basalt load: weights 46006095422 55032540672
+basalt load: share ram 32437634110 40751206400
+basalt load: weights 46046540511 55032540672
+basalt load: share ram 32478079199 40751206400
+basalt load: weights 46086985600 55032540672
+basalt load: share ram 32518524288 40751206400
+basalt load: weights 46113948993 55032540672
+basalt load: share ram 32545487681 40751206400
+basalt load: weights 46140912385 55032540672
+basalt load: share ram 32572451073 40751206400
+basalt load: weights 46181357475 55032540672
+basalt load: share ram 32612896163 40751206400
+basalt load: weights 46316174438 55032540672
+basalt load: share ram 32747713126 40751206400
+basalt load: weights 46356619527 55032540672
+basalt load: share ram 32788158215 40751206400
+basalt load: weights 46410546311 55032540672
+basalt load: share ram 32842084999 40751206400
+basalt load: weights 46464473096 55032540672
+basalt load: share ram 32896011784 40751206400
+basalt load: weights 46504918186 55032540672
+basalt load: share ram 32936456874 40751206400
+basalt load: weights 46531881578 55032540672
+basalt load: share ram 32963420266 40751206400
+basalt load: weights 46545363275 55032540672
+basalt load: share ram 32976901963 40751206400
+basalt load: weights 46572326667 55032540672
+basalt load: share ram 33003865355 40751206400
+basalt load: weights 46599290059 55032540672
+basalt load: share ram 33030828747 40751206400
+basalt load: weights 46639735149 55032540672
+basalt load: share ram 33071273837 40751206400
+basalt load: weights 46666698541 55032540672
+basalt load: share ram 33098237229 40751206400
+basalt load: weights 46774552112 55032540672
+basalt load: share ram 33206090800 40751206400
+basalt load: weights 46801515504 55032540672
+basalt load: share ram 33233054192 40751206400
+basalt load: weights 46814997201 55032540672
+basalt load: share ram 33246535889 40751206400
+basalt load: weights 46841960594 55032540672
+basalt load: share ram 33273499282 40751206400
+basalt load: weights 46855442290 55032540672
+basalt load: share ram 33286980978 40751206400
+basalt load: weights 46882405682 55032540672
+basalt load: share ram 33313944370 40751206400
+basalt load: weights 46909369075 55032540672
+basalt load: share ram 33340907763 40751206400
+basalt load: weights 46922850772 55032540672
+basalt load: share ram 33354389460 40751206400
+basalt load: weights 46949814164 55032540672
+basalt load: share ram 33381352852 40751206400
+basalt load: weights 46990259253 55032540672
+basalt load: share ram 33421797941 40751206400
+basalt load: weights 47017222645 55032540672
+basalt load: share ram 33448761333 40751206400
+basalt load: weights 47125076216 55032540672
+basalt load: share ram 33556614904 40751206400
+basalt load: weights 47152039609 55032540672
+basalt load: share ram 33583578297 40751206400
+basalt load: weights 47179003001 55032540672
+basalt load: share ram 33610541689 40751206400
+basalt load: weights 47192484697 55032540672
+basalt load: share ram 33624023385 40751206400
+basalt load: weights 47232929786 55032540672
+basalt load: share ram 33664468474 40751206400
+basalt load: weights 47259893179 55032540672
+basalt load: share ram 33691431867 40751206400
+basalt load: weights 47286856572 55032540672
+basalt load: share ram 33718395260 40751206400
+basalt load: weights 47313819964 55032540672
+basalt load: share ram 33745358652 40751206400
+basalt load: weights 47340783357 55032540672
+basalt load: share ram 33772322045 40751206400
+basalt load: weights 47448636927 55032540672
+basalt load: share ram 33880175615 40751206400
+basalt load: weights 47475600320 55032540672
+basalt load: share ram 33907139008 40751206400
+basalt load: weights 47502563712 55032540672
+basalt load: share ram 33934102400 40751206400
+basalt load: weights 47529527105 55032540672
+basalt load: share ram 33961065793 40751206400
+basalt load: weights 47556490498 55032540672
+basalt load: share ram 33988029186 40751206400
+basalt load: weights 47596935586 55032540672
+basalt load: share ram 34028474274 40751206400
+basalt load: weights 47650862372 55032540672
+basalt load: share ram 34082401060 40751206400
+basalt load: weights 47704789157 55032540672
+basalt load: share ram 34136327845 40751206400
+basalt load: weights 47758715942 55032540672
+basalt load: share ram 34190254630 40751206400
+basalt load: weights 47785679335 55032540672
+basalt load: share ram 34217218023 40751206400
+basalt load: weights 47812642728 55032540672
+basalt load: share ram 34244181416 40751206400
+basalt load: weights 47839606120 55032540672
+basalt load: share ram 34271144808 40751206400
+basalt load: weights 47866569513 55032540672
+basalt load: share ram 34298108201 40751206400
+basalt load: weights 47893532905 55032540672
+basalt load: share ram 34325071593 40751206400
+basalt load: weights 47907014602 55032540672
+basalt load: share ram 34338553290 40751206400
+basalt load: weights 47933977994 55032540672
+basalt load: share ram 34365516682 40751206400
+basalt load: weights 47974423083 55032540672
+basalt load: share ram 34405961771 40751206400
+basalt load: weights 48028349868 55032540672
+basalt load: share ram 34459888556 40751206400
+basalt load: weights 48109240046 55032540672
+basalt load: share ram 34540778734 40751206400
+basalt load: weights 48149685135 55032540672
+basalt load: share ram 34581223823 40751206400
+basalt load: weights 48176648528 55032540672
+basalt load: share ram 34608187216 40751206400
+basalt load: weights 48203611921 55032540672
+basalt load: share ram 34635150609 40751206400
+basalt load: weights 48230575313 55032540672
+basalt load: share ram 34662114001 40751206400
+basalt load: weights 48257538706 55032540672
+basalt load: share ram 34689077394 40751206400
+basalt load: weights 48284502098 55032540672
+basalt load: share ram 34716040786 40751206400
+basalt load: weights 48311465491 55032540672
+basalt load: share ram 34743004179 40751206400
+basalt load: weights 48338428884 55032540672
+basalt load: share ram 34769967572 40751206400
+basalt load: weights 48365392276 55032540672
+basalt load: share ram 34796930964 40751206400
+basalt load: weights 48392355669 55032540672
+basalt load: share ram 34823894357 40751206400
+basalt load: weights 48419319061 55032540672
+basalt load: share ram 34850857749 40751206400
+basalt load: weights 48446282454 55032540672
+basalt load: share ram 34877821142 40751206400
+basalt load: weights 48473245847 55032540672
+basalt load: share ram 34904784535 40751206400
+basalt load: weights 48500209239 55032540672
+basalt load: share ram 34931747927 40751206400
+basalt load: weights 48513690936 55032540672
+basalt load: share ram 34945229624 40751206400
+basalt load: weights 48540654328 55032540672
+basalt load: share ram 34972193016 40751206400
+basalt load: weights 48554136025 55032540672
+basalt load: share ram 34985674713 40751206400
+basalt load: weights 48581099417 55032540672
+basalt load: share ram 35012638105 40751206400
+basalt load: weights 48608062810 55032540672
+basalt load: share ram 35039601498 40751206400
+basalt load: weights 48621544506 55032540672
+basalt load: share ram 35053083194 40751206400
+basalt load: weights 48648507899 55032540672
+basalt load: share ram 35080046587 40751206400
+basalt load: weights 48675471291 55032540672
+basalt load: share ram 35107009979 40751206400
+basalt load: weights 48702434684 55032540672
+basalt load: share ram 35133973372 40751206400
+basalt load: weights 48729398077 55032540672
+basalt load: share ram 35160936765 40751206400
+basalt load: weights 48756361469 55032540672
+basalt load: share ram 35187900157 40751206400
+basalt load: weights 48783324862 55032540672
+basalt load: share ram 35214863550 40751206400
+basalt load: weights 48796806558 55032540672
+basalt load: share ram 35228345246 40751206400
+basalt load: weights 48877696736 55032540672
+basalt load: share ram 35309235424 40751206400
+basalt load: weights 48904660128 55032540672
+basalt load: share ram 35336198816 40751206400
+basalt load: weights 48931623521 55032540672
+basalt load: share ram 35363162209 40751206400
+basalt load: weights 48958586913 55032540672
+basalt load: share ram 35390125601 40751206400
+basalt load: weights 48985550306 55032540672
+basalt load: share ram 35417088994 40751206400
+basalt load: weights 49025995395 55032540672
+basalt load: share ram 35457534083 40751206400
+basalt load: weights 49052958788 55032540672
+basalt load: share ram 35484497476 40751206400
+basalt load: weights 49079922181 55032540672
+basalt load: share ram 35511460869 40751206400
+basalt load: weights 49106885573 55032540672
+basalt load: share ram 35538424261 40751206400
+basalt load: weights 49133848966 55032540672
+basalt load: share ram 35565387654 40751206400
+basalt load: weights 49160812358 55032540672
+basalt load: share ram 35592351046 40751206400
+basalt load: weights 49187775751 55032540672
+basalt load: share ram 35619314439 40751206400
+basalt load: weights 49282147625 55032540672
+basalt load: share ram 35713686313 40751206400
+basalt load: weights 49336074410 55032540672
+basalt load: share ram 35767613098 40751206400
+basalt load: weights 49363037802 55032540672
+basalt load: share ram 35794576490 40751206400
+basalt load: weights 49403482893 55032540672
+basalt load: share ram 35835021581 40751206400
+basalt load: weights 49430446285 55032540672
+basalt load: share ram 35861984973 40751206400
+basalt load: weights 49470891373 55032540672
+basalt load: share ram 35902430061 40751206400
+basalt load: weights 49524818159 55032540672
+basalt load: share ram 35956356847 40751206400
+basalt load: weights 49551781551 55032540672
+basalt load: share ram 35983320239 40751206400
+basalt load: weights 49578744944 55032540672
+basalt load: share ram 36010283632 40751206400
+basalt load: weights 49592226640 55032540672
+basalt load: share ram 36023765328 40751206400
+basalt load: weights 49619190033 55032540672
+basalt load: share ram 36050728721 40751206400
+basalt load: weights 49646153426 55032540672
+basalt load: share ram 36077692114 40751206400
+basalt load: weights 49673116818 55032540672
+basalt load: share ram 36104655506 40751206400
+basalt load: weights 49780970388 55032540672
+basalt load: share ram 36212509076 40751206400
+basalt load: weights 49807933781 55032540672
+basalt load: share ram 36239472469 40751206400
+basalt load: weights 49834897174 55032540672
+basalt load: share ram 36266435862 40751206400
+basalt load: weights 49861860567 55032540672
+basalt load: share ram 36293399255 40751206400
+basalt load: weights 49888823959 55032540672
+basalt load: share ram 36320362647 40751206400
+basalt load: weights 49929269048 55032540672
+basalt load: share ram 36360807736 40751206400
+basalt load: weights 49956232441 55032540672
+basalt load: share ram 36387771129 40751206400
+basalt load: weights 49983195833 55032540672
+basalt load: share ram 36414734521 40751206400
+basalt load: weights 50010159226 55032540672
+basalt load: share ram 36441697914 40751206400
+basalt load: weights 50037122618 55032540672
+basalt load: share ram 36468661306 40751206400
+basalt load: weights 50064086011 55032540672
+basalt load: share ram 36495624699 40751206400
+basalt load: weights 50131494493 55032540672
+basalt load: share ram 36563033181 40751206400
+basalt load: weights 50158457885 55032540672
+basalt load: share ram 36589996573 40751206400
+basalt load: weights 50198902974 55032540672
+basalt load: share ram 36630441662 40751206400
+basalt load: weights 50239348063 55032540672
+basalt load: share ram 36670886751 40751206400
+basalt load: weights 50293274849 55032540672
+basalt load: share ram 36724813537 40751206400
+basalt load: weights 50347201634 55032540672
+basalt load: share ram 36778740322 40751206400
+basalt load: weights 50401128419 55032540672
+basalt load: share ram 36832667107 40751206400
+basalt load: weights 50455055205 55032540672
+basalt load: share ram 36886593893 40751206400
+basalt load: weights 50495500294 55032540672
+basalt load: share ram 36927038982 40751206400
+basalt load: weights 50535945382 55032540672
+basalt load: share ram 36967484070 40751206400
+basalt load: weights 50562908775 55032540672
+basalt load: share ram 36994447463 40751206400
+basalt load: weights 50603353863 55032540672
+basalt load: share ram 37034892551 40751206400
+basalt load: weights 50657280648 55032540672
+basalt load: share ram 37088819336 40751206400
+basalt load: weights 50778615915 55032540672
+basalt load: share ram 37210154603 40751206400
+basalt load: weights 50805579308 55032540672
+basalt load: share ram 37237117996 40751206400
+basalt load: weights 50819061004 55032540672
+basalt load: share ram 37250599692 40751206400
+basalt load: weights 50846024397 55032540672
+basalt load: share ram 37277563085 40751206400
+basalt load: weights 50872987790 55032540672
+basalt load: share ram 37304526478 40751206400
+basalt load: weights 50899951182 55032540672
+basalt load: share ram 37331489870 40751206400
+basalt load: weights 50926914575 55032540672
+basalt load: share ram 37358453263 40751206400
+basalt load: weights 50953877967 55032540672
+basalt load: share ram 37385416655 40751206400
+basalt load: weights 50980841360 55032540672
+basalt load: share ram 37412380048 40751206400
+basalt load: weights 51007804753 55032540672
+basalt load: share ram 37439343441 40751206400
+basalt load: weights 51034768145 55032540672
+basalt load: share ram 37466306833 40751206400
+basalt load: weights 51061731538 55032540672
+basalt load: share ram 37493270226 40751206400
+basalt load: weights 51088694931 55032540672
+basalt load: share ram 37520233619 40751206400
+basalt load: weights 51115658323 55032540672
+basalt load: share ram 37547197011 40751206400
+basalt load: weights 51129140019 55032540672
+basalt load: share ram 37560678707 40751206400
+basalt load: weights 51156103412 55032540672
+basalt load: share ram 37587642100 40751206400
+basalt load: weights 51183066805 55032540672
+basalt load: share ram 37614605493 40751206400
+basalt load: weights 51210030197 55032540672
+basalt load: share ram 37641568885 40751206400
+basalt load: weights 51236993590 55032540672
+basalt load: share ram 37668532278 40751206400
+basalt load: weights 51263956983 55032540672
+basalt load: share ram 37695495671 40751206400
+basalt load: weights 51290920375 55032540672
+basalt load: share ram 37722459063 40751206400
+basalt load: weights 51317883768 55032540672
+basalt load: share ram 37749422456 40751206400
+basalt load: weights 51344847160 55032540672
+basalt load: share ram 37776385848 40751206400
+basalt load: weights 51358328857 55032540672
+basalt load: share ram 37789867545 40751206400
+basalt load: weights 51385292250 55032540672
+basalt load: share ram 37816830938 40751206400
+basalt load: weights 51412255642 55032540672
+basalt load: share ram 37843794330 40751206400
+basalt load: weights 51452700731 55032540672
+basalt load: share ram 37884239419 40751206400
+basalt load: weights 51479664123 55032540672
+basalt load: share ram 37911202811 40751206400
+basalt load: weights 51533590908 55032540672
+basalt load: share ram 37965129596 40751206400
+basalt load: weights 51587517694 55032540672
+basalt load: share ram 38019056382 40751206400
+basalt load: weights 51627962784 55032540672
+basalt load: share ram 38059501472 40751206400
+basalt load: weights 51668407872 55032540672
+basalt load: share ram 38099946560 40751206400
+basalt load: weights 51695371264 55032540672
+basalt load: share ram 38126909952 40751206400
+basalt load: weights 51722334657 55032540672
+basalt load: share ram 38153873345 40751206400
+basalt load: weights 51749298050 55032540672
+basalt load: share ram 38180836738 40751206400
+basalt load: weights 51789743139 55032540672
+basalt load: share ram 38221281827 40751206400
+basalt load: weights 51816706531 55032540672
+basalt load: share ram 38248245219 40751206400
+basalt load: weights 51843669924 55032540672
+basalt load: share ram 38275208612 40751206400
+basalt load: weights 51870633316 55032540672
+basalt load: share ram 38302172004 40751206400
+basalt load: weights 51897596709 55032540672
+basalt load: share ram 38329135397 40751206400
+basalt load: weights 52005450279 55032540672
+basalt load: share ram 38436988967 40751206400
+basalt load: weights 52032413672 55032540672
+basalt load: share ram 38463952360 40751206400
+basalt load: weights 52086340456 55032540672
+basalt load: share ram 38517879144 40751206400
+basalt load: weights 52126785544 55032540672
+basalt load: share ram 38558324232 40751206400
+basalt load: weights 52180712332 55032540672
+basalt load: share ram 38612251020 40751206400
+basalt load: weights 52207675724 55032540672
+basalt load: share ram 38639214412 40751206400
+basalt load: weights 52234639117 55032540672
+basalt load: share ram 38666177805 40751206400
+basalt load: weights 52261602509 55032540672
+basalt load: share ram 38693141197 40751206400
+basalt load: weights 52302047598 55032540672
+basalt load: share ram 38733586286 40751206400
+basalt load: weights 52329010991 55032540672
+basalt load: share ram 38760549679 40751206400
+basalt load: weights 52369456079 55032540672
+basalt load: share ram 38800994767 40751206400
+basalt load: weights 52477309650 55032540672
+basalt load: share ram 38908848338 40751206400
+basalt load: weights 52504273043 55032540672
+basalt load: share ram 38935811731 40751206400
+basalt load: weights 52531236435 55032540672
+basalt load: share ram 38962775123 40751206400
+basalt load: weights 52585163220 55032540672
+basalt load: share ram 39016701908 40751206400
+basalt load: weights 52639090006 55032540672
+basalt load: share ram 39070628694 40751206400
+basalt load: weights 52679535095 55032540672
+basalt load: share ram 39111073783 40751206400
+basalt load: weights 52719980184 55032540672
+basalt load: share ram 39151518872 40751206400
+basalt load: weights 52746943577 55032540672
+basalt load: share ram 39178482265 40751206400
+basalt load: weights 52800870362 55032540672
+basalt load: share ram 39232409050 40751206400
+basalt load: weights 52841315450 55032540672
+basalt load: share ram 39272854138 40751206400
+basalt load: weights 52881760540 55032540672
+basalt load: share ram 39313299228 40751206400
+basalt load: weights 52935687325 55032540672
+basalt load: share ram 39367226013 40751206400
+basalt load: weights 52976132413 55032540672
+basalt load: share ram 39407671101 40751206400
+basalt load: weights 53016577503 55032540672
+basalt load: share ram 39448116191 40751206400
+basalt load: weights 53057022591 55032540672
+basalt load: share ram 39488561279 40751206400
+basalt load: weights 53097467680 55032540672
+basalt load: share ram 39529006368 40751206400
+basalt load: weights 53205321251 55032540672
+basalt load: share ram 39636859939 40751206400
+basalt load: weights 53232284643 55032540672
+basalt load: share ram 39663823331 40751206400
+basalt load: weights 53259248036 55032540672
+basalt load: share ram 39690786724 40751206400
+basalt load: weights 53313174821 55032540672
+basalt load: share ram 39744713509 40751206400
+basalt load: weights 53367101606 55032540672
+basalt load: share ram 39798640294 40751206400
+basalt load: weights 53407546696 55032540672
+basalt load: share ram 39839085384 40751206400
+basalt load: weights 53447991785 55032540672
+basalt load: share ram 39879530473 40751206400
+basalt load: weights 53501918570 55032540672
+basalt load: share ram 39933457258 40751206400
+basalt load: weights 53528881962 55032540672
+basalt load: share ram 39960420650 40751206400
+basalt load: weights 53582808748 55032540672
+basalt load: share ram 40014347436 40751206400
+basalt load: weights 53609772141 55032540672
+basalt load: share ram 40041310829 40751206400
+basalt load: weights 53650217229 55032540672
+basalt load: share ram 40081755917 40751206400
+basalt load: weights 53677180622 55032540672
+basalt load: share ram 40108719310 40751206400
+basalt load: weights 53798515889 55032540672
+basalt load: share ram 40230054577 40751206400
+basalt load: weights 53852442675 55032540672
+basalt load: share ram 40283981363 40751206400
+basalt load: weights 53906369459 55032540672
+basalt load: share ram 40337908147 40751206400
+basalt load: weights 53946814548 55032540672
+basalt load: share ram 40378353236 40751206400
+basalt load: weights 53987259637 55032540672
+basalt load: share ram 40418798325 40751206400
+basalt load: weights 54041186422 55032540672
+basalt load: share ram 40472725110 40751206400
+basalt load: weights 54068149815 55032540672
+basalt load: share ram 40499688503 40751206400
+basalt load: weights 54081631511 55032540672
+basalt load: share ram 40513170199 40751206400
+basalt load: weights 54108594904 55032540672
+basalt load: share ram 40540133592 40751206400
+basalt load: weights 54122076600 55032540672
+basalt load: share ram 40553615288 40751206400
+basalt load: weights 54229930170 55032540672
+basalt load: share ram 40661468858 40751206400
+basalt load: weights 54270375259 55032540672
+basalt load: share ram 40701913947 40751206400
+basalt load: weights 54297338652 55032540672
+basalt load: share ram 40728877340 40751206400
+basalt load: share ram 40751206400 40751206400
+basalt load: weights 54319667712 55032540672
+basalt load: weights 54872054272 55032540672
+basalt load: share cuda0 14281334272 14281334272
+basalt: FileExpertSource: cache complement: allocation 0.0 s, registration 4.0 s, 50.29 GB read in the start's pass (unbuffered)
+basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 589 s; page-locked and mapped
+basalt: FileExpertSource: 4803 of the prompt path's 4803 lendable slots keep their experts in RAM too
+basalt generate: resident RAM mode: 47.57 GiB of experts in RAM (page-locked), 4803 in the GPU cache; adaptive swaps exchange them with the GPU cache (no file reads)
+basalt generate: prompt path lends at most 90% of the cache (100% of the expert bytes pinned)
+basalt serve: prompt chunk auto: 32768 tokens, a 256-slot ring
+basalt serve: the prompt path borrows 4069 CUDA0 cache slots (7.77 GiB)
+basalt hc: CUDA0: the hyper-connection read runs as staged (the norm per token and stream, the down projection's activations staged ahead by cp.async); checked bit for bit against the plain read on this card
+basalt verify: side branches at stream priority -5
+basalt verify: the MoE tail planned on the device
+basalt verify: window up to 8 tokens, 86.9 MiB of device buffers
+basalt mtp: draft head over 106299 tokens (rows read from the main head)
+basalt mtp: draft head tiers: 40525 base rows, 65774 added rows read after an added token
+basalt serve: 668 MiB of VRAM free with everything loaded
+basalt generate: experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%), RAM 37.6 GiB (80%), file (SSD) 0.0 GiB (0%); 46.8 GiB in all
+basalt serve: RAM 40.41 GiB free, guard 8.00 GiB
+basalt verify: captured the 1-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt verify: captured the 2-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt verify: captured the 3-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt verify: captured the 4-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt verify: captured the 5-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt verify: captured the 6-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt verify: captured the 7-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt verify: captured the 8-token window (upload no error, sync no error), 201 programmatic dependent launches
+basalt serve: elastic KV: about 131072 cells fit in the 1 session (131072 at full context) before the expert cache reaches the 329 slots a prompt chunk needs
+basalt load: weights 55032540672 55032540672
+basalt serve: prompt 59 tokens = 0 reused + 59 read in 976 ms (60.4 tok/s), 8 generated in 292 ms (27.4 tok/s), drafts accepted 9 of 9, 1 checkpoints
+basalt serve: decode expert cache hit rate: 36.4% (2795 hits / 7680 lookups)
+basalt serve: adaptive swaps: 96 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.0 MB read
+basalt serve: prompt 70 tokens = 66 reused + 4 read in 0 ms (43017.7 tok/s), 2 generated in 135 ms (14.8 tok/s), drafts accepted 1 of 1, 1 checkpoints
+basalt serve: decode expert cache hit rate: 34.9% (1004 hits / 2880 lookups)
+basalt serve: adaptive swaps: 96 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 1004 hits this request; since the start RAM 13551 blobs, files 0 blobs 0.0 MB read
+basalt serve: prompt 59 tokens = 54 reused + 5 read in 25 ms (196.1 tok/s), 8 generated in 236 ms (33.9 tok/s), drafts accepted 8 of 8, 1 checkpoints
+basalt serve: decode expert cache hit rate: 52.2% (3756 hits / 7200 lookups)
+basalt serve: adaptive swaps: 96 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 3756 hits this request; since the start RAM 15909 blobs, files 0 blobs 0.0 MB read
+basalt serve: prompt 70 tokens = 66 reused + 4 read in 0 ms (50211.5 tok/s), 2 generated in 111 ms (18.0 tok/s), drafts accepted 1 of 1, 1 checkpoints
+basalt serve: decode expert cache hit rate: 53.1% (1530 hits / 2880 lookups)
+basalt serve: adaptive swaps: 96 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 1530 hits this request; since the start RAM 17107 blobs, files 0 blobs 0.0 MB read
+basalt serve: elastic KV: 131072 cells backed (+1428 MiB), the expert cache 4803 -> 4068 slots, in 53.9 ms
+basalt: prompt experts on the fused int8 kernels
+basalt: prompt experts, v2 gate/up kernel: 255 registers, 0 bytes local, 99856 bytes shared
+basalt: prompt experts, v2 down kernel: 255 registers, 0 bytes local, 98832 bytes shared
+basalt: prompt experts on the v2 native kernels
+basalt serve: prompt 115615 tokens = 0 reused + 115615 read in 59040 ms (1958.3 tok/s), 8 generated in 262 ms (30.5 tok/s), drafts accepted 11 of 11, 5 checkpoints
+basalt serve: decode expert cache hit rate: 57.3% (4948 hits / 8640 lookups)
+basalt serve: adaptive swaps: 96 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 4948 hits this request; since the start RAM 141713 blobs, files 0 blobs 0.0 MB read
+basalt serve: prompt 115626 tokens = 115622 reused + 4 read in 0 ms (10227.9 tok/s), 2 generated in 104 ms (19.3 tok/s), drafts accepted 1 of 1, 5 checkpoints
+basalt serve: decode expert cache hit rate: 59.0% (1699 hits / 2880 lookups)
+basalt serve: adaptive swaps: 96 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 1699 hits this request; since the start RAM 142790 blobs, files 0 blobs 0.0 MB read
+basalt serve: prompt 115615 tokens = 115610 reused + 5 read in 33 ms (150.3 tok/s), 8 generated in 248 ms (32.3 tok/s), drafts accepted 11 of 11, 5 checkpoints
+basalt serve: decode expert cache hit rate: 67.3% (6134 hits / 9120 lookups)
+basalt serve: adaptive swaps: 480 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 6134 hits this request; since the start RAM 145494 blobs, files 0 blobs 0.0 MB read
+basalt serve: prompt 115626 tokens = 115622 reused + 4 read in 0 ms (10776.5 tok/s), 2 generated in 71 ms (28.1 tok/s), drafts accepted 1 of 1, 5 checkpoints
+basalt serve: decode expert cache hit rate: 77.9% (2244 hits / 2880 lookups)
+basalt serve: adaptive swaps: 96 into the VRAM tier this request, 0 deferred (no free RAM place)
+basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+basalt serve: expert tiers: GPU 2244 hits this request; since the start RAM 146167 blobs, files 0 blobs 0.0 MB read

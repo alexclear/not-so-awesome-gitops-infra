@@ -1,0 +1,696 @@
+{
+ "a_prime_cells": [
+  "PP4K",
+  "PP32K",
+  "PP127K",
+  "DECODE_CODE",
+  "DECODE_AGENTIC",
+  "REPLAY_64K",
+  "INCR_4K"
+ ],
+ "act": "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01",
+ "arms": [
+  "A:strata",
+  "B:basalt",
+  "A-prime:strata"
+ ],
+ "cases": [
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "performance",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "PP512",
+   "min_sustained_tokens": null,
+   "name": "PP512",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 1536,
+   "prompt_sha256": "63f4e74be34edf4f1c468851acfa2a9d6f87fd95935d6fa722f51abc33c03dfb",
+   "prompt_target_tokens": 512,
+   "repetition_identities": [
+    "PP512-r-0-20261124",
+    "PP512-r-1-20261124",
+    "PP512-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "performance",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "PP4K",
+   "min_sustained_tokens": null,
+   "name": "PP4K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 4096,
+   "prompt_sha256": "22f791a669bf8550ffab604d04f610f7d0cd3f0d0ee885fa512925fc92037674",
+   "prompt_target_tokens": 4096,
+   "repetition_identities": [
+    "PP4K-r-0-20261124",
+    "PP4K-r-1-20261124",
+    "PP4K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "performance",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "PP16K",
+   "min_sustained_tokens": null,
+   "name": "PP16K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 16384,
+   "prompt_sha256": "c5a17209a805862acf259d584f8d86fe531c96720160aa5b5b3c94bc5fa41203",
+   "prompt_target_tokens": 16384,
+   "repetition_identities": [
+    "PP16K-r-0-20261124",
+    "PP16K-r-1-20261124",
+    "PP16K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "performance",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "PP32K",
+   "min_sustained_tokens": null,
+   "name": "PP32K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 32768,
+   "prompt_sha256": "84f8829036efe2489dc4688e4d439ffbe080b398433fed0b2cf3bcf12df61a7f",
+   "prompt_target_tokens": 32768,
+   "repetition_identities": [
+    "PP32K-r-0-20261124",
+    "PP32K-r-1-20261124",
+    "PP32K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "performance",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "PP64K",
+   "min_sustained_tokens": null,
+   "name": "PP64K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 65536,
+   "prompt_sha256": "5f69dfecccae9a3c5ca71eda4390c99297d03eb95251cfb13c06bef0cea81e14",
+   "prompt_target_tokens": 65536,
+   "repetition_identities": [
+    "PP64K-r-0-20261124",
+    "PP64K-r-1-20261124",
+    "PP64K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "performance",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "PP96K",
+   "min_sustained_tokens": null,
+   "name": "PP96K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 98304,
+   "prompt_sha256": "12fa570c986b6f1b359871802fa3c813f1b9754de8afd78145b0731736ed07f0",
+   "prompt_target_tokens": 98304,
+   "repetition_identities": [
+    "PP96K-r-0-20261124",
+    "PP96K-r-1-20261124",
+    "PP96K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "performance",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "PP127K",
+   "min_sustained_tokens": null,
+   "name": "PP127K",
+   "output_budget_tokens": 512,
+   "prompt_rendered_tokens": 130048,
+   "prompt_sha256": "8b50119f8bd9acf43a9f7bb72fb19404ec001786dc76f92ac030400c6e066abe",
+   "prompt_target_tokens": 130048,
+   "repetition_identities": [
+    "PP127K-r-0-20261124",
+    "PP127K-r-1-20261124",
+    "PP127K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "decode",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "DECODE_PROSE",
+   "min_sustained_tokens": 512,
+   "name": "DECODE_PROSE",
+   "output_budget_tokens": 1536,
+   "prompt_rendered_tokens": 82,
+   "prompt_sha256": "50cea41066c5bc3ce79f92936a73dbcfadafc2cf5fdbcbf023426a85e8f02b2e",
+   "prompt_target_tokens": null,
+   "repetition_identities": [
+    "DECODE_PROSE-r-0-20261124",
+    "DECODE_PROSE-r-1-20261124",
+    "DECODE_PROSE-r-2-20261124"
+   ],
+   "sustained": true,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "decode",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "DECODE_CODE",
+   "min_sustained_tokens": 512,
+   "name": "DECODE_CODE",
+   "output_budget_tokens": 2048,
+   "prompt_rendered_tokens": 99,
+   "prompt_sha256": "e614734889f7b4a66c5cddaea4afde9b03364e3747aebc81e614ae6a6b2e86b5",
+   "prompt_target_tokens": null,
+   "repetition_identities": [
+    "DECODE_CODE-r-0-20261124",
+    "DECODE_CODE-r-1-20261124",
+    "DECODE_CODE-r-2-20261124"
+   ],
+   "sustained": true,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "decode",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "DECODE_JSON",
+   "min_sustained_tokens": 512,
+   "name": "DECODE_JSON",
+   "output_budget_tokens": 2048,
+   "prompt_rendered_tokens": 143,
+   "prompt_sha256": "be89a0842961f8ce7ccb2a8ffdc38bd605c7b46e17cb532782a5b71636bccbcd",
+   "prompt_target_tokens": null,
+   "repetition_identities": [
+    "DECODE_JSON-r-0-20261124",
+    "DECODE_JSON-r-1-20261124",
+    "DECODE_JSON-r-2-20261124"
+   ],
+   "sustained": true,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "decode",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "DECODE_AGENTIC",
+   "min_sustained_tokens": 512,
+   "name": "DECODE_AGENTIC",
+   "output_budget_tokens": 2048,
+   "prompt_rendered_tokens": 122,
+   "prompt_sha256": "68da57e4ced429dda078dcf2b32fd7779dd9c5dd9ab148cf17280ae8fb703712",
+   "prompt_target_tokens": null,
+   "repetition_identities": [
+    "DECODE_AGENTIC-r-0-20261124",
+    "DECODE_AGENTIC-r-1-20261124",
+    "DECODE_AGENTIC-r-2-20261124"
+   ],
+   "sustained": true,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "toolcall",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the engine's cached share is not material",
+    "the engine's own prefill count covers the prompt",
+    "the repetitions share no run longer than one cache block"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "TOOLCALL",
+   "min_sustained_tokens": null,
+   "name": "TOOLCALL",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 25,
+   "prompt_sha256": "534cb93db723ab3012b7f84e75c52d6dd4b2b7056b1d827e4e462a6a11f4257b",
+   "prompt_target_tokens": null,
+   "repetition_identities": [
+    "TOOLCALL-r-0-20261124",
+    "TOOLCALL-r-1-20261124",
+    "TOOLCALL-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": "auto",
+   "tools": true,
+   "workload_mode": "COLD_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "prefix_reuse",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the cached share is reported: a cache hit is the expected result"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "WARM_REUSE_16K",
+   "min_sustained_tokens": null,
+   "name": "WARM_REUSE_16K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 16384,
+   "prompt_sha256": "2f55499a2b6fa61363410c05b53e68347796e0da1015d8b8a1b17acb16afcdd1",
+   "prompt_target_tokens": 16384,
+   "repetition_identities": [
+    "WARM_REUSE_16K-r-0-20261124",
+    "WARM_REUSE_16K-r-1-20261124",
+    "WARM_REUSE_16K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "WARM_EXACT_REUSE"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "prefix_reuse",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the cached share is reported: a cache hit is the expected result"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "REPLAY_64K",
+   "min_sustained_tokens": null,
+   "name": "REPLAY_64K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 65536,
+   "prompt_sha256": "698be86f5a7eaa46b6b9d2c0655bc052697a195751f476dbb733e733025b15a7",
+   "prompt_target_tokens": 65536,
+   "repetition_identities": [
+    "REPLAY_64K-r-0-20261124",
+    "REPLAY_64K-r-1-20261124",
+    "REPLAY_64K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "WARM_EXACT_REUSE"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "prefix_reuse",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the cached share is reported: a cache hit is the expected result"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "REPLAY_96K",
+   "min_sustained_tokens": null,
+   "name": "REPLAY_96K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 98304,
+   "prompt_sha256": "960ca6642a5e627091cc7defdaf2a31a53912b713aab0b7d890422e3fc0f22ff",
+   "prompt_target_tokens": 98304,
+   "repetition_identities": [
+    "REPLAY_96K-r-0-20261124",
+    "REPLAY_96K-r-1-20261124",
+    "REPLAY_96K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "WARM_EXACT_REUSE"
+  },
+  {
+   "addition_rendered_tokens": null,
+   "addition_target_tokens": null,
+   "category": "incremental",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the newly processed token count is reported"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "INCREMENTAL_16K",
+   "min_sustained_tokens": null,
+   "name": "INCREMENTAL_16K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 16384,
+   "prompt_sha256": "3e50eddbf2e8dc75131276efef13fcf1b901d9296ea011894e1d67a0010588bd",
+   "prompt_target_tokens": 16384,
+   "repetition_identities": [
+    "INCREMENTAL_16K-r-0-20261124",
+    "INCREMENTAL_16K-r-1-20261124",
+    "INCREMENTAL_16K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "INCREMENTAL_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": 51,
+   "addition_target_tokens": 50,
+   "category": "incremental",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the newly processed token count is reported"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "INCR_50",
+   "min_sustained_tokens": null,
+   "name": "INCR_50",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 16384,
+   "prompt_sha256": "2263fa90bbbaea2970f987e4333294e3894bc554619c8413c4f754803cb6f2c7",
+   "prompt_target_tokens": 16384,
+   "repetition_identities": [
+    "INCR_50-r-0-20261124",
+    "INCR_50-r-1-20261124",
+    "INCR_50-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "INCREMENTAL_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": 512,
+   "addition_target_tokens": 512,
+   "category": "incremental",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the newly processed token count is reported"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "INCR_512",
+   "min_sustained_tokens": null,
+   "name": "INCR_512",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 16384,
+   "prompt_sha256": "64da0408793a0fac88f7d73478072b145f5e2775d35650489ca781cc1cbeccba",
+   "prompt_target_tokens": 16384,
+   "repetition_identities": [
+    "INCR_512-r-0-20261124",
+    "INCR_512-r-1-20261124",
+    "INCR_512-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "INCREMENTAL_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": 4096,
+   "addition_target_tokens": 4096,
+   "category": "incremental",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the newly processed token count is reported"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "INCR_4K",
+   "min_sustained_tokens": null,
+   "name": "INCR_4K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 16384,
+   "prompt_sha256": "6b31260ee9d3b3e02628db61c91641aea9bfc006e879c9a30d86e503e6a1218c",
+   "prompt_target_tokens": 16384,
+   "repetition_identities": [
+    "INCR_4K-r-0-20261124",
+    "INCR_4K-r-1-20261124",
+    "INCR_4K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "INCREMENTAL_PREFILL"
+  },
+  {
+   "addition_rendered_tokens": 16384,
+   "addition_target_tokens": 16384,
+   "category": "incremental",
+   "correctness_oracle": [
+    "the stream reached the engine's terminal marker",
+    "a legitimate finish reason was reported",
+    "the usage counters are present",
+    "the newly processed token count is reported"
+   ],
+   "marker_nonce": "20261124",
+   "marker_seed": "INCR_16K",
+   "min_sustained_tokens": null,
+   "name": "INCR_16K",
+   "output_budget_tokens": 256,
+   "prompt_rendered_tokens": 16384,
+   "prompt_sha256": "d9e1866f290e2e66a64ccfc6fcb2ef8c6bf896501b1640551cb95aae45b454db",
+   "prompt_target_tokens": 16384,
+   "repetition_identities": [
+    "INCR_16K-r-0-20261124",
+    "INCR_16K-r-1-20261124",
+    "INCR_16K-r-2-20261124"
+   ],
+   "sustained": false,
+   "temperature": 0,
+   "thinking": false,
+   "tool_choice": null,
+   "tools": false,
+   "workload_mode": "INCREMENTAL_PREFILL"
+  }
+ ],
+ "measurement_contract": {
+  "accepted_draft_tokens": "the engine's own count of the accepted drafted tokens, where exposed",
+  "actual_completion_tokens": "the engine's own count of the completion",
+  "actual_prompt_tokens": "the engine's own count of the prompt",
+  "cached_prompt_tokens": "the engine's own count of the prompt served from the cache",
+  "client_decode_tps": "completion_tokens / client_e2e_s",
+  "client_e2e_s": "the interval from the request to the end of the stream",
+  "client_ttft_s": "the interval from the request to the first SSE chunk that carries content",
+  "drafted_tokens": "the engine's own count of the drafted tokens, where exposed",
+  "engine_decode_ms": "the engine's own duration of the decode, in milliseconds",
+  "engine_decode_tps": "engine_decode_n / (engine_decode_ms / 1000)",
+  "engine_prefill_ms": "the engine's own duration of the prefill, in milliseconds",
+  "engine_prefill_tps": "engine_prefill_n / (engine_prefill_ms / 1000)",
+  "first_event_latency_s": "the interval to the first SSE chunk of any kind",
+  "first_reasoning_latency_s": "the interval to the first chunk that carries reasoning",
+  "first_tool_call_latency_s": "the interval to the first chunk that carries a tool-call delta",
+  "first_visible_content_latency_s": "the interval to the first chunk that carries non-reasoning content",
+  "inter_chunk_latency_s": "the interval between two consecutive chunks",
+  "newly_processed_tokens": "actual_prompt_tokens - cached_prompt_tokens",
+  "prefill_duration_is_never_derived_from_ttft": true,
+  "reasoning_tokens": "the engine's own count of the reasoning tokens, where exposed",
+  "sse_chunk_arrival_is_not_token_latency": true,
+  "time_per_output_token_s": "client_e2e_s / completion_tokens",
+  "token_level_timing_established": false
+ },
+ "provider_specific_differences": {
+  "basalt": {
+   "base_url": "http://127.0.0.1:18081",
+   "model": "qwen3.8-flash-next-iq3_s",
+   "speculative_decoding": "mtp"
+  },
+  "note": "the model alias is the only provider-specific difference; the logical request bodies are identical",
+  "strata": {
+   "base_url": "http://127.0.0.1:8080",
+   "model": "qwen3.8-flash-next-iq3_s",
+   "speculative_decoding": "dflash2"
+  }
+ },
+ "repetitions_per_cell": 3,
+ "request_parameters": {
+  "concurrency": 1,
+  "one_active_engine_at_a_time": true,
+  "stream": true,
+  "stream_options": {
+   "include_usage": true
+  },
+  "temperature": 0,
+  "thinking": false
+ },
+ "suite_sha256": "ae85538bee3c1c08c5b8b95ae1b1fd387da1805791b3b07dc02368a0cd470b1b",
+ "suite_version": "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01/suite-v3",
+ "tokenizer_dir": "/root/Strata-data/packs/iq3_s/tokenizer",
+ "warmups_per_cell": 1
+}

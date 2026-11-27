@@ -1,0 +1,43 @@
+[Unit]
+Description=The incumbent of the host ({{ basalt_strata_profile }})
+Documentation=https://github.com/jesdga95/basalt
+After=network-online.target
+Wants=network-online.target
+# The incumbent is the engine that serves the host while the Basalt
+# engine does not. It is restored by the lifecycle controller, and the
+# restoration must put it under **its own** ownership.
+#
+# The predecessor restored the incumbent with a program of the
+# controller: the program was a child of the controller, it belonged to
+# the control group of the activation's unit, and the service manager
+# killed it with that group when the unit ended. The restored incumbent
+# did not survive its own restoration.
+#
+# This unit is that ownership. The incumbent's processes belong to the
+# control group of this unit, and the service manager's cleanup of the
+# activation's unit never reaches them.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User={{ basalt_user }}
+Group={{ basalt_group }}
+Environment=HOME=/root
+# The incumbent's own control program starts and stops the incumbent.
+# The unit owns the processes that the control program leaves behind.
+ExecStart={{ basalt_strata_control_python }} {{ basalt_strata_control }} runtime start --profile {{ basalt_strata_profile }} --wait 1800
+ExecStop={{ basalt_strata_control_python }} {{ basalt_strata_control }} runtime stop --profile {{ basalt_strata_profile }}
+TimeoutStartSec={{ basalt_start_timeout }}
+TimeoutStopSec=120
+KillSignal=SIGTERM
+# The control group of this unit is cleaned up when the unit stops: the
+# incumbent's processes belong to it, and they must not survive it.
+KillMode=control-group
+StandardOutput=append:{{ basalt_logs_dir }}/incumbent.log
+StandardError=append:{{ basalt_logs_dir }}/incumbent.log
+
+[Install]
+# The unit is started by the lifecycle controller when the incumbent is
+# restored, and it is never enabled at boot: the incumbent is the
+# incumbent of the host, and its ownership is the controller's.
+WantedBy=multi-user.target

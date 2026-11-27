@@ -167,6 +167,62 @@
     mode: "0755"
   tags: [basalt, basalt_install, basalt_lifecycle]
 
+# --- the identity of the controller (the deployment gate) ------------------
+#
+# The controller is the **only** authority of the lifecycle, and it may
+# only mutate the incumbent when it is the **qualified** artifact. The
+# deployment therefore pins the identity of the qualified build, and it
+# refuses to install an executable whose identity differs.
+#
+# The predecessor left the identity empty, and the controller that was
+# actually installed was not the qualified build: the identity check
+# failed at the beginning of the campaign, and the defect was closed by
+# hand. The identity is now a **gate of the deployment**.
+- name: Require the identity of the qualified lifecycle controller
+  ansible.builtin.assert:
+    that:
+      - basaltctl_binary_sha256 | trim | length == 64
+    fail_msg: >-
+      the identity of the qualified lifecycle controller is not pinned. Set
+      basaltctl_binary_sha256 to the digest of the qualified build
+      (nim/basaltctl/build.sh prints it), because a controller whose
+      identity differs from the qualified artifact may not authorise the
+      mutation of the incumbent
+    success_msg: "the identity of the qualified lifecycle controller is pinned"
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+- name: Measure the distributed lifecycle controller
+  ansible.builtin.stat:
+    path: "{{ basaltctl_binary_source }}"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: basaltctl_source_digest
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+- name: Refuse to install a controller that is not the qualified artifact
+  ansible.builtin.assert:
+    that:
+      - basaltctl_source_digest.stat.checksum == basaltctl_binary_sha256 | trim
+    fail_msg: >-
+      the distributed lifecycle controller has the identity
+      {{ basaltctl_source_digest.stat.checksum | default('unknown') }} and the
+      qualified artifact has the identity {{ basaltctl_binary_sha256 }}. The
+      controller is the single authority of the lifecycle, and only the
+      qualified artifact may interrupt the incumbent
+    success_msg: "the distributed lifecycle controller is the qualified artifact"
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
+- name: Install the persistent service of the incumbent
+  ansible.builtin.template:
+    src: basalt_incumbent.service.j2
+    dest: "/etc/systemd/system/{{ basalt_incumbent_unit_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: [basalt, basalt_install, basalt_lifecycle]
+
 - name: Render the configuration of the lifecycle controller
   ansible.builtin.template:
     src: basaltctl.json.j2

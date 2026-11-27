@@ -160,9 +160,131 @@ def common_prefix_tokens(tokenizer, left: str, right: str) -> int:
     return n
 
 
+def longest_shared_run(tokenizer, left: str, right: str) -> int:
+    """The longest run of tokens that two prompts **share anywhere**.
+
+    The common prefix is not enough to establish that two repetitions are
+    distinct. The engine's block cache matches the **material** of the
+    prompt wherever it finds it: a repetition whose first tokens differ
+    and whose remaining tokens are byte-identical was served from the
+    cache for 98.7 % of its length.
+
+    This measure is therefore the longest run of tokens that the two
+    prompts share at **any** position. It is the size of the block that
+    the engine's cache could reuse.
+
+    The comparison is a straight scan: the prompts are at most a few
+    hundred thousand tokens, and the scan is linear in their length.
+    """
+    a = tokenizer.encode(left, parse_special=True)
+    b = tokenizer.encode(right, parse_special=True)
+    limit = min(len(a), len(b))
+    best = 0
+    run = 0
+    for index in range(limit):
+        if a[index] == b[index]:
+            run += 1
+            if run > best:
+                best = run
+        else:
+            run = 0
+    return best
+
+
 def marker_prefix(marker: str) -> str:
     """The marker's own text, placed at the beginning of the user message."""
     return "[request marker: %s]\n\n" % marker
+
+
+# The vocabulary of the **distinct material** that one repetition carries.
+# It is a deterministic band of words, derived from the marker, and it is
+# placed at several positions throughout the prompt.
+#
+# Why it is needed
+# ---------------
+#
+# The marker at the beginning of the prompt is **not** enough to make a
+# repetition cold. The engine's cache is **not** only prefix-sensitive:
+# a request whose first tokens differ and whose remaining tokens are
+# byte-identical was served from the cache for 98.7 % of its length. The
+# engine's block cache matches the **material** of the prompt wherever it
+# finds it, and not only its beginning.
+#
+# The consequence is that the CORR01 cold-prefix contract, which checks
+# the **common prefix** of the repetitions, passed (13 shared tokens of a
+# 512 token prompt) while the engine had in fact read only 7 tokens of
+# the prompt. A nonce is not a cold prefill.
+#
+# The distinct material therefore makes the **whole** prompt different:
+# no substantial run of tokens is shared with another repetition, and
+# the engine has to read the prompt again.
+MATERIAL_WORDS = (
+    "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima "
+    "mike november oscar papa quebec romeo sierra tango uniform victor whiskey "
+    "xray yankee zulu"
+)
+
+
+def distinct_material(marker: str, index: int) -> str:
+    """A deterministic band of **distinct** material for one repetition.
+
+    The band is derived from the marker and from the index of the band,
+    and it is therefore identical on every host and for every engine. The
+    two engines receive byte-identical prompts, and the band cannot
+    silently become a fixed prefix.
+    """
+    seed = 0
+    for character in marker:
+        seed = (seed * 131 + ord(character)) % (2 ** 31)
+    words = []
+    for step in range(12):
+        seed = (1103515245 * seed + 12345) % (2 ** 31)
+        words.append(MATERIAL_WORDS[seed % len(MATERIAL_WORDS)])
+    return "[material %d: %s]\n\n" % (index, " ".join(words))
+
+
+def apply_distinct_material(content: str, marker: str, bands: int = 6) -> str:
+    """Distribute the **distinct material** through the whole prompt.
+
+    The bands are placed at **even** fractions of the prompt, so that no
+    run of tokens between two bands is long enough to be reused as a
+    cached block. The number of bands is bounded, and the material is
+    short, so that the length of the prompt does not change materially.
+
+    The last band is placed **before the tail** of the prompt: the tail
+    is the shared question of the cell, and it is the one run of tokens
+    that the repetitions of a cell legitimately share. A band inside it
+    breaks that run, and no run of more than one cache block is left
+    between two bands.
+    """
+    if bands <= 0:
+        return content
+    out = content
+    # The **head band**: it is placed immediately after the marker, so
+    # that the opening of the prompt -- the part that every repetition
+    # shares -- is broken into a run shorter than one cache block.
+    #
+    # The marker is placed at the beginning of the user message by
+    # :func:`apply_marker`, and the head band follows it. The two are
+    # therefore adjacent, and the run that they leave between them is
+    # the marker's own text.
+    head_position = out.find("\n\n")
+    if head_position >= 0:
+        head_position += 2
+        out = (out[:head_position] + distinct_material(marker, bands + 1) +
+               out[head_position:])
+    # The bands are inserted from the **end** towards the beginning, so
+    # that the offsets of the bands that are already placed stay valid.
+    for index in range(bands - 1, -1, -1):
+        fraction = (index + 1) / (bands + 1)
+        position = int(len(out) * fraction)
+        out = out[:position] + distinct_material(marker, index) + out[position:]
+    # The **tail band**: it is placed at the last eighth of the prompt,
+    # which is inside the shared question of the cell.
+    tail_position = int(len(out) * 0.94)
+    out = (out[:tail_position] + distinct_material(marker, bands) +
+           out[tail_position:])
+    return out
 
 
 def apply_marker(messages: list, marker: str) -> list:

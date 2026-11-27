@@ -1,0 +1,9 @@
+61e90522bbf2e93c8a0067ffd14d137bbd46852912747f0bb979f1ee23ba9501  ./01-exit-report.md
+80d93b849c21060eae5d5be3c6d887bbff5e723370da65253af55dcc73de5654  ./raw/ansible-behaviour.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./raw/baseline-v2-report.err
+3ee1a2553e8b6ab3bcd1ae8a40acf2e3e2dcb8036c3fbd3e55ea12d43b75367e  ./raw/behaviour-host.log
+376e86fda04520e4be35523f6a39712a5017d15c93a40995df6c7dd4b19be1b7  ./raw/build-and-identity.log
+9cfcc6858fe92aa9537f57d8e9ca1fd9330776b0136a516171213671173a5b54  ./results/baseline-v2-report.json
+12852523dba5cafced7dd8a32f8225497f4c2caddc815894497028645e231b54  ./results/baseline-v2-report.md
+2259d241636d808dc0d256e123feb81aae1a5ff58c4d05063e0e9b32cd75dc63  ./results/dogfood-contract-v2.json
+0159d5aed1abc65e0b51576e6bf461209a80f582b2756ec5009ed0de433f7483  ./results/qualification.json

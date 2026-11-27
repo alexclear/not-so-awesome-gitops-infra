@@ -1,0 +1,161 @@
+.........................................................................................................................no case matched; nothing was measured
+/Volumes/UserData/Users/chistyakov/Projects/SPbNIX/not-so-awesome-argocd-infra/ansible/roles/basalt/files/harness.py:1114: ResourceWarning: unclosed file <_io.BufferedReader name='/private/var/folders/0g/mpt_55f524ndzxymkp20wjfc0000gn/T/clinemm-sandbox-temp-lcOLbY/tmpbsubexqs/suite.json'>
+  "suite_sha256": hashlib.sha256(open(args.suite, "rb").read()).hexdigest(),
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.................the comparison is invalid: mandatory requests failed: ['strata: PP512 repetition 0 failed (error)', 'strata: PP512 repetition 1 failed (error)', 'strata: PP512 repetition 2 failed (error)']
+.............
+----------------------------------------------------------------------
+Ran 151 tests in 4.036s
+
+OK
+{
+ "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
+ "corresponding_request_pairs": 3,
+ "expected_arms": [
+  "basalt",
+  "strata"
+ ],
+ "labels": [
+  "basalt",
+  "strata"
+ ],
+ "prefix_reuse": [
+  {
+   "case": "PP512",
+   "engines": {
+    "basalt": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    },
+    "strata": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    }
+   }
+  }
+ ],
+ "rejected_cold_cells": [],
+ "rules": {
+  "cold": "a cell appears in the cold table only when the harness accepted it",
+  "comparability": "two engines are compared on a cell only when their newly processed token counts agree within 5 %, repetition by repetition",
+  "drift": "no overall drift bound is derived from the prefill metrics alone",
+  "prefix_reuse": "the prefix-reuse figures are E2E-like measurements of a warm or an incremental cell and are not published as verified TTFT",
+  "sustained": "a decode cell is classified as sustained only when at least 512 tokens were actually generated, per repetition"
+ },
+ "suite_sha256": "suite-sha-256",
+ "sustained_decode": [],
+ "valid": true,
+ "verified_cold_prefill": [
+  {
+   "case": "PP512",
+   "comparable": true,
+   "engines": {
+    "basalt": {
+     "accepted": true,
+     "cached_tokens": 0,
+     "common_prefix_tokens_max": null,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens": 1000,
+     "ok": 3,
+     "prompt_tokens": 1000,
+     "reasons": [],
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    },
+    "strata": {
+     "accepted": true,
+     "cached_tokens": 0,
+     "common_prefix_tokens_max": null,
+     "e2e_s_median": 2.5,
+     "mode": "COLD_PREFILL",
+     "newly_processed_tokens": 1000,
+     "ok": 3,
+     "prompt_tokens": 1000,
+     "reasons": [],
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    }
+   },
+   "new_work_spread": 0.0,
+   "per_repetition": [
+    {
+     "comparable": true,
+     "left": 1000,
+     "repetition": 0,
+     "right": 1000,
+     "spread": 0.0
+    },
+    {
+     "comparable": true,
+     "left": 1000,
+     "repetition": 1,
+     "right": 1000,
+     "spread": 0.0
+    },
+    {
+     "comparable": true,
+     "left": 1000,
+     "repetition": 2,
+     "right": 1000,
+     "spread": 0.0
+    }
+   ]
+  }
+ ]
+}
+{
+ "act": "ACT-INFRA-BASALT-STRATA-COMPARISON-CORR01",
+ "corresponding_request_pairs": 3,
+ "expected_arms": [
+  "basalt",
+  "strata"
+ ],
+ "labels": [
+  "basalt",
+  "strata"
+ ],
+ "prefix_reuse": [
+  {
+   "case": "WARM_REUSE_16K",
+   "engines": {
+    "basalt": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "WARM_EXACT_REUSE",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    },
+    "strata": {
+     "cached_tokens_median": 0,
+     "e2e_s_median": 2.5,
+     "mode": "WARM_EXACT_REUSE",
+     "newly_processed_tokens_median": 1000,
+     "repetitions": 3,
+     "ttft_s_median": 1.5
+    }
+   }
+  }
+ ],
+ "rejected_cold_cells": [],
+ "rules": {
+  "cold": "a cell appears in the cold table only when the harness accepted it",
+  "comparability": "two engines are compared on a cell only when their newly processed token counts agree within 5 %, repetition by repetition",
+  "drift": "no overall drift bound is derived from the prefill metrics alone",
+  "prefix_reuse": "the prefix-reuse figures are E2E-like measurements of a warm or an incremental cell and are not published as verified TTFT",
+  "sustained": "a decode cell is classified as sustained only when at least 512 tokens were actually generated, per repetition"
+ },
+ "suite_sha256": "suite-sha-256",
+ "sustained_decode": [],
+ "valid": true,
+ "verified_cold_prefill": []
+}

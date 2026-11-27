@@ -153,6 +153,21 @@
   notify: Reload systemd
   tags: [basalt, basalt_activate]
 
+# The **persistent service of the incumbent**. The controller restores
+# the incumbent through this unit, and the unit is what owns the
+# incumbent's processes: a program of the controller would belong to the
+# controller's own control group, and the service manager would kill it
+# with that group when the activation's unit ended.
+- name: Install the persistent service of the incumbent
+  ansible.builtin.template:
+    src: basalt_incumbent.service.j2
+    dest: "/etc/systemd/system/{{ basalt_incumbent_unit_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: [basalt, basalt_activate]
+
 # --- the units are never stopped here ---------------------------------------
 #
 # The predecessor stopped the engine's unit and the reconciliation unit

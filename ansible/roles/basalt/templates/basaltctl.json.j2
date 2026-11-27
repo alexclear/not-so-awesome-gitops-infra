@@ -7,7 +7,12 @@
     "control": "{{ basalt_strata_control }}",
     "python": "{{ basalt_strata_control_python }}",
     "profile": "{{ basalt_strata_profile }}",
-    "process_match": "{{ basalt_incumbent_process_match }}"
+    "process_match": "{{ basalt_incumbent_process_match }}",
+    "unit": "{{ basalt_incumbent_unit_name }}"
+  },
+  "controller": {
+    "path": "{{ basaltctl_binary }}",
+    "sha256": "{{ basaltctl_binary_sha256 | trim }}"
   },
   "engine": {
     "base_url": "http://{{ basalt_bind_host }}:{{ basalt_port }}",
@@ -15,7 +20,8 @@
     "model": "{{ basalt_model_alias }}",
     "expected_context": {{ basalt_max_context }},
     "log_path": "{{ basalt_logs_dir }}/engine.log",
-    "residency_components": ["experts_gpu=resident", "experts_ram=resident", "experts_file=absent", "ple_ram=resident", "ple_direct=absent"]
+    "cache_dir": "{{ basalt_engine_cache_dir }}",
+    "residency_components": ["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent", "ple_ram=resident", "ple_direct=absent"]
   },
   "artifact": {
     "path": "{{ basalt_model_pack }}",

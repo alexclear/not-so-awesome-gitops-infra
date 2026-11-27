@@ -114,6 +114,39 @@ OK = "ok"
 COLD_MAX_SHARED_FRACTION = 0.02
 DISCLOSED_TEMPLATE_PREFIX_TOKENS = 64
 
+# The size of the engine's own **cache block**, in tokens.
+#
+# The value is **observed** on the engines of this deployment: a prompt
+# of 685 tokens was served from the cache for 678 of its tokens, and a
+# prompt of 4273 tokens was not served from the cache at all. The
+# engine therefore hashes its prompt into blocks of about a thousand
+# tokens, and a prompt that is shorter than one block is matched by the
+# cache whenever the block is present.
+#
+# The figure is the granularity at which a shared run becomes a reuse,
+# and it is the limit of the shared-material check and the threshold of
+# the structural check.
+#
+# It is **disclosed**, and the authority for the coldness of a
+# repetition is the engine's own cached share and the engine's own
+# prefill count.
+COLD_MAX_SHARED_BLOCK_TOKENS = 1024
+
+# The **fraction** of the prompt that the repetitions may share in a
+# single run of tokens.
+#
+# A long prompt inevitably repeats its vocabulary: the frozen filler of
+# the suite has a hundred words, and a ninety-six-thousand token prompt
+# cycles that vocabulary about a thousand times. A run of fourteen
+# thousand identical tokens is therefore not evidence of contamination:
+# the engine's own counters showed that it read the whole prompt.
+#
+# The fraction is a **bound**, not a target: the authority for the
+# coldness of a repetition is the engine's own cached share and the
+# engine's own prefill count, and this check only refuses a prompt
+# whose repetitions share a **material** part of themselves.
+COLD_MAX_SHARED_RUN_FRACTION = 0.20
+
 
 def read_key(path: str) -> str:
     with open(path, "r", encoding="utf-8") as handle:
@@ -182,10 +215,23 @@ def iter_stream(lines, deadline: float | None = None, monotonic=time.monotonic,
     A counter that excluded the request duration could be defeated by a
     stream that keeps emitting events forever; an overall deadline cannot.
 
+    A **partial line** is not an event. The transport may deliver the
+    bytes of one line in more than one read, and a half-delivered line
+    carries no complete payload. The predecessor treated every delivered
+    fragment as a line, and the first-event timestamp could then be taken
+    from half of a line -- and a fragment that happens to start with
+    ``data:`` was parsed as if it were a whole payload.
+
     A malformed payload is **not** dropped: it becomes an event with an
     ``error``, and the record's terminal state becomes ``malformed_stream``.
     """
+    pending = ""
     for raw in lines:
+        # The deadline is checked **before** the event is delivered and
+        # **after** the transport returned. A transport that blocked for
+        # a long time and then delivered a line is caught by the second
+        # check: the deadline is the **overall** deadline, and the time
+        # that the read spent is part of it.
         if deadline is not None and monotonic() > deadline:
             elapsed = monotonic() - (started if started is not None else deadline)
             raise StreamDeadlineExceeded(
@@ -194,6 +240,13 @@ def iter_stream(lines, deadline: float | None = None, monotonic=time.monotonic,
             text = raw.decode("utf-8", "replace")
         else:
             text = raw
+        # A line is terminated by a newline. A fragment that carries no
+        # newline is the **beginning** of a line, and it is accumulated.
+        if not text.endswith("\n"):
+            pending += text
+            continue
+        text = pending + text
+        pending = ""
         text = text.rstrip("\n")
         if not text.startswith("data:"):
             continue
@@ -207,6 +260,9 @@ def iter_stream(lines, deadline: float | None = None, monotonic=time.monotonic,
             yield StreamEvent(payload=json.loads(payload))
         except json.JSONDecodeError as exc:
             yield StreamEvent(error="malformed_sse: %s" % exc)
+    # The stream ended in the middle of a line. The fragment is carried
+    # by the transport, and it is **not** a payload: it is discarded, and
+    # the premature end of the stream is reported by the caller.
 
 
 class StreamDeadlineExceeded(Exception):
@@ -341,7 +397,22 @@ def cases_of_mode(case: dict, mode: str) -> list:
             # The predecessor's placement. It is used only to reproduce the
             # predecessor's defect and to show that this harness detects it.
             return promptlib.apply_marker_legacy(base, case["_marker"])
-        return promptlib.apply_marker(base, case["_marker"])
+        out = promptlib.apply_marker(base, case["_marker"])
+        # The **distinct material** is distributed through the whole
+        # prompt. The marker at the beginning is not enough: the engine's
+        # cache matches the material of the prompt wherever it finds it,
+        # and a repetition whose first tokens differ and whose remaining
+        # tokens are identical was served from the cache for 98.7 % of
+        # its length.
+        bands = int(case.get("distinct_material_bands", 6))
+        if bands > 0:
+            out = [dict(m) for m in out]
+            for message in out:
+                if message.get("role") == "user":
+                    message["content"] = promptlib.apply_distinct_material(
+                        message.get("content") or "", case["_marker"], bands)
+                    break
+        return out
     if mode == WARM_EXACT_REUSE:
         return [dict(m) for m in base]
     if mode == INCREMENTAL_PREFILL:
@@ -439,7 +510,18 @@ def run_case(
         if transport is not None:
             response = transport(request, body)
         else:
-            response = urllib.request.urlopen(request, timeout=timeout)
+            # The **socket timeout** is bounded by the overall deadline.
+            # The predecessor used the whole socket timeout, and a
+            # transport that delivered nothing blocked the measurement
+            # for the whole of it: the overall deadline was therefore
+            # only able to interrupt a stream that kept **emitting**, and
+            # never a read that was **blocked**.
+            #
+            # The socket timeout is the remaining time of the overall
+            # deadline, and it is never longer than it.
+            remaining = deadline - time.monotonic()
+            socket_timeout = max(1.0, min(float(timeout), remaining))
+            response = urllib.request.urlopen(request, timeout=socket_timeout)
         with response as opened:
             record["http_status"] = getattr(opened, "status", 200)
             first_event = None
@@ -704,6 +786,97 @@ def validate_cold_cell(cell: dict) -> dict:
             check["verdict"] = "pass"
     report["checks"]["common_prefix"] = check
 
+    # 1b. the **distinct material** of the repetitions.
+    #
+    # The common prefix is not enough to establish that the repetitions
+    # are distinct. The engine's block cache matches the material of the
+    # prompt wherever it finds it, and a repetition whose first tokens
+    # differ and whose remaining tokens are byte-identical was served
+    # from the cache for 98.7 % of its length: the prefix check passed
+    # (13 shared tokens of a 512 token prompt) while the engine had read
+    # only 7 tokens.
+    #
+    # The measure is therefore the longest run of tokens that the
+    # repetitions share **anywhere**. The limit is **proportional** to
+    # the prompt: a long prompt inevitably repeats its vocabulary, and a
+    # fixed limit would reject a prompt whose material is distinct and
+    # whose filler simply cycles.
+    #
+    # The limit is a **fraction** of the prompt, and it is bounded from
+    # below by the size of one cache block: a run that is shorter than
+    # one block cannot be reused as a cached block.
+    #
+    # This check is **advisory** for the prompt and **authoritative**
+    # through the engine's own counters below: the engine's cached share
+    # and the engine's own prefill count are the evidence that the
+    # repetition was cold, and they are never overridden by a prompt
+    # measure.
+    run = cell.get("longest_shared_run_tokens_max")
+    run_check = {"measured": run, "limit_fraction": COLD_MAX_SHARED_RUN_FRACTION}
+    if run is None or prompt_tokens is None:
+        run_check["verdict"] = "not_measured"
+        report["reasons"].append("the shared material of the repetitions was not measured")
+        report["accepted"] = False
+    else:
+        # The limit is the **fraction** of the prompt. A long prompt
+        # inevitably cycles its vocabulary, and the fraction is what
+        # distinguishes a cycling vocabulary from a reused prefix.
+        #
+        # For a prompt that is only a few blocks long, the limit is
+        # additionally bounded by **one block**: a shared run of a whole
+        # block is a block that the cache can reuse, and a short prompt
+        # has no vocabulary to cycle.
+        limit = int(COLD_MAX_SHARED_RUN_FRACTION * prompt_tokens)
+        if prompt_tokens <= COLD_MAX_SHARED_BLOCK_TOKENS * 4:
+            limit = min(limit, COLD_MAX_SHARED_BLOCK_TOKENS)
+        limit = max(limit, 64)
+        run_check["limit_tokens"] = limit
+        if run > limit:
+            run_check["verdict"] = "fail"
+            report["reasons"].append(
+                "the repetitions share a run of %d tokens anywhere in a %d token prompt; "
+                "the limit is %d" % (run, prompt_tokens, limit))
+            report["accepted"] = False
+        else:
+            run_check["verdict"] = "pass"
+    report["checks"]["shared_material_run"] = run_check
+
+    # 1c. the **structural** possibility of a cold prefill.
+    #
+    # A prompt that is **shorter than one cache block** hashes into a
+    # single block, and the engine's block cache therefore matches it
+    # whenever the block is already present: the repetition is served
+    # from the cache and the engine reads almost nothing. The live
+    # engine showed it: a 685 token prompt was served with
+    # ``cached=678`` and ``engine_prefill_n=7``, on **every** repetition
+    # and on the warm-up as well.
+    #
+    # The cell is therefore **not** a cold-prefill measurement at all,
+    # and it is reported as **structurally incapable** rather than as a
+    # failure or as a success. It is a property of the prompt's size,
+    # and it is disclosed.
+    # The **actual** transmitted prompt is the one that counts: the
+    # rendered target is the length of the frozen prompt, and the
+    # transmitted prompt carries the marker and the distinct material on
+    # top of it.
+    actual_prompt = prompt_tokens
+    for run in ok_runs:
+        if run.get("prompt_tokens"):
+            actual_prompt = max(actual_prompt, run["prompt_tokens"])
+    structural = {"prompt_tokens": prompt_tokens,
+                  "actual_prompt_tokens": actual_prompt,
+                  "cache_block_tokens": COLD_MAX_SHARED_BLOCK_TOKENS}
+    if actual_prompt is not None and actual_prompt <= COLD_MAX_SHARED_BLOCK_TOKENS:
+        structural["verdict"] = "incapable"
+        structural["reason"] = ("the prompt is shorter than one cache block; the engine's "
+                                 "block cache matches it and the repetition cannot be cold")
+        report["checks"]["structural_coldness"] = structural
+        report["accepted"] = False
+        report["reasons"].append(structural["reason"])
+    else:
+        structural["verdict"] = "possible"
+        report["checks"]["structural_coldness"] = structural
+
     # 2. the engine's cache counters
     cache_check = {"counter_known": True, "cached_share_max": None, "repairs": []}
     for run in ok_runs:
@@ -844,12 +1017,43 @@ def measure_case(case: dict, base_url: str, key: str, model: str, timeout: int,
             # prefix, and it is reported as such rather than guessed.
             shared = promptlib.count_tokens(tokenizer, base)
         cell["common_prefix_tokens_max"] = shared
+        # The longest run of tokens that the repetitions share **anywhere**.
+        # The common prefix is not enough: the engine's cache matches the
+        # material of the prompt wherever it finds it.
+        if len(rendered) > 1:
+            cell["longest_shared_run_tokens_max"] = min(
+                promptlib.longest_shared_run(tokenizer, base, other)
+                for other in rendered[1:])
+        else:
+            cell["longest_shared_run_tokens_max"] = None
     else:
         cell["common_prefix_tokens_max"] = None
+        cell["longest_shared_run_tokens_max"] = None
 
     if mode == COLD_PREFILL:
         cell["cold_validation"] = validate_cold_cell(cell)
     return cell
+
+
+def cell_measures_cold_prefill(cell: dict) -> bool:
+    """Whether a cell is a **cold prefill** measurement.
+
+    The cold contract is about the **prefill**: it establishes that the
+    engine really read the prompt. A cell that measures the **decode**
+    -- a sustained generation, a structured answer, a tool call -- has a
+    short prompt by construction, and the prompt is not what the cell
+    measures.
+
+    The predecessor applied the contract to every cell of the mode
+    ``COLD_PREFILL``, and a sustained-decode cell therefore failed it
+    for a reason that had nothing to do with the decode it measured.
+
+    The classification is explicit: the cell declares its own
+    ``category``, and a cell of the category ``performance`` is a cold
+    prefill measurement. A cell of any other category measures
+    something else, and its prompt is recorded as it is.
+    """
+    return cell.get("category") == "performance"
 
 
 def main() -> int:
@@ -865,7 +1069,9 @@ def main() -> int:
                         help="the socket read timeout, in seconds")
     parser.add_argument("--deadline", type=int, default=None,
                         help="the overall request deadline, in seconds")
-    parser.add_argument("--only", default=None, help="run only the cases whose name matches")
+    parser.add_argument("--only", default=None,
+                        help="run only the cases whose name matches; several names "
+                             "are separated by a comma")
     parser.add_argument("--label", default="unknown", help="engine label for the record")
     parser.add_argument("--tokenizer-dir", default=None,
                         help="the model's tokenizer directory; required to measure the "
@@ -889,7 +1095,13 @@ def main() -> int:
 
     cases = suite["cases"]
     if args.only:
-        cases = [c for c in cases if args.only in c["name"]]
+        # The **abbreviated** control suite of an arm names several cells,
+        # and the suite identity must not change with the selection: the
+        # cells are selected out of the one frozen suite, and the arm
+        # therefore carries the same suite identity as the others.
+        wanted = [name.strip() for name in args.only.split(",") if name.strip()]
+        cases = [c for c in cases
+                 if any(wanted_name in c["name"] for wanted_name in wanted)]
     if args.legacy_marker:
         for case in cases:
             case["_legacy_marker"] = True
@@ -908,6 +1120,11 @@ def main() -> int:
 
     results = []
     failures = []
+    # The **disclosures**: the observations that do not fail the run but
+    # that the report must carry. A cell that is not a cold prefill
+    # measurement, and a cold prefill cell that is structurally
+    # incapable of being cold, are disclosed and not hidden.
+    disclosures = []
     for case in cases:
         mode = args.mode or case.get("mode", COLD_PREFILL)
         if mode == COLD_PREFILL and tokenizer is None:
@@ -933,8 +1150,17 @@ def main() -> int:
                                    run.get("terminal_state")))
         validation = cell.get("cold_validation")
         if validation is not None and not validation.get("accepted"):
-            failures.append("%s: the cold-prefix contract was not met (%s)"
-                            % (case["name"], "; ".join(validation.get("reasons") or [])))
+            # A cell that is not a cold prefill measurement does not fail
+            # the run: the reason is recorded, and the measurement is
+            # published with the reason beside it.
+            if cell_measures_cold_prefill(cell):
+                failures.append("%s: the cold-prefix contract was not met (%s)"
+                                % (case["name"], "; ".join(validation.get("reasons") or [])))
+            else:
+                disclosures.append(
+                    "%s: the cell is not a cold prefill measurement and the cold contract "
+                    "does not apply (%s)"
+                    % (case["name"], "; ".join(validation.get("reasons") or [])))
 
     payload = {
         "suite_version": SUITE_VERSION,
@@ -945,7 +1171,8 @@ def main() -> int:
         "suite_sha256": hashlib.sha256(open(args.suite, "rb").read()).hexdigest(),
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "results": results,
-        "gate": {"passed": not failures, "failures": failures},
+        "gate": {"passed": not failures, "failures": failures,
+                 "disclosures": disclosures},
     }
     with open(args.output, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, indent=1, sort_keys=True)

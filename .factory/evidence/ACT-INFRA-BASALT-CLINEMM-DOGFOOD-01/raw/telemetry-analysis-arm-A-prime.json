@@ -1,0 +1,67 @@
+{
+ "act": "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01",
+ "gpu": {
+  "memory_clock_mhz": {
+   "max": 13801.0,
+   "median": 13801.0,
+   "min": 405.0
+  },
+  "memory_used_mib": {
+   "max": 15277.0,
+   "median": 15271.0,
+   "min": 15235.0
+  },
+  "power_w": {
+   "max": 176.63,
+   "median": 118.28,
+   "min": 7.59
+  },
+  "sm_clock_mhz": {
+   "max": 2835.0,
+   "median": 2775.0,
+   "min": 180.0
+  },
+  "temperature_c": {
+   "max": 73.0,
+   "median": 59.0,
+   "min": 40.0
+  },
+  "utilization_percent": {
+   "max": 100.0,
+   "median": 100.0,
+   "min": 0.0
+  },
+  "uuid": "GPU-56ab2193-c7b6-195e-8322-26d2ef341498"
+ },
+ "host": {
+  "block_device_read_bytes_delta": 117792768.0,
+  "cpu_utilization": {
+   "max": 50.9,
+   "median": 4.48,
+   "min": 0.16
+  },
+  "mem_available_bytes": {
+   "max": 39789268992.0,
+   "median": 35431759872.0,
+   "min": 33614061568.0
+  },
+  "swap_in_delta": 0.0,
+  "swap_out_delta": 0.0
+ },
+ "process_tree": {
+  "major_page_faults_delta": 0.0,
+  "read_bytes_delta": 47213260.0,
+  "rss_bytes": {
+   "max": 92904333312.0,
+   "median": 91054968832.0,
+   "min": 85974671360.0
+  }
+ },
+ "rules": {
+  "no_page_cache_is_dropped": true,
+  "the_engine_reported_placement_is_not_compared_with_the_process_rss": true,
+  "the_reads_are_not_attributed_without_evidence": true
+ },
+ "samples": 722,
+ "span_s": 744.933
+}

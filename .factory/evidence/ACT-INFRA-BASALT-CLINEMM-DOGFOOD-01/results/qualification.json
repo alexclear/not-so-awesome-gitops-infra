@@ -1,0 +1,250 @@
+{
+ "act": "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01",
+ "activation": {
+  "attempts": 2,
+  "first_attempt": {
+   "cause": "the installed controller was NOT the qualified build: it predated the last change of nim/basaltctl/src/model.nim by four minutes, and its digest did not match the recorded qualified identity. The P0.1 controller identity check therefore FAILED and the activation was never a qualified activation.",
+   "controller_sha256": "004d053906d05cc0a6452523637c997c580e9535d3f4518d7c89344d67c9d8a2",
+   "incident": "the incumbent that the failed activation restored was a child of the service unit and was killed with the unit's control group when the unit ended; the incumbent was then started again through its own control program",
+   "outcome": "the readiness timed out and the controller restored the incumbent by itself",
+   "recovery": "the controller restored Strata by itself and the recovery record reached RESTORED"
+  },
+  "qualified_attempt": {
+   "controller_sha256": "d65299d563af6fabab36f348e36accc799faf2e1ca0d8753d17fb7b02d63ae4a",
+   "evidence": "raw/controller/activate-report.jsonl",
+   "operation_id": "2237e881dd20dd15f39c52c73f95e42ca78ca7370a4b832f64abbe2537a62c8b",
+   "phase": "COMMITTED",
+   "readiness": {
+    "experts_fallback": "absent (the file tier is 0.0 GiB and the swaps read no file)",
+    "experts_gpu": "resident (4803 of 4803 slots in VRAM)",
+    "experts_ram": "resident (47.57 GiB, 47.57 GiB pinned)",
+    "inference": "ok, 200",
+    "loaded": true,
+    "max_context": 131072,
+    "model": "qwen3.8-flash-next-iq3_s",
+    "observed": true,
+    "ple_direct": "absent (the PLE table is mapped, not read from the drive)",
+    "ple_ram": "resident (the PLE table is locked in RAM)"
+   }
+  }
+ },
+ "baseline_detail": "arm A (Strata): 20 of 20 cells valid, the gate passed; arm B (Basalt): 20 of 20 cells valid, the gate passed; arm A' (the drift control): 7 of 7 cells valid, the gate passed; the two full arms carried the same suite identity and the same request digest in all 60 paired repetitions",
+ "baseline_qualification": "QUALIFIED",
+ "cancellation_qualification": "INDETERMINATE",
+ "controller": {
+  "compiler": "Nim Compiler Version 2.2.4",
+  "cross_compiler": "zig cc 0.16.0 (x86_64-linux-gnu)",
+  "executable_sha256": "d65299d563af6fabab36f348e36accc799faf2e1ca0d8753d17fb7b02d63ae4a",
+  "fixture_executed_on": "192.168.50.111",
+  "fixture_exit_code": 0,
+  "fixture_failures": 0,
+  "fixture_passes": 63,
+  "fixture_scenarios": 63,
+  "fixture_sha256": "c4c03948b4e415aa68f9d0203aec23a953812f25721787f43d53bc25b35ae6db",
+  "installed_path": "/opt/basalt/bin/basaltctl",
+  "installed_sha256_verified": true,
+  "name": "basaltctl",
+  "no_compiler_installed_on_the_inference_host": true,
+  "source": "nim/basaltctl",
+  "target": "linux/amd64"
+ },
+ "dogfood_detail": "only the Basalt arm ran: T1 and T2 exhausted their 720 s budget (47 and 58 tool calls) and T3 was cut short by the restoration of the incumbent; the acceptance oracle of the frozen repository is RED at the frozen commit itself (TestClosureCLIEndToEndSubprocess), so an acceptance failure is not attributable to the agent and the dogfood cannot decide between the two engines",
+ "dogfood_qualification": "PARTIAL",
+ "engine": {
+  "expected_context": 131072,
+  "model_alias": "qwen3.8-flash-next-iq3_s",
+  "model_pack": "/opt/basalt/models/Qwen3.8-Flash-Next-IQ3_S.basalt",
+  "model_pack_sha256": "c06315f6fb4ebc1c9fa577e5227743df244558ed023a9fc6c741bd06e68f00b0",
+  "name": "Basalt",
+  "path": "/opt/basalt/basalt-v0.5.7-linux-x64",
+  "release": "v0.5.7",
+  "speculative_decoding": "mtp",
+  "state": "installed and stopped"
+ },
+ "final_host_state": {
+  "activate_unit": "inactive",
+  "basalt_unit": "inactive",
+  "engine": "Basalt installed and stopped",
+  "gpu": "15138 MiB held by the incumbent; the allocations of the engine are released",
+  "incumbent": "Strata running and verified (a meaningful authenticated inference answered 'ready')",
+  "mem_available_kib": 34584616,
+  "recovery_obligation": "none (the record is RESTORED)",
+  "swap": "absent"
+ },
+ "host": {
+  "compute_capability": "12.0",
+  "driver": "580.126.09",
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "gpu_memory_mib": 16311,
+  "host_ram_bytes": 101146673152,
+  "host_ram_gib": 94.2,
+  "kernel": "6.17.0-19-generic x86_64",
+  "mem_available_kib": 38233260,
+  "memory_psi": "some avg10=0.00 avg60=0.00 avg300=0.00",
+  "name": "asus-x99-deluxe-ii",
+  "oom_kills": 6,
+  "swap": "absent",
+  "transparent_hugepage": "madvise"
+ },
+ "incumbent": {
+  "binary": "/root/.local/share/strata/components/engine/0.1.60-linux-x86_64-cuda-cuda13/strata",
+  "draft": "dflash2",
+  "draft_conf": 0.7,
+  "draft_model": "/root/Strata-data/dflash2/qwen3.8-flash-next-dflash2.q4_0-selq4.pack",
+  "engine": "Strata",
+  "expert_cache": "auto",
+  "kv": "int8",
+  "kv_resident": 32768,
+  "max_context": 131072,
+  "model": "qwen3.8-flash-next-iq3_s",
+  "pack": "/root/Strata-data/packs/iq3_s",
+  "spec": 6,
+  "verified": true,
+  "vram_mib": 15144
+ },
+ "model_provenance_limitations": "the model pack was verified by its recorded digest and by its size before the campaign and it was not re-hashed while an engine was running; the pack of the incumbent is the operator's own and its provenance is not established by this ACT",
+ "p0_2_command_executor": {
+  "corrections": [
+   "the child is reaped exactly once, and the status of the first successful wait is the status of the command",
+   "an interrupted wait is retried and never becomes a second reap",
+   "a wait error is reported and never becomes a silent success",
+   "the normal exit, the signal termination, the timeout and the spawn failure are four distinct observations",
+   "the capture is bounded and the truncation is recorded",
+   "the capture is created exclusively (O_CREAT|O_EXCL) with mode 0600",
+   "the capture files are removed and their size is recorded before they go",
+   "a persistent descendant writes to a managed log, not to the capture",
+   "the predecessor's SIGPIPE correction is preserved: the capture is a file and never a pipe"
+  ],
+  "defect": "the child was reaped with waitpid(WNOHANG) and then waited for again; the second wait discarded the status of the first",
+  "status": "CLOSED",
+  "witnesses": [
+   "successful exit",
+   "nonzero exit",
+   "signal termination",
+   "timeout",
+   "output exceeding the capture limit",
+   "persistent descendant writing after its launcher exits"
+  ]
+ },
+ "p0_3_lifecycle_boundaries": {
+  "additional_defect_found": {
+   "defect": "the discovery of the engine's own log used a NON-RECURSIVE walk: the log is one level below the cache directory, in a directory that is named by the digest of the model. The walk therefore never found it, the invocation-specific boundary was never established, the evidence of the residency was absent, and the readiness of the engine could never be satisfied however long it waited.",
+   "diagnostic": "raw/controller/probeD-linux (it printed an empty boundary path and a boundary of -1)",
+   "fix": "the recursive walk, and the fixture witness 'the log of the model is found in the nested directory of the cache'",
+   "witness": "nim/basaltctl/tests/test_lifecycle.nim"
+  },
+  "boundaries": [
+   {
+    "boundary": "emergency restoration positively establishes Basalt's absence and the release of the conflicting resources",
+    "evidence": "ansible/roles/basalt/files/restore-incumbent.sh: the absence requires three observations -- the unit's state is known and not active, the engine has no process, and the GPU ledger is empty -- and an unobservable state fails closed",
+    "id": 1
+   },
+   {
+    "boundary": "the residency log provenance uses an invocation-specific boundary established before the startup",
+    "evidence": "nim/basaltctl/src/backend.nim: preStartLogBoundary records the size of the engine's log before the start; the retrospective discovery of the last historical header is refused and the evidence is absent when no boundary was established",
+    "id": 2
+   },
+   {
+    "boundary": "operation IDs and contract digests use printable hexadecimal encoding, with safe compatibility handling for existing records",
+    "evidence": "nim/basaltctl/src/sha256.nim and store.nim: the digest is lowercase hexadecimal; the predecessor's raw-byte encoding is still accepted for the existing records",
+    "id": 3
+   },
+   {
+    "boundary": "malformed expert fallback counters, contradictory residency observations and partial RAM complements fail closed",
+    "evidence": "nim/basaltctl/src/backend.nim: a malformed counter is indeterminate, an arena and a file mapping together are indeterminate, and a partial complement is never a full residency",
+    "id": 4
+   }
+  ],
+  "status": "CLOSED"
+ },
+ "p0_4_harness_qualification": {
+  "cold_prefix_defect_found_and_closed": {
+   "correction": "the repetitions carry distinct material that is distributed through the whole prompt, and the cold contract rejects a cell whose repetitions share a run longer than one cache block",
+   "defect": "the CORR01 cold contract checked only the common prefix of the repetitions; the engine's block cache is not only prefix-sensitive, and a repetition whose first tokens differ and whose remaining tokens are identical was served from the cache for 98.7 % of its length",
+   "evidence": "the live Strata engine served repetition 0 of PP512 with cached=527 of 534 tokens while the prefix check passed with 13 shared tokens of a 512 token prompt",
+   "verification": "after the correction the engine reports cached=0 and reads the whole prompt on every repetition"
+  },
+  "defects_closed": [
+   "the deadline could not interrupt a blocked read: the socket timeout is now bounded by the remaining time of the overall deadline",
+   "a partial line was treated as an event: the fragments of one line are now accumulated until the line is complete",
+   "a duplicated cell or a duplicated repetition was not rejected by the comparison code"
+  ],
+  "historical_buffered_sse_defect_absent": true,
+  "properties": [
+   "SSE events are delivered lazily",
+   "first-event timestamps occur before subsequent events and EOF",
+   "first reasoning, visible content and tool-call events are distinguished",
+   "overall monotonic deadlines interrupt blocked reads and partial-line delivery",
+   "stream termination and finish reasons are validated",
+   "missing mandatory token counters invalidate the corresponding measurement",
+   "actual transmitted request identity is recorded",
+   "warm-up failures cannot be ignored",
+   "mandatory failed requests cannot disappear during aggregation",
+   "comparison code rejects missing, duplicate or mismatched workload membership"
+  ],
+  "status": "CLOSED",
+  "tests": "238 tests of 11 suites pass"
+ },
+ "p0_5_frozen_manifest": {
+  "cases": 20,
+  "historical_cases_unchanged": 14,
+  "manifest_sha256": "a5382bdd695c99e82525d56c89ab36046dd1b321cd127a9babbdec38d4fa3a5b",
+  "new_cases": [
+   "REPLAY_64K",
+   "REPLAY_96K",
+   "INCR_50",
+   "INCR_512",
+   "INCR_4K",
+   "INCR_16K"
+  ],
+  "repetitions_per_cell": 3,
+  "status": "CLOSED",
+  "suite_sha256": "743cd3c1f29c8fb975b738ad860fbbbebe605175e510a041a1dd26a8d93eeccb",
+  "suite_version": "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01/suite-v3"
+ },
+ "p0_6_maintenance_authorization": {
+  "effective_internal_deadlines": true,
+  "functional_out_of_band_recovery_path": true,
+  "no_conflicting_active_inference_clients": true,
+  "no_full_pack_hashing_while_running": true,
+  "no_unresolved_recovery_obligation": true,
+  "operator_authorization": "the operator requested the campaign and the maintenance window",
+  "safe_controller_installation_path": "/opt/basalt/bin/basaltctl, replaced in place and validated before the activation",
+  "status": "AUTHORIZED",
+  "sufficient_host_memory_headroom": "37 GiB available",
+  "verified_restoration_contract": true
+ },
+ "predecessor": {
+  "act": "ACT-INFRA-BASALT-LIVE-QUAL01",
+  "evidence": ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/",
+  "note": "the predecessor's evidence is preserved and is not modified; the CORR01 results remain historical observations and are not the authoritative current baseline",
+  "preserved": true,
+  "verdict": "LIVE_LIFECYCLE_QUALIFIED"
+ },
+ "repository": {
+  "branch": "main",
+  "head": "816c8b534d36b53af2fa9c11335efacfd90ed0cd",
+  "tree": "fd549bef80ef8a8b44ec42ee5f09960efb3a2f8b",
+  "working_tree": "modified: the P0.2, P0.3, P0.4 and P0.5 corrections are uncommitted; the predecessor's evidence and every unrelated change are preserved"
+ },
+ "resource_measurement_limitations": "the host-side instruments are identical for the two engines, but the GPU energy is not integrated over the measured window and it is reported as NOT_MEASURED",
+ "restoration": {
+  "attempts": 1,
+  "evidence": "raw/controller/restore-report.json",
+  "last_error": "",
+  "path": "the authoritative Nim lifecycle: /opt/basalt/bin/basaltctl restore",
+  "phase": "RESTORED"
+ },
+ "scope": {
+  "concurrency_sweep": false,
+  "engine_upgrades": false,
+  "lifecycle_architectural_rewrite": false,
+  "matched_speculation_benchmark_matrix": false,
+  "model_downloads_or_conversions": false,
+  "new_general_purpose_framework": false,
+  "notes": "the existing benchmark tooling remained Python; the Nim migration is confined to the host-local lifecycle controller",
+  "python_benchmark_tooling_migrated_to_nim": false,
+  "tuning_sweep": false
+ },
+ "verdict": "PENDING"
+}

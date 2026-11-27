@@ -5,8 +5,6 @@
 ## algorithm, so that the verification needs no third-party dependency and
 ## no external binary on the inference host.
 
-import std/strutils
-
 const
   Sha256K: array[64, uint32] = [
     0x428a2f98'u32, 0x71374491'u32, 0xb5c0fbcf'u32, 0xe9b5dba5'u32,
@@ -90,7 +88,15 @@ proc update(state: var Sha256State, data: openArray[byte]) =
       state.length += 512
       state.buffered = 0
 
-proc finish(state: var Sha256State): string =
+proc finishCore(state: var Sha256State): array[8, uint32] =
+  ## The padding of the last block, the final compression and the words
+  ## of the digest.
+  ##
+  ## The padding and the final compression are **shared** by the two
+  ## encodings: the digest is the digest, and the legacy encoding is an
+  ## encoding of it. A legacy encoding that was computed from the state
+  ## *before* the final compression was not an encoding of the digest at
+  ## all.
   let bitLength = state.length + uint64(state.buffered) * 8
   state.buffer[state.buffered] = 0x80'u8
   state.buffered += 1
@@ -106,20 +112,93 @@ proc finish(state: var Sha256State): string =
   for i in 0 ..< 8:
     state.buffer[56 + i] = byte((bitLength shr (56 - i * 8)) and 0xff'u64)
   compress(state, state.buffer)
+  state.h
+
+proc finish(state: var Sha256State): string =
+  ## The **raw** digest, as 32 bytes in the big-endian order of the
+  ## digest.
+  let words = finishCore(state)
+  var digest = newString(32)
+  var index = 0
+  for word in words:
+    for shift in countdown(24, 0, 8):
+      digest[index] = char((word shr shift) and 0xff'u32)
+      index += 1
+  digest
+
+proc finishLegacy(state: var Sha256State): string =
+  ## The digest in the **legacy** encoding.
+  ##
+  ## The predecessor emitted **eight** bytes for every word of the
+  ## digest, and the bytes were the **overlapping** extraction of the
+  ## word: the word ``0x7ace8713`` was written as ``07 7a ac ce e8 87
+  ## 71 13``. The value was therefore sixty-four bytes long, and it was
+  ## not the digest: it was an encoding of the digest.
+  ##
+  ## The existing records carry it, and it is the only reason it is
+  ## computed at all.
+  let words = finishCore(state)
   var digest = newStringOfCap(64)
-  for word in state.h:
+  for word in words:
     for shift in countdown(28, 0, 4):
       digest.add char((word shr shift) and 0xff'u32)
   digest
 
+const
+  HexDigits = "0123456789abcdef"
+
+proc toHex(raw: string): string =
+  ## The **printable hexadecimal** encoding of a raw digest.
+  ##
+  ## The predecessor used the raw bytes of the digest as the identity,
+  ## and called it hexadecimal: an identity was therefore not printable,
+  ## not greppable, and not safely transportable through a journal, a
+  ## log line or a command line. The digest is now encoded as
+  ## lowercase hexadecimal.
+  result = newStringOfCap(raw.len * 2)
+  for character in raw:
+    let value = int(ord(character))
+    result.add HexDigits[(value shr 4) and 0xf]
+    result.add HexDigits[value and 0xf]
+
 proc sha256Hex*(data: openArray[byte]): string =
+  ## The digest of the data, as **printable lowercase hexadecimal**.
   var state = initSha256()
   state.update(data)
-  state.finish().toLowerAscii
+  toHex(state.finish())
+
+proc finishLegacy(state: Sha256State): string =
+  ## The digest in the **legacy** encoding: sixty-four bytes, eight per
+  ## word, from the most significant byte of the word down.
+
+proc sha256Raw*(data: openArray[byte]): string =
+  ## The **legacy** digest of the data: the exact bytes that the
+  ## predecessor stored.
+  ##
+  ## The predecessor emitted **eight** bytes per word, from the most
+  ## significant byte of the word down to the least significant one, and
+  ## the word was therefore written **twice**: the digest was sixty-four
+  ## bytes long, and the last thirty-two of them repeated the first
+  ## thirty-two in a different order.
+  ##
+  ## The value is the one that the **existing** records carry. It is
+  ## never written any more: the current identity is the printable
+  ## hexadecimal of the digest.
+  var state = initSha256()
+  state.update(data)
+  state.finishLegacy()
+
 
 proc sha256FileHex*(path: string): string =
-  ## The digest of a file, read in bounded chunks. An unreadable file is
-  ## an error and not an empty digest.
+  ## The digest of a file, as **printable lowercase hexadecimal**, read
+  ## in bounded chunks. An unreadable file is an error and not an empty
+  ## digest.
+  ##
+  ## The predecessor returned the **raw bytes** of the digest and called
+  ## them hexadecimal, and the digest of the model pack was therefore
+  ## compared with the recorded hexadecimal digest of the pack as binary
+  ## against text. The two could never be equal, and the verification of
+  ## the pack failed for every pack.
   var handle = open(path, fmRead)
   try:
     var state = initSha256()
@@ -129,6 +208,6 @@ proc sha256FileHex*(path: string): string =
       if read <= 0:
         break
       state.update(chunk.toOpenArray(0, read - 1))
-    state.finish().toLowerAscii
+    toHex(state.finish())
   finally:
     handle.close()

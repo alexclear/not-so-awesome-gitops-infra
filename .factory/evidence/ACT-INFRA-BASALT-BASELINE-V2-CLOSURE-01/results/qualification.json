@@ -1,0 +1,88 @@
+{
+  "act": "ACT-INFRA-BASALT-BASELINE-V2-CLOSURE-01",
+  "mode": "SOURCE_ONLY",
+  "verdict": "PARTIAL_SOURCE_QUALIFICATION",
+  "exit": "PARTIAL_SOURCE_QUALIFICATION",
+  "incumbent": "Strata",
+  "authorisations": {
+    "another_live_activation": false,
+    "deployment_to_the_inference_host": false
+  },
+  "requirements": {
+    "P0_recovery_lifecycle": {
+      "status": "SOURCE_COMPLETE_LINUX_WITNESS_NOT_EXECUTED",
+      "changes": [
+        "the incumbent is restored by starting its own persistent systemd unit (basalt-incumbent), and the unit is what owns the incumbent's processes",
+        "the activation adopts an incumbent that runs outside its own unit before it interrupts it",
+        "the record reaches RESTORED only when the incumbent runs, when its processes belong to its own unit's control group, and when the record is durable",
+        "the deployment gate refuses an installed controller whose digest differs from the qualified artifact, before the lock and before every mutation (exit code 10)"
+      ],
+      "witnesses": [
+        "the fixture: the restored incumbent must belong to its own persistent service, and the record is not RESTORED when it does not",
+        "the fixture: the deployment gate refuses a controller that is not the qualified artifact",
+        "the fixture: the restored incumbent survives the end of the activation's unit (disposable systemd units; skipped outside Linux)"
+      ],
+      "limitation": "the disposable-systemd witness needs Linux, a service manager and root; it was skipped in this environment and it is not a pass"
+    },
+    "P1_executor_and_recovery_record": {
+      "status": "QUALIFIED",
+      "changes": [
+        "the read of a capture is bounded by the room that the caller can keep; the capture limit bounds the memory and not only the text",
+        "the capture file is cut back to the limit, so that a program that keeps writing cannot make it grow without a bound",
+        "execDetached runs a persistent launcher without any capture: the launcher inherits the null device and never a temporary capture",
+        "the arbitrary acceptance of a legacy recovery-contract identity is removed; a historical identity is verified byte by byte or refused",
+        "the exit status, the deadline and the signal handling of the detached execution are the ones of the captured execution"
+      ],
+      "witnesses": [
+        "the capture of a command is bounded by the capture limit",
+        "a persistent launcher does not inherit the temporary capture",
+        "a legacy recovery record requires an explicit migration",
+        "a historical contract identity is verified exactly or refused"
+      ]
+    },
+    "P2_baseline_v2_reporting": {
+      "status": "RECOMPUTED",
+      "tool": "scripts/basalt_baseline_v2_report.py",
+      "changes": [
+        "the report is computed from the raw A/B/A' results; the raw observations are not edited and their digests are recorded",
+        "the case that the campaign carries as PP512 is measured at 1536 rendered tokens and is renamed PP1536",
+        "the historical PP512 speedup comparison is removed: the prompt of that case was regenerated and the historical figure belongs to another prompt",
+        "the incremental and the replay tables carry the engine's own counters of the cached and the newly processed tokens, and the rates are rates",
+        "the drift of A against A' is computed for the seven cells that A' measured and it is not observable for the thirteen cells that it did not",
+        "the compaction of the context is not a cell of the frozen suite, and the report says so"
+      ],
+      "verification": "all the checks of the recomputation pass, and one is disclosed: the frozen suite and the re-issued manifest disagree about the PP512 prompt"
+    },
+    "P3_dogfood_contract": {
+      "status": "PREPARED_NOT_EXECUTED",
+      "tool": "scripts/basalt_dogfood_contract_check.py",
+      "contract": "results/dogfood-contract-v2.json",
+      "changes": [
+        "three bounded tasks, each with a task-specific negative witness and a known-correct positive witness",
+        "the acceptance oracle of a task is admissible only when it is green at the frozen commit; the failure of one task's oracle never invalidates the oracle of another task",
+        "clean frozen starting state, independent disposable worktrees, noninteractive approval, explicit task and request budgets, paired execution and no cross-arm state leakage"
+      ]
+    },
+    "P4_repository_closure": {
+      "status": "CLOSED",
+      "changes": [
+        "the temporary probe sources are removed",
+        "the whitespace failure of the diff is corrected",
+        "the qualified production changes are committed locally, with the identity of the source and of the executable"
+      ],
+      "push_or_merge": false
+    }
+  },
+  "qualification": {
+    "fixture_scenarios": 69,
+    "fixture_failures": 0,
+    "fixture_skipped": 2,
+    "fixture_skip_reason": "the disposable-systemd witness of the recovery lifecycle needs Linux, a service manager and root",
+    "ansible_scenarios": 151,
+    "ansible_failures": 0,
+    "linux_amd64_executable_sha256": "dfa4918791f3d41351c5d7651277b61b068d19b80fe44d16474a2e986a30383e",
+    "linux_amd64_fixture_sha256": "93015b876cd5f36b1fff53a8c9314b4ed4cea9aab4564c66a67172c6f178c1c4",
+    "linux_qualification_executed": false,
+    "linux_qualification_reason": "this environment has no Linux host, no container runtime and no permitted SSH to the inference host"
+  }
+}

@@ -85,6 +85,36 @@ proc readFileOptional*(path: string): (bool, string) =
   except OSError:
     (false, "")
 
+proc readFileFrom*(path: string, offset: int64): (bool, string) =
+  ## Read a file from a **byte offset**, and report the absence of the
+  ## file as a fact of its own.
+  ##
+  ## The offset is the boundary of a shared, append-only log: it is the
+  ## exact place where the invocation that is running now began to write.
+  ## It is a **content** boundary, and a modification time is not one: a
+  ## time is shared by every writer of the file, and it cannot say where
+  ## one invocation's writing ended and the next one began.
+  ##
+  ## A file that is shorter than the offset is returned whole: the log
+  ## was replaced rather than appended to, and the whole of it is the
+  ## only honest reading.
+  if not fileExists(path):
+    return (false, "")
+  try:
+    var handle = open(path, fmRead)
+    try:
+      let size = handle.getFileSize()
+      if offset <= 0 or offset >= size:
+        (true, handle.readAll())
+      else:
+        handle.setFilePos(offset)
+        (true, handle.readAll())
+    finally:
+      handle.close()
+  except OSError as error:
+    raise newException(IOError,
+      "the file " & path & " exists but could not be read: " & error.msg)
+
 proc tokenizeWords*(text: string): seq[string] =
   ## Split a text into its words. The punctuation is a separator, so that
   ## ``not-ready`` and ``"not ready"`` are the same two words.
@@ -110,3 +140,71 @@ proc isNegatedBefore*(words: seq[string], index: int): bool =
 
 proc elapsedSince(startedAt: float): float =
   monotonicSeconds() - startedAt
+
+proc utf8Length(first: byte): int =
+  ## The length of the UTF-8 sequence that starts with the byte.
+  if first < 0x80'u8: 1
+  elif (first and 0xe0) == 0xc0'u8: 2
+  elif (first and 0xf0) == 0xe0'u8: 3
+  elif (first and 0xf8) == 0xf0'u8: 4
+  else: 0
+
+proc decodeUtf8Lenient*(text: string): string =
+  ## The text with every **invalid** UTF-8 byte replaced by the Unicode
+  ## replacement character.
+  ##
+  ## The recovery record of the predecessor carried the raw bytes of a
+  ## digest inside a JSON string, and the document was therefore not
+  ## valid UTF-8: the strict parser refused the whole record, and the
+  ## controller could not read its own obligation. The lenient decoding
+  ## keeps the document parseable, and the legacy identity is then
+  ## matched against the legacy digest that was decoded the same way.
+  var bytes = newSeq[byte](text.len)
+  for index, character in text:
+    # The **byte** of the character, and not its code point: the text is
+    # a sequence of bytes, and a byte that is not a character is part of
+    # the raw digest of the legacy record.
+    bytes[index] = byte(ord(character) and 0xff)
+  var decoded = ""
+  var index = 0
+  while index < bytes.len:
+    let length = utf8Length(bytes[index])
+    if length == 0 or index + length > bytes.len:
+      decoded.add "\uFFFD"
+      index += 1
+      continue
+    var valid = true
+    for offset in 1 ..< length:
+      if (bytes[index + offset] and 0xc0) != 0x80:
+        valid = false
+        break
+    if not valid:
+      decoded.add "\uFFFD"
+      index += 1
+      continue
+    var code = int(bytes[index])
+    if length == 2:
+      code = code and 0x1f
+    elif length == 3:
+      code = code and 0x0f
+    elif length == 4:
+      code = code and 0x07
+    for offset in 1 ..< length:
+      code = (code shl 6) or (int(bytes[index + offset]) and 0x3f)
+    # A code point that does not fit in a **character** is written as
+    # its escaped form: the identity of the legacy record is compared
+    # against a digest that is decoded the same way, and the two
+    # therefore agree.
+    if code <= 0x7F:
+      decoded.add $char(code)
+    elif code <= 0x7FF:
+      decoded.add $char(0xC0 or (code shr 6))
+      decoded.add $char(0x80 or (code and 0x3F))
+    elif code <= 0xFFFF:
+      decoded.add $char(0xE0 or (code shr 12))
+      decoded.add $char(0x80 or ((code shr 6) and 0x3F))
+      decoded.add $char(0x80 or (code and 0x3F))
+    else:
+      decoded.add "\uFFFD"
+    index += length
+  decoded

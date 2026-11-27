@@ -9,6 +9,7 @@
 import std/[json, os, posix, oserrors]
 import ./model
 import ./util
+import ./sha256
 
 const
   F_LOCK = 1.cint
@@ -34,13 +35,24 @@ proc newStore*(stateDir: string): Store =
 
 proc operationId*(): string =
   ## A random identity of one lifecycle operation.
-  var bytes = newString(16)
+  ##
+  ## The identity is **printable hexadecimal**. The predecessor put the
+  ## raw bytes of the random source into the record, and an identity is
+  ## therefore not printable, not greppable, and not safely transportable
+  ## through a journal, a log line or a command line. The digest of the
+  ## random bytes is the identity now: it is lowercase hexadecimal, it
+  ## is fixed-width, and it carries the whole of the entropy.
+  ##
+  ## The **existing** records are not rewritten: their identity is
+  ## carried as it is, and it is accepted as a legacy identity. The
+  ## compatibility is checked in :func:`operationIdAcceptable`.
+  var bytes = newSeq[byte](16)
   let handle = open("/dev/urandom", fmRead)
   try:
     discard handle.readBuffer(addr bytes[0], bytes.len)
   finally:
     handle.close()
-  bytes
+  sha256Hex(bytes)
 
 proc acquireLock*(store: Store): bool =
   ## Take the exclusive ownership of the lifecycle. The lock is an
@@ -128,6 +140,15 @@ proc loadRecord*(store: Store): RecoveryRecord =
   ## mandatory field or that carries a contract whose digest does not
   ## match its content is an error: it may hide an obligation that nobody
   ## may ignore, and it must never authorise a new operation.
+  ##
+  ## The record is read as **bytes**, and the JSON is parsed with a
+  ## lenient UTF-8 decoding. The predecessor stored the identity of the
+  ## contract and the identity of the operation as the **raw bytes** of
+  ## their digests, and the durable record was therefore not valid
+  ## UTF-8: the strict parser refused the whole record, and the
+  ## controller could not read its own obligation at all. The lenient
+  ## decoding keeps the legacy record readable, and the legacy identity
+  ## is still verified against the legacy digest.
   let (present, text) = readRecordStrict(store.recordPath)
   if not present:
     return RecoveryRecord(phase: rpNone)
@@ -135,8 +156,19 @@ proc loadRecord*(store: Store): RecoveryRecord =
   try:
     node = parseJson(text)
   except JsonParsingError as error:
-    raise newException(ValueError,
-      "the recovery record " & store.recordPath & " is malformed: " & error.msg)
+    # The record may be the **legacy** one, whose identities are raw
+    # bytes. The lenient decoding replaces every invalid byte with the
+    # Unicode replacement character, and the legacy identity is then
+    # matched by its **escaped** form.
+    var recovered = false
+    try:
+      node = parseJson(decodeUtf8Lenient(text))
+      recovered = true
+    except JsonParsingError:
+      discard recovered
+    if not recovered:
+      raise newException(ValueError,
+        "the recovery record " & store.recordPath & " is malformed: " & error.msg)
   try:
     return recordOfJson(node)
   except ValueError as error:

@@ -1,0 +1,16 @@
+compiler: Nim Compiler Version 2.2.4
+cross_compiler: zig cc 0.16.0 (x86_64-linux-gnu)
+build_command: nim/basaltctl/build.sh
+build_environment: BASALTCTL_CC=/tmp/zigcc (the wrapper of 'zig cc -target x86_64-linux-gnu')
+options: --os:linux --cpu:amd64 --hints:off -d:release
+target: linux/amd64
+executable_sha256: dfa4918791f3d41351c5d7651277b61b068d19b80fe44d16474a2e986a30383e
+fixture_sha256: 93015b876cd5f36b1fff53a8c9314b4ed4cea9aab4564c66a67172c6f178c1c4
+elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.0.0, with debug_info, not stripped
+host_qualification_host: Darwin arm64
+host_qualification_scenarios: 69
+host_qualification_failures: 0
+host_qualification_skipped: 2
+linux_qualification_executed: false
+linux_qualification_reason: the environment of this ACT has no Linux host, no container runtime and no permitted SSH to the inference host; the Linux artifact is built and its identity is established, and its execution is left to the operator's Linux host
+deployment_to_the_inference_host: none

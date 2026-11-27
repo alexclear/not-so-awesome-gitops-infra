@@ -1,0 +1,45 @@
+{
+  "command": "restore",
+  "ok": true,
+  "error": "",
+  "recovery": {
+    "operation_id": "ê6Ðæ{¸!\u0018›Lïþsª)",
+    "phase": "RESTORED",
+    "created_at": 1795725127.0,
+    "updated_at": 1795726869.0,
+    "attempts": 1,
+    "reason": "the explicit restoration",
+    "last_error": "",
+    "unresolved": false,
+    "contract": {
+      "profile": "launch-iq3_s-128k",
+      "status": [
+        "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12",
+        "/root/.local/share/strata/components/control/0.1.61/strata.py",
+        "runtime",
+        "status",
+        "--profile",
+        "launch-iq3_s-128k"
+      ],
+      "stop": [
+        "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12",
+        "/root/.local/share/strata/components/control/0.1.61/strata.py",
+        "runtime",
+        "stop",
+        "--profile",
+        "launch-iq3_s-128k"
+      ],
+      "start": [
+        "/root/.local/share/strata/components/control/0.1.61/python/bin/python3.12",
+        "/root/.local/share/strata/components/control/0.1.61/strata.py",
+        "runtime",
+        "start",
+        "--profile",
+        "launch-iq3_s-128k",
+        "--wait",
+        "1800"
+      ],
+      "identity": "\u0007z¬Îè‡q\u0013\u0002*«»¿öi—\u0006ew|År+°\n®à\u0000\u000Eé™“\u0004fb$a\u001Eïû\u0007q\u001CÆc8‹µ\u000Eë»¹žìÍÞ\u000Fôa\u001Fñ\u0019–g"
+    }
+  }
+}

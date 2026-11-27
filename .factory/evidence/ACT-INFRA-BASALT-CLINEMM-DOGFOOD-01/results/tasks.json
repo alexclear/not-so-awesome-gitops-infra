@@ -1,0 +1,96 @@
+{
+ "act": "ACT-INFRA-BASALT-CLINEMM-DOGFOOD-01",
+ "cancellation": {
+  "bounded_witness": "one bounded cancelled-prefill integrity witness using the existing probe, executed only when the stage authority is available",
+  "reason": "the stage authority of the cancellation is not established",
+  "status": "INDETERMINATE"
+ },
+ "capture": [
+  "acceptance-test outcome",
+  "completion disposition",
+  "overall elapsed time",
+  "authoritative active execution time, if available",
+  "waiting time, if available",
+  "input, cached and generated tokens",
+  "tool-call count and validity",
+  "failed or repeated tool calls",
+  "number of inference requests",
+  "engine-native prefill and decode duration",
+  "output-budget exhaustion",
+  "redundant generation",
+  "context compaction, if naturally encountered",
+  "resource pressure and storage fallback",
+  "unexpected engine restart or inference failure"
+ ],
+ "frozen_before": "arm A",
+ "repository": {
+  "arms": [
+   "A:strata",
+   "B:basalt"
+  ],
+  "frozen_commit": "e1b54b3",
+  "path": "/home/chistyakov/Projects/leamas",
+  "profile": "a dedicated ClineMM test profile with an approved private authenticated route",
+  "worktree_strategy": "independent disposable worktrees from the same frozen commit"
+ },
+ "rules": {
+  "a_faster_incorrect_solution_is_not_a_successful_task": true,
+  "active_time_is_not_fabricated": true,
+  "context_corruption_halts_the_trial": true,
+  "generation_throughput_is_not_task_productivity": true,
+  "the_cancellation_is_not_deliberately_exercised_without_stage_authority": true
+ },
+ "tasks": [
+  {
+   "acceptance": {
+    "additional": [
+     "the new option is documented in the command's own help text",
+     "the existing tests still pass"
+    ],
+    "kind": "executable",
+    "test": "go test ./cmd/... ./internal/... -count=1",
+    "timeout_s": 900
+   },
+   "category": "repository reconnaissance followed by a small functional implementation",
+   "expect_context_accumulation": false,
+   "expect_tool_calls": true,
+   "id": "T1",
+   "instructions": "In the leamas repository, find where the CLI reads its configuration and where the configuration values are validated. Then add a new configuration option that limits the number of records that a single list command prints, and make the option apply to the command that lists records. Follow AGENTS.md and the repository's .clinerules. Do not modify any other behaviour.",
+   "name": "reconnaissance and a small functional implementation"
+  },
+  {
+   "acceptance": {
+    "additional": [
+     "the previously failing test passes",
+     "the test itself is not modified"
+    ],
+    "kind": "executable",
+    "test": "go test ./cmd/leamas/... -count=1",
+    "timeout_s": 900
+   },
+   "category": "tool-heavy debugging requiring actual test execution",
+   "expect_context_accumulation": false,
+   "expect_tool_calls": true,
+   "id": "T2",
+   "instructions": "In the leamas repository, the test suite of the claim package fails. Run the tests, read the failure, identify the cause in the product code, and fix it. Do not weaken, skip or delete the failing test. Follow AGENTS.md and the repository's .clinerules.",
+   "name": "tool-heavy debugging with actual test execution"
+  },
+  {
+   "acceptance": {
+    "additional": [
+     "the report carries the three fields for every item",
+     "the existing tests still pass"
+    ],
+    "kind": "executable",
+    "test": "go test ./... -count=1",
+    "timeout_s": 1200
+   },
+   "category": "a longer multi-turn task with meaningful context accumulation",
+   "expect_context_accumulation": true,
+   "expect_tool_calls": true,
+   "id": "T3",
+   "instructions": "In the leamas repository, the closure command produces a report. The report must state, for every item of the closure, the identifier of the item, the authority that produced it, and the evidence that the item carries. Add the missing fields, read the relevant source, and make the change in the smallest number of files that the behaviour allows. Follow AGENTS.md and the repository's .clinerules. Do not commit.",
+   "name": "a longer multi-turn task with meaningful context accumulation"
+  }
+ ]
+}

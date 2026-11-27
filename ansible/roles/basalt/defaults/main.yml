@@ -54,6 +54,34 @@ basalt_api_key_file: "{{ basalt_keys_dir }}/basalt.key"
 basalt_model_alias: "qwen3.8-flash-next-iq3_s"
 basalt_max_context: 131072
 basalt_kv: "int8"
+
+# The expert tiers.
+#
+# The amended residency policy (ACT-INFRA-BASALT-LIVE-QUAL01) distinguishes
+# a **file mapping** from a **nonresident storage fallback**, and they are
+# never confused:
+#
+#   * the file mapping is **allowed** and it is informational: it is the
+#     *source* of the experts;
+#   * the GPU expert cache is **required**;
+#   * the RAM expert complement is **required**;
+#   * the nonresident expert storage fallback is **forbidden**: the
+#     engine's own counter of the expert blobs read from the file must be
+#     zero;
+#   * the RAM-backed PLE is **required**;
+#   * the direct PLE storage access is **forbidden**.
+#
+# The pinned v0.5.7 implements the RAM copy as a file mapping with a
+# page-locked complement: `--resident-experts` is `--mmap-experts
+# --resident-cpu-experts`, and the RAM arena is the non-mmap path, which
+# the binary refuses together with mmap. The mapping is therefore
+# intrinsic to the resident mode and it is **not** a failure: the
+# forbidden thing is the engine's own count of the blobs that had to be
+# read from the drive, and it must be zero.
+#
+# A **partial** complement residency is never a full expert residency:
+# the complement must be resident and page-locked, and the fallback
+# counter must be zero.
 basalt_resident_experts: true
 basalt_mmap_experts: false
 basalt_expert_cache: "auto"
@@ -197,6 +225,41 @@ basalt_start_delay: 5
 basalt_strata_key_file: "/root/act/keys/strata.key"
 basalt_strata_profile: "launch-iq3_s-128k"
 
+# The controller's log of the engine's residency.
+#
+# The file is the **server's standard output**, and it carries the
+# engine's placement statements only by naming the engine's own log:
+#
+#   [server] engine log: /root/.cache/basalt/<model-hash>/engine.log
+#
+# The engine's own log is the file that carries the statements of the
+# tiers ("experts via mmap", "expert arena", "PLE table locked in RAM",
+# "the expert cache ... of VRAM"). The controller therefore resolves the
+# engine's own log from that announcement, and it binds the evidence to
+# the invocation that is running now: only a log that was written after
+# the invocation started is that invocation's log. The path below is the
+# fallback, and it is the server's own output.
+#
+# The standard output is appended to by the unit, so it is shared by
+# several invocations, and the engine's own log is shared as well. The
+# controller therefore reads only the **last** generation of the engine's
+# log, and it never combines the generations.
+#
+# The rendered path is the server's own standard output; the controller
+# resolves the engine's own log from the announcement inside it.
+basaltctl_engine_log_path: "{{ basalt_logs_dir }}/engine.log"
+
+# The **cache directory** of the engine. The engine writes its own log
+# into a subdirectory of it, and that subdirectory is named by the digest
+# of the model. The subdirectory is therefore not known before the start,
+# but the **directory** is, and it is what makes the boundary of the
+# invocation establishable **before** the engine is started.
+#
+# The boundary is the size of the log at the moment before the start.
+# Everything that the invocation writes is what comes after it, and the
+# controller never falls back to reading the shared log whole.
+basalt_engine_cache_dir: "/root/.cache/basalt"
+
 # --- the lifecycle controller (ACT-INFRA-BASALT-LIFECYCLE-CORR02) ----------
 #
 # The activation has exactly **one** authority, and it is a compiled,
@@ -214,9 +277,19 @@ basalt_state_dir: "{{ basalt_install_root }}/state"
 basaltctl_binary: "{{ basalt_install_root }}/bin/basaltctl"
 basaltctl_binary_source: "{{ playbook_dir }}/../../nim/basaltctl/build/basaltctl"
 basaltctl_config_file: "{{ basalt_install_root }}/basaltctl.json"
-# The digest of the distributed executable. It is empty when the
-# executable is not pinned, and the controller does not check it then.
+# The digest of the distributed executable. It is **required**: the
+# controller refuses to mutate the incumbent when the identity of the
+# installed executable is not the identity of the qualified artifact.
+#
+# The predecessor left it empty, and an installed controller that was
+# not the qualified build was able to interrupt the incumbent.
 basaltctl_binary_sha256: ""
+# The **persistent service** of the incumbent. The lifecycle controller
+# starts this unit when it restores the incumbent, and the unit is what
+# owns the incumbent's processes: a program of the controller would
+# belong to the controller's own control group, and the service manager
+# would kill it with that group.
+basalt_incumbent_unit_name: "basalt-incumbent"
 # The unit that reconciles an interrupted operation. The service manager
 # starts it when the engine's unit fails; it restores the incumbent and
 # it never resumes a forward activation.

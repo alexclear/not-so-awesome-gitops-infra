@@ -1,0 +1,59 @@
+{
+  "command": "activate",
+  "ok": true,
+  "operation_id": "ê6Ðæ{¸!\u0018›Lïþsª)",
+  "phase": "COMMITTED",
+  "readiness": {
+    "identity": {
+      "observed": true,
+      "loaded": true,
+      "model": "qwen3.8-flash-next-iq3_s",
+      "max_context": 131072,
+      "residency": {
+        "components": [
+          {
+            "name": "experts_gpu",
+            "reported": true,
+            "resident": true,
+            "evidence": "the expert cache holds 4803 of 4803 slots in VRAM"
+          },
+          {
+            "name": "experts_ram",
+            "reported": true,
+            "resident": true,
+            "evidence": "a RAM cache complement holds 47.57 GiB (47.57 GiB pinned)"
+          },
+          {
+            "name": "experts_fallback",
+            "reported": true,
+            "resident": false,
+            "evidence": "the engine's own start-up statement: the file tier is 0.0 GiB (0%), and the swaps read no file"
+          },
+          {
+            "name": "ple_ram",
+            "reported": true,
+            "resident": true,
+            "evidence": "the PLE table is locked in RAM"
+          },
+          {
+            "name": "ple_direct",
+            "reported": true,
+            "resident": false,
+            "evidence": "the PLE table is mapped, not read from the drive"
+          }
+        ],
+        "serve_locked_bytes": 57600278528,
+        "serve_pids": [
+          1976028,
+          1976077,
+          1976077
+        ]
+      },
+      "error": ""
+    },
+    "inference": {
+      "ok": true,
+      "status": 200
+    }
+  }
+}

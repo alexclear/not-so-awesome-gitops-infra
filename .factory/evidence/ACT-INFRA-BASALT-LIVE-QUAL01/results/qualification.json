@@ -1,0 +1,248 @@
+{
+  "act": "ACT-INFRA-BASALT-LIVE-QUAL01",
+  "mode": "CONSERVATION / GATED_LIVE",
+  "risk": "R3",
+  "exit_verdict": "LIVE_LIFECYCLE_QUALIFIED",
+  "verdict_reason": "One live Basalt activation and one restoration cycle completed on 192.168.50.111. The activation committed under the amended residency policy: the GPU expert cache, the RAM expert complement and the RAM-backed PLE were resident, the nonresident expert storage fallback was absent on the engine's own counters, the authenticated inference answered, and the operation committed. The incumbent was restored through the same Nim lifecycle and holds the card again.",
+  "policy_amendment": {
+    "applied": "the frozen gate 'experts_file=absent' was replaced by the distinction between the file mapping (allowed, informational) and the nonresident storage fallback (forbidden)",
+    "file_mapping": "allowed and informational: the pinned v0.5.7 implements the RAM copy as a mapping with a page-locked complement (--resident-experts is --mmap-experts --resident-cpu-experts), so the mapping is intrinsic to the resident mode",
+    "gpu_expert_residency": "required, and resident: the expert cache holds 4803 of 4803 slots in VRAM",
+    "ram_expert_complement": "required, and resident: a RAM cache complement holds 47.57 GiB, 47.57 GiB of it page-locked",
+    "nonresident_expert_fallback": "forbidden, and absent: the engine's own counter states 'files 0 blobs 0.0 MB read', and the start-up statement states 'file (SSD) 0.0 GiB (0%)' and 'no file reads'",
+    "ram_backed_ple": "required, and resident: the PLE table is locked in RAM (--ple-io ram)",
+    "direct_ple_storage": "forbidden, and absent: the PLE table is mapped, not read from the drive",
+    "partial_complement": "never classified as a full residency: a nonzero file tier is a fallback and the policy fails",
+    "authoritative_counters": "the pinned binary carries the format string 'expert tiers: GPU %lld hits this request; since the start RAM %lld blobs, files %lld blobs %.1f MB read'; the start-up statements are 'resident RAM mode: ... (no file reads)' and 'experts live in VRAM ..., file (SSD) 0.0 GiB (0%)'",
+    "engine_upgrade": "none: the pinned v0.5.7 was neither upgraded nor patched"
+  },
+  "subject": {
+    "repository": "not-so-awesome-argocd-infra",
+    "predecessor": "ACT-INFRA-BASALT-LIFECYCLE-CORR03",
+    "architecture": "unchanged: one Nim lifecycle controller, one systemd authority",
+    "changes": [
+      "the residency policy of the controller and of the role: the file tier left the policy and the nonresident storage fallback entered it",
+      "the parser of the engine's own log: the authoritative fallback counters of the pinned engine are read, at the start-up and per request",
+      "the boundary of the evidence: the byte offset of the invocation's own generation header, and not the modification time of the log",
+      "the capture of the controller's own commands: a file and not a pipe, so that the capture can never raise a signal in a program that the command started"
+    ]
+  },
+  "host": {
+    "address": "192.168.50.111",
+    "name": "asus-x99-deluxe-ii",
+    "kernel": "6.17.0-19-generic",
+    "gpu": "NVIDIA GeForce RTX 5060 Ti, 16311 MiB",
+    "ram_total_gib": 94.2,
+    "swap": "none",
+    "kernel_oom_events": 4,
+    "incumbent": {
+      "engine": "strata 0.1.60-linux-x86_64-cuda-cuda13",
+      "control": "0.1.61",
+      "profile": "launch-iq3_s-128k",
+      "instance_at_the_end": "9870893828e44c6693ad3633a5c0b812",
+      "state": "ready",
+      "pid": 1979192,
+      "gpu_mib": 15102,
+      "context": 131072,
+      "kv": "int8"
+    }
+  },
+  "build": {
+    "compiler": "Nim Compiler Version 2.2.4",
+    "c_toolchain": "zig cc -target x86_64-linux-gnu",
+    "options": "--os:linux --cpu:amd64 --hints:off -d:release",
+    "target": "linux/amd64",
+    "executable_sha256": "19c6568f55ca24312f74a2ddf214ba840541c43096d9cc067a4460827e352256",
+    "executable_installed_sha256": "19c6568f55ca24312f74a2ddf214ba840541c43096d9cc067a4460827e352256",
+    "elf": "ELF 64-bit LSB executable, x86-64, dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2",
+    "executed_on_target": true,
+    "behavioural_fixture": {
+      "passed": 44,
+      "failed": 0,
+      "exit_code": 0,
+      "executed_on": "192.168.50.111, the live Linux amd64 target, against the identical binary",
+      "new_witnesses": [
+        "the file mapping with a zero fallback counter qualifies",
+        "a nonzero file tier at the start-up is a fallback",
+        "the offset is the boundary of the invocation's evidence",
+        "a log without a header establishes no boundary",
+        "the capture of a command carries its exact bytes",
+        "the capture of a command does not kill the program it started"
+      ]
+    },
+    "ansible_tests": {"basalt_lifecycle_wiring": 40, "basalt_role": 42, "failed": 0}
+  },
+  "preflight": {
+    "P0.1_repository_source_binary_identity": {
+      "status": "PASS",
+      "evidence": "raw/build-and-identity.log; the executable 19c6568f... is the one that is installed on the host and the one that ran there"
+    },
+    "P0.2_invocation_provenance": {
+      "status": "PASS",
+      "correction": "the controller resolves the engine's own log from the announcement of the running invocation and binds the evidence to it by the byte offset of that invocation's own generation header",
+      "boundary": "the offset is a content boundary; the modification time of the log is shared by every writer of it and cannot say where one invocation's writing ended",
+      "evidence": "raw/residency-probe.log; the boundary of the live invocation was the byte offset 1212413 of the log, which is exactly the size of the log before that invocation"
+    },
+    "P0.3_negative_witness": {
+      "status": "PASS",
+      "witness": "a historical positive residency followed by an unrelated invocation yields every component INDETERMINATE and never resident; and the absence of a fallback counter is not the absence of a fallback",
+      "evidence": "raw/behaviour-linux.log, the scenarios of the fixture"
+    },
+    "P0.4_linux_amd64_executable_runs_on_the_target": {
+      "status": "PASS",
+      "evidence": "raw/behaviour-linux.log (44 OK, 0 fail, exit 0 on 192.168.50.111); no compiler was installed on the inference host"
+    },
+    "P0.5_the_three_deadlines": {
+      "status": "PASS",
+      "engine_internal_readiness_s": 3600,
+      "engine_readiness_patch": "preserved: the installed unit carries Environment=BASALT_ENGINE_READY_S=3600",
+      "systemd_start_deadline_s": 3600,
+      "controller_external_wait_s": 4200,
+      "activation_unit_deadline_s": 7200,
+      "evidence": "raw/host-preflight.log"
+    },
+    "P0.6_incumbent_recovery_contract": {
+      "status": "PASS",
+      "profile": "launch-iq3_s-128k",
+      "restoration_refers_to_the_current_profile": true,
+      "contract_on_disk": "the persisted contract's stop and start both name --profile launch-iq3_s-128k"
+    },
+    "P0.7_operation_id_freshness": {
+      "status": "PASS",
+      "witness": "the operation identity is 16 fresh bytes of /dev/urandom, drawn at activation time and written into the new record; the operation of the qualified activation is distinct from the operation of the predecessor"
+    },
+    "P0.8_install_only_the_controller": {
+      "status": "PASS",
+      "installed": ["/opt/basalt/bin/basaltctl", "/opt/basalt/basaltctl.json", "/etc/systemd/system/basalt-activate.service", "/etc/systemd/system/basalt-reconcile.service"],
+      "not_touched": ["the engine binary b7e34954... of 2026-11-24", "the engine's configuration", "the readiness patch", "the model pack"],
+      "boot_disabled": ["basalt.service", "basalt-activate.service", "basalt-reconcile.service"]
+    },
+    "P0.9_model_identity": {
+      "status": "PASS",
+      "pack": "/opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt",
+      "size": 87643882440,
+      "sha256": "c06315f6fb4ebc1c9fa577e5227743df244558ed023a9fc6c741bd06e68f00b0",
+      "unchanged": "the modification time is 2026-11-24 21:27:58.409113001 +0300, the adoption time, and it did not change during the cycle",
+      "no_full_hash": "no full-pack hash was initiated; the identity comes from the recorded digest, the size and the modification time, and the controller's own verification cache is bound to the device, the inode, the size and the nanosecond modification time",
+      "evidence": "raw/host-preflight.log"
+    },
+    "P0.10_authorization_clients_and_recovery_path": {
+      "status": "PASS",
+      "active_clients": "none: no established connection on the incumbent's port 8080",
+      "out_of_band_recovery_path": "/opt/basalt/restore-incumbent.sh, and its contents were inspected and the script was corrected and verified functionally (it prints RESTORED and exits 0 in 12.9 s; the previous rendering printed RESTORE_EXHAUSTED even when the incumbent was ready, because it tested an empty string against '*ready*')",
+      "maintenance_authorization": "the operator's own instruction of this act: 'Perform at most one activation and one restoration'",
+      "conservation": "the incumbent was interrupted only for the qualified activation, and it was restored through the same lifecycle"
+    },
+    "P0.11_the_residency_policy": {
+      "status": "PASS",
+      "gate": "the amended policy: the GPU expert residency, the RAM expert complement, the RAM-backed PLE, the absence of the nonresident expert storage fallback and the absence of the direct PLE storage access",
+      "observed": "experts_gpu resident (4803 of 4803 slots in VRAM), experts_ram resident (47.57 GiB, 47.57 GiB pinned), experts_fallback absent (files 0 blobs 0.0 MB read), ple_ram resident (the table is locked in RAM), ple_direct absent (the table is mapped, not read from the drive)",
+      "note": "the file mapping is present and it is allowed: it is the source of the experts, and the pinned v0.5.7 implements the RAM copy as a mapping with a page-locked complement"
+    }
+  },
+  "activation": {
+    "unit": "basalt-activate.service, the production systemd entry point",
+    "result": "Result=success, ExecMainStatus=0, the operation committed",
+    "phase_order": "PENDING -> INCUMBENT_STOPPED -> ENGINE_STARTED -> COMMITTED",
+    "durable_obligation_before_the_incumbent_shutdown": true,
+    "no_overlapping_allocations": "the incumbent's GPU allocation was released before the engine took the card; the ledger held exactly one allocation at every observation",
+    "model_and_context": "qwen3.8-flash-next-iq3_s, max_context 131072, and the engine's own surface reports n_ctx 131072",
+    "residency": {
+      "experts_gpu": "resident: the expert cache holds 4803 of 4803 slots in VRAM",
+      "experts_ram": "resident: a RAM cache complement holds 47.57 GiB (47.57 GiB pinned)",
+      "experts_fallback": "absent: the engine's own start-up statement: the file tier is 0.0 GiB (0%), and the swaps read no file",
+      "ple_ram": "resident: the PLE table is locked in RAM",
+      "ple_direct": "absent: the PLE table is mapped, not read from the drive"
+    },
+    "serve_locked_bytes": 57600278528,
+    "authenticated_inference": {"ok": true, "status": 200},
+    "operation_committed": true,
+    "evidence": "raw/activation-readiness.json"
+  },
+  "disk_independence": {
+    "workload": "one short request and one representative near-128K request; no throughput suite",
+    "short_request": {"answer": "ready", "finish_reason": "stop", "block_read_delta_sectors": 7512, "block_read_delta_mib": 3.85},
+    "near_128k_request": {"answer": "ready", "finish_reason": "stop", "prompt_tokens": 115615},
+    "physical_reads_of_the_near_128k_request": {
+      "read_bytes_of_the_server_process": {"before": 485879808, "after": 485879808, "delta": 0},
+      "read_bytes_of_the_engine_process": {"before": 93868605440, "after": 93868605440, "delta": 0},
+      "block_device_read_sectors": {"before": 6097486298, "after": 6097486298, "delta": 0}
+    },
+    "startup_reads_are_not_inference_reads": "the 93868605440 bytes of the engine process are the cumulative start-up read of the model pack; they do not grow with a request",
+    "investigation_of_the_nonzero_reads": "the first near-128K request consumed 212.7 MiB of block-device reads. It is the first long prefill (the elastic KV state and the engine's own log), and it is not an expert or a PLE fallback: the engine's own counter states 'files 0 blobs 0.0 MB read' for that request too, and the second request, which is the same workload, consumed zero",
+    "authoritative_fallback_counters": {
+      "expert_tiers": "files 0 blobs 0.0 MB read (205 statements in the engine's own log)",
+      "resident_ram": "47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file",
+      "startup_file_tier": "file (SSD) 0.0 GiB (0%)",
+      "startup_swaps": "adaptive swaps exchange them with the GPU cache (no file reads)"
+    },
+    "model_pack_unchanged": "the modification time of the pack is unchanged over the cycle",
+    "memory_pressure": {"available_gib": 40, "kernel_oom_events": 4, "kernel_oom_events_delta": 0},
+    "verdict": "PASS: zero unintended expert and PLE storage fallback, and zero physical storage read at inference time",
+    "evidence": "raw/disk-independence.log"
+  },
+  "restoration": {
+    "path": "the same Nim lifecycle: basaltctl restore, and the reconciliation of the interrupted attempts",
+    "engine_released_first": "the engine's unit was inactive and the card was empty before the incumbent was started",
+    "incumbent_at_the_end": {"state": "ready", "instance": "9870893828e44c6693ad3633a5c0b812", "pid": 1979192, "gpu_mib": 15102, "context": 131072, "kv": "int8", "profile": "launch-iq3_s-128k"},
+    "basalt_at_the_end": "installed and stopped: the unit is inactive and the port 18081 is not listening",
+    "recovery_obligation_discharged_only_after_the_restoration": "the record reached RESTORED with unresolved false and last_error empty, and the restore returned ok true",
+    "evidence": "raw/restoration-result.json"
+  },
+  "defects_closed_in_the_source": [
+    {
+      "defect": "the capture of the controller's own commands delivered the output through a pipe, and the capture raised SIGPIPE in a program that the command had started: the restoration of the incumbent started its engine and the capture of that command stopped the engine ('stopping (Ctrl+C again to end the engine at once)')",
+      "correction": "the capture is made through a file and never through a pipe: closing the parent's end of a file never raises a signal in the child",
+      "witness": "the fixture's scenario 'the capture of a command does not kill the program it started'"
+    },
+    {
+      "defect": "the capture cast an open array to a string, and the cast read the length of the string from the wrong place: the capture of a 135-byte status carried a length of 4368266408 and the controller died with 'out of memory'",
+      "correction": "the bytes are copied and they are never cast",
+      "witness": "the fixture's scenario 'the capture of a command carries its exact bytes'"
+    },
+    {
+      "defect": "the out-of-band recovery script tested an empty string against the pattern '*ready*', so it always printed RESTORE_EXHAUSTED even when the incumbent was restored, and its 'state=' line was a command instead of an assignment",
+      "correction": "the script reads the state back from the incumbent's own status command and the restoration is declared only when that status says 'ready'",
+      "witness": "the script was executed on the host: it prints RESTORED and exits 0 in 12.9 s"
+    },
+    {
+      "defect": "the readiness inference asked for eight tokens, and the model of this release thinks before it answers: the whole budget was spent on the thinking and the answer was empty, so the readiness could never be established",
+      "correction": "the request states a reasoning budget of its own and leaves room for the answer: the engine's own warning named the remedy",
+      "witness": "the live request answers 'ready' with finish_reason 'stop'"
+    }
+  ],
+  "conservation": {
+    "activations": 1,
+    "restorations": 1,
+    "incumbent_interruptions": 1,
+    "model_downloads_conversions_or_replacements": 0,
+    "performance_benchmarks_rerun": 0,
+    "client_migrations": 0,
+    "architectural_rewrites": 0,
+    "new_watchdogs_or_frameworks": 0,
+    "full_repository_test_suite_rerun": 0,
+    "engine_upgrades_or_patches": 0,
+    "pushes_or_merges": 0,
+    "repeated_evidence_documents": 0,
+    "strata_running_at_the_end": true
+  },
+  "cancellation": {
+    "verdict": "INDETERMINATE",
+    "note": "no cancellation witness was attempted. The amendment asks for one only if the previously implemented probe can establish its required stage authority, and the stage authority of the cancellation was not established in this run. No cancellation result is claimed, and the attempt is not reported as a failure."
+  },
+  "raw_evidence": [
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/host-preflight.log",
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/residency-probe.log",
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/behaviour-linux.log",
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/build-and-identity.log",
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/activation-readiness.json",
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/restoration-result.json",
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/disk-independence.log",
+    ".factory/evidence/ACT-INFRA-BASALT-LIVE-QUAL01/raw/engine-generation.log"
+  ],
+  "authorization": {
+    "live_activation_performed": true,
+    "authorized_for": "the consideration of a controlled ClineMM dogfood campaign is now authorized by this verdict; it is not an unrestricted production migration",
+    "required_next_decision": "none for the lifecycle: the amended policy is satisfied by the pinned engine, with zero expert and PLE storage fallback"
+  }
+}

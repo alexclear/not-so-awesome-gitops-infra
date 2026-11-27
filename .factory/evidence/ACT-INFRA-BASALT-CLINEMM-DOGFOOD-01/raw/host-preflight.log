@@ -1,0 +1,33 @@
+=== host ===
+asus-x99-deluxe-ii
+Linux asus-x99-deluxe-ii 6.17.0-19-generic #19~24.04.2-Ubuntu SMP PREEMPT_DYNAMIC Fri Mar  6 23:08:46 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+=== gpu ===
+NVIDIA GeForce RTX 5060 Ti, 16311 MiB, 580.126.09, 12.0
+=== ram ===
+               total        used        free      shared  buff/cache   available
+Mem:     101146673152 61995814912   769495040  2579505152 41971867648 39150858240
+=== swap ===
+Filename				Type		Size		Used		Priority
+=== meminfo ===
+MemTotal:       98776048 kB
+MemAvailable:   38233260 kB
+SwapTotal:             0 kB
+=== psi ===
+some avg10=0.00 avg60=0.00 avg300=0.00 total=64855404
+full avg10=0.00 avg60=0.00 avg300=0.00 total=64805659
+=== oom ===
+oom_kill 6
+=== thp ===
+always [madvise] never
+=== numa ===
+=== engine proc ===
+1979192 1979169 84354808 01:13:17 /root/.local/share/strata/components/engine/0.1.60-linux-x86_64-cuda-cuda13/strata --serve --pack /root/Strata-data/packs/iq3_s --native /root/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf --ple-gguf /root/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf --expert-profile /root/.local/share/strata/terminal/0.1.47/data/expert-profile.bin --prefill auto --max-context 131072 --kv int8 --kv-resident 32768 --expert-cache auto --draft dflash2 --draft-model /root/Strata-data/dflash2/qwen3.8-flash-next-dflash2.q4_0-selq4.pack --draft-fallback none --mtp-draft-vocab /root/.local/share/strata/components/control/0.1.61/data/draft_vocab_cyrillic.bin --spec 6 --draft-conf 0.7
+=== gpu apps ===
+pid, used_gpu_memory [MiB]
+1979192, 15144 MiB
+=== units ===
+inactive
+inactive
+inactive
+=== cgroup ===
+

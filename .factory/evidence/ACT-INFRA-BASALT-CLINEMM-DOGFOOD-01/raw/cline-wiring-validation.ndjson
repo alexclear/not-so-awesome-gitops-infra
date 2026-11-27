@@ -1,0 +1,32 @@
+(node:93088) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `bun --trace-warnings ...` to show where the warning was created)
+{"ts":"2026-11-26T22:19:51.956Z","type":"hook_event","hookEventName":"agent_start","agentId":"agent_1795731591888_i1z0w6","taskId":"conv_1795731591938_xuus25b","parentAgentId":null}
+{"ts":"2026-11-26T22:19:51.958Z","type":"agent_event","event":{"type":"iteration_start","iteration":1}}
+(node:93088) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `bun --trace-warnings ...` to show where the warning was created)
+{"ts":"2026-11-26T22:20:35.454Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":"The","redacted":false}}
+{"ts":"2026-11-26T22:20:35.468Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" user","redacted":false}}
+{"ts":"2026-11-26T22:20:35.472Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" asks","redacted":false}}
+{"ts":"2026-11-26T22:20:35.486Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" to","redacted":false}}
+{"ts":"2026-11-26T22:20:35.518Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" reply","redacted":false}}
+{"ts":"2026-11-26T22:20:35.527Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" with","redacted":false}}
+{"ts":"2026-11-26T22:20:35.527Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" the","redacted":false}}
+{"ts":"2026-11-26T22:20:35.620Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" single","redacted":false}}
+{"ts":"2026-11-26T22:20:35.636Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" word","redacted":false}}
+{"ts":"2026-11-26T22:20:35.636Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":":","redacted":false}}
+{"ts":"2026-11-26T22:20:35.638Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" ready","redacted":false}}
+{"ts":"2026-11-26T22:20:35.639Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":".","redacted":false}}
+{"ts":"2026-11-26T22:20:35.644Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":" Simple","redacted":false}}
+{"ts":"2026-11-26T22:20:35.645Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":".","redacted":false}}
+{"ts":"2026-11-26T22:20:35.647Z","type":"agent_event","event":{"type":"content_start","contentType":"reasoning","reasoning":"\n","redacted":false}}
+{"ts":"2026-11-26T22:20:35.694Z","type":"agent_event","event":{"type":"content_start","contentType":"text","text":"ready","accumulated":"ready"}}
+{"ts":"2026-11-26T22:20:35.704Z","type":"agent_event","event":{"type":"usage","inputTokens":5543,"outputTokens":19,"cacheReadTokens":5538,"totalInputTokens":5543,"totalOutputTokens":19,"totalCacheReadTokens":5538,"totalCost":0}}
+{"ts":"2026-11-26T22:20:35.706Z","type":"agent_event","event":{"type":"content_end","contentType":"text","text":"ready"}}
+{"ts":"2026-11-26T22:20:35.706Z","type":"agent_event","event":{"type":"content_end","contentType":"reasoning","reasoning":"The user asks to reply with the single word: ready. Simple.\n"}}
+{"ts":"2026-11-26T22:20:35.711Z","type":"agent_event","event":{"type":"iteration_end","iteration":1,"hadToolCalls":false,"toolCallCount":0}}
+{"ts":"2026-11-26T22:20:35.723Z","type":"hook_event","hookEventName":"agent_end","agentId":"agent_1795731591888_i1z0w6","taskId":"conv_1795731591938_xuus25b","parentAgentId":null}
+{"ts":"2026-11-26T22:20:35.724Z","type":"agent_event","event":{"type":"done","reason":"completed","text":"ready","iterations":1,"usage":{"inputTokens":5543,"outputTokens":19,"cacheReadTokens":5538,"totalCost":0}}}
+(node:93088) Warning: AI SDK Warning System: To turn off warning logging, set the AI_SDK_LOG_WARNINGS global to false.
+(node:93088) DeprecationWarning: AI SDK Warning (openai-compatible.chat / qwen3.8-flash-next-iq3_s): Deprecated: "providerOptions key 'openai-compatible'". Use 'openaiCompatible' instead.
+(node:93088) DeprecationWarning: AI SDK Warning (openai-compatible.chat / qwen3.8-flash-next-iq3_s): Deprecated: "providerOptions key 'openai-compatible'". Use 'openaiCompatible' instead.
+{"ts":"2026-11-26T22:20:36.364Z","type":"run_result","finishReason":"completed","iterations":1,"usage":{"inputTokens":5543,"outputTokens":19,"cacheReadTokens":5538,"cacheWriteTokens":0,"totalCost":0},"aggregateUsage":{"inputTokens":5543,"outputTokens":19,"cacheReadTokens":5538,"cacheWriteTokens":0,"totalCost":0},"durationMs":43778,"text":"ready","model":{"id":"qwen3.8-flash-next-iq3_s","provider":"openai-compatible","info":{"contextWindow":131072,"maxInputTokens":131072,"id":"qwen3.8-flash-next-iq3_s"}}}

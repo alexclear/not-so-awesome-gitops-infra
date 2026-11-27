@@ -1,0 +1,53 @@
+=== the disk-independence discriminator of the live invocation ===
+Host 192.168.50.111, the engine's own log /root/.cache/basalt/2f2f5b31756f72a2/engine.log
+The pack device: /dev/bcache0 (the device that holds /opt/basalt/models/Qwen3.8-FN-IQ3_S.basalt)
+
+--- the counters that the engine itself publishes ---
+The format string is in the pinned binary:
+  expert tiers: GPU %lld hits this request; since the start RAM %lld blobs, files %lld blobs %.1f MB read
+The count of the lines in the engine's own log: 205
+
+  basalt serve: resident RAM: 47.57 GiB of experts in RAM, 0 exchanged with the VRAM tier, 0 blob reads from the file
+  basalt serve: expert tiers: GPU 6134 hits this request; since the start RAM 145494 blobs, files 0 blobs 0.0 MB read
+  basalt serve: expert tiers: GPU 2244 hits this request; since the start RAM 146167 blobs, files 0 blobs 0.0 MB read
+
+--- the start-up statements of the invocation that ran ---
+  basalt generate: PLE table locked in RAM (--ple-io ram) in 366.8 s
+  basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+  basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+  basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 589 s; page-locked and mapped
+  basalt: FileExpertSource: 4803 of the prompt path's 4803 lendable slots keep their experts in RAM too
+  basalt generate: resident RAM mode: 47.57 GiB of experts in RAM (page-locked), 4803 in the GPU cache; adaptive swaps exchange them with the GPU cache (no file reads)
+  basalt generate: experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%), RAM 37.6 GiB (80%), file (SSD) 0.0 GiB (0%); 46.8 GiB in all
+
+--- the physical observations, around the requests ---
+BEFORE the short request:
+  /proc/diskstats bcache0 read sectors  = 6097430298
+AFTER the short request:
+  /proc/diskstats bcache0 read sectors  = 6097437810     delta 7512 sectors = 3.85 MiB
+  the short request answered: content "ready", finish_reason "stop"
+
+BEFORE the near-128K request (the second one, measured alone):
+  pid 1976028 read_bytes = 485879808
+  pid 1976077 read_bytes = 93868605440
+  /proc/diskstats bcache0 read sectors = 6097486298
+AFTER the near-128K request:
+  pid 1976028 read_bytes = 485879808                     delta 0
+  pid 1976077 read_bytes = 93868605440                   delta 0
+  /proc/diskstats bcache0 read sectors = 6097486298       delta 0
+  the request answered: content "ready", prompt_tokens 115615, finish_reason "stop"
+
+--- the distinction that the amendment requires ---
+The 93868605440 bytes of read_bytes of the engine process are the CUMULATIVE start-up
+read of the model pack: they are the start-up model load, and they do not grow with a
+request. The delta of the request is zero.
+The first near-128K request consumed 212.7 MiB of block-device reads. It is the first
+long prefill: the elastic KV state and the engine's own log. It is NOT an expert or a PLE
+fallback: the engine's own counter states files 0 blobs 0.0 MB read for that request
+too, and the second request, which is the same workload, consumed zero.
+The model pack's modification time is unchanged: 2026-11-24 21:27:58.409113001 +0300
+
+--- the memory and the pressure ---
+  Mem: total 94 used 53 free 8 shared 1 buff/cache 34 available 40
+  the kernel OOM events: 4 (unchanged over the whole session)
+  the engine's page-locked memory: VmLck 28125136 kB (26.8 GiB)

@@ -1,0 +1,30 @@
+[strata-a-prime] PP4K warm-up 0: status=ok
+[strata-a-prime] PP4K rep 0: status=ok terminal=done_marker finish=stop ttft=7.079984 e2e=7.538812 prompt_tok=4273 cached=0 new_tok=4273 completion_tok=21 prefill_tps=606.5 decode_tps=43.7
+[strata-a-prime] PP4K rep 1: status=ok terminal=done_marker finish=stop ttft=7.052487 e2e=7.312436 prompt_tok=4273 cached=0 new_tok=4273 completion_tok=11 prefill_tps=608.4 decode_tps=39.3
+[strata-a-prime] PP4K rep 2: status=ok terminal=done_marker finish=stop ttft=7.056617 e2e=7.480819 prompt_tok=4265 cached=0 new_tok=4265 completion_tok=21 prefill_tps=606.7 decode_tps=47.5
+[strata-a-prime] PP32K warm-up 0: status=ok
+[strata-a-prime] PP32K rep 0: status=ok terminal=done_marker finish=stop ttft=17.896264 e2e=18.237629 prompt_tok=32951 cached=0 new_tok=32951 completion_tok=21 prefill_tps=1850.5 decode_tps=58.6
+[strata-a-prime] PP32K rep 1: status=ok terminal=done_marker finish=stop ttft=17.883474 e2e=18.218582 prompt_tok=32951 cached=0 new_tok=32951 completion_tok=17 prefill_tps=1848.4 decode_tps=48.3
+[strata-a-prime] PP32K rep 2: status=ok terminal=done_marker finish=stop ttft=17.819872 e2e=18.15649 prompt_tok=32943 cached=0 new_tok=32943 completion_tok=18 prefill_tps=1854.5 decode_tps=51.0
+[strata-a-prime] PP127K warm-up 0: status=ok
+[strata-a-prime] PP127K rep 0: status=ok terminal=done_marker finish=stop ttft=69.861262 e2e=70.160273 prompt_tok=130232 cached=0 new_tok=130232 completion_tok=17 prefill_tps=1868.9 decode_tps=53.8
+[strata-a-prime] PP127K rep 1: status=ok terminal=done_marker finish=stop ttft=69.960753 e2e=70.235903 prompt_tok=130232 cached=0 new_tok=130232 completion_tok=21 prefill_tps=1866.1 decode_tps=71.8
+[strata-a-prime] PP127K rep 2: status=ok terminal=done_marker finish=stop ttft=70.130426 e2e=70.394598 prompt_tok=130224 cached=0 new_tok=130224 completion_tok=21 prefill_tps=1861.2 decode_tps=74.7
+[strata-a-prime] DECODE_CODE warm-up 0: status=ok
+[strata-a-prime] DECODE_CODE rep 0: status=ok terminal=done_marker finish=stop ttft=1.676668 e2e=22.293768 prompt_tok=280 cached=0 new_tok=280 completion_tok=1823 prefill_tps=171.9 decode_tps=88.2
+[strata-a-prime] DECODE_CODE rep 1: status=ok terminal=done_marker finish=stop ttft=1.660104 e2e=23.371562 prompt_tok=280 cached=0 new_tok=280 completion_tok=1899 prefill_tps=173.6 decode_tps=87.3
+[strata-a-prime] DECODE_CODE rep 2: status=ok terminal=done_marker finish=stop ttft=1.680242 e2e=14.655064 prompt_tok=272 cached=0 new_tok=272 completion_tok=1202 prefill_tps=166.1 decode_tps=92.4
+[strata-a-prime] DECODE_AGENTIC warm-up 0: status=ok
+[strata-a-prime] DECODE_AGENTIC rep 0: status=ok terminal=done_marker finish=length ttft=1.652567 e2e=32.068298 prompt_tok=293 cached=0 new_tok=293 completion_tok=2048 prefill_tps=181.1 decode_tps=67.3
+[strata-a-prime] DECODE_AGENTIC rep 1: status=ok terminal=done_marker finish=stop ttft=1.685433 e2e=31.624717 prompt_tok=301 cached=0 new_tok=301 completion_tok=1960 prefill_tps=182.4 decode_tps=65.4
+[strata-a-prime] DECODE_AGENTIC rep 2: status=ok terminal=done_marker finish=length ttft=1.68281 e2e=33.525323 prompt_tok=301 cached=0 new_tok=301 completion_tok=2048 prefill_tps=183.7 decode_tps=64.2
+[strata-a-prime] REPLAY_64K warm-up 0: status=ok
+[strata-a-prime] REPLAY_64K rep 0: status=ok terminal=done_marker finish=stop ttft=0.183907 e2e=0.613172 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=65.7 decode_tps=46.1
+[strata-a-prime] REPLAY_64K rep 1: status=ok terminal=done_marker finish=stop ttft=0.149075 e2e=0.53498 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=78.0 decode_tps=51.5
+[strata-a-prime] REPLAY_64K rep 2: status=ok terminal=done_marker finish=stop ttft=0.129757 e2e=0.48356 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=96.4 decode_tps=56.3
+[strata-a-prime] INCR_4K warm-up 0: status=ok
+[strata-a-prime] INCR_4K rep 0: status=ok terminal=done_marker finish=stop ttft=7.523468 e2e=9.232492 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=114 prefill_tps=550.3 decode_tps=66.0
+[strata-a-prime] INCR_4K rep 1: status=ok terminal=done_marker finish=stop ttft=7.56994 e2e=9.415304 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=126 prefill_tps=546.7 decode_tps=67.5
+[strata-a-prime] INCR_4K rep 2: status=ok terminal=done_marker finish=stop ttft=7.58234 e2e=9.406991 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=130 prefill_tps=546.1 decode_tps=70.4
+wrote /root/act/dogfood01/results/A-prime.json
+harness rc=0

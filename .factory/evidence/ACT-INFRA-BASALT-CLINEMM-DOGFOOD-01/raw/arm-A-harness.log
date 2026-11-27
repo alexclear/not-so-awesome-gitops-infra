@@ -1,0 +1,82 @@
+[strata] PP512 warm-up 0: status=ok
+[strata] PP512 rep 0: status=ok terminal=done_marker finish=stop ttft=2.726757 e2e=3.144326 prompt_tok=1711 cached=0 new_tok=1711 completion_tok=21 prefill_tps=633.5 decode_tps=48.2
+[strata] PP512 rep 1: status=ok terminal=done_marker finish=stop ttft=2.68163 e2e=3.044034 prompt_tok=1719 cached=0 new_tok=1719 completion_tok=21 prefill_tps=647.1 decode_tps=55.1
+[strata] PP512 rep 2: status=ok terminal=done_marker finish=stop ttft=2.698026 e2e=3.053652 prompt_tok=1719 cached=0 new_tok=1719 completion_tok=21 prefill_tps=642.7 decode_tps=56.3
+[strata] PP4K warm-up 0: status=ok
+[strata] PP4K rep 0: status=ok terminal=done_marker finish=stop ttft=7.062836 e2e=7.465054 prompt_tok=4273 cached=0 new_tok=4273 completion_tok=20 prefill_tps=607.5 decode_tps=47.7
+[strata] PP4K rep 1: status=ok terminal=done_marker finish=stop ttft=7.043436 e2e=7.258986 prompt_tok=4273 cached=0 new_tok=4273 completion_tok=11 prefill_tps=608.9 decode_tps=47.4
+[strata] PP4K rep 2: status=ok terminal=done_marker finish=stop ttft=7.077717 e2e=7.426976 prompt_tok=4265 cached=0 new_tok=4265 completion_tok=21 prefill_tps=604.8 decode_tps=57.3
+[strata] PP16K warm-up 0: status=ok
+[strata] PP16K rep 0: status=ok terminal=done_marker finish=stop ttft=8.848882 e2e=9.152671 prompt_tok=16564 cached=0 new_tok=16564 completion_tok=21 prefill_tps=1881.5 decode_tps=65.5
+[strata] PP16K rep 1: status=ok terminal=done_marker finish=stop ttft=8.841284 e2e=9.156694 prompt_tok=16564 cached=0 new_tok=16564 completion_tok=21 prefill_tps=1881.7 decode_tps=63.3
+[strata] PP16K rep 2: status=ok terminal=done_marker finish=stop ttft=8.832644 e2e=9.254703 prompt_tok=16572 cached=0 new_tok=16572 completion_tok=23 prefill_tps=1884.4 decode_tps=52.4
+[strata] PP32K warm-up 0: status=ok
+[strata] PP32K rep 0: status=ok terminal=done_marker finish=stop ttft=17.771758 e2e=18.073358 prompt_tok=32951 cached=0 new_tok=32951 completion_tok=18 prefill_tps=1860.4 decode_tps=56.6
+[strata] PP32K rep 1: status=ok terminal=done_marker finish=stop ttft=17.772294 e2e=18.025551 prompt_tok=32951 cached=0 new_tok=32951 completion_tok=17 prefill_tps=1859.9 decode_tps=63.0
+[strata] PP32K rep 2: status=ok terminal=done_marker finish=stop ttft=17.772518 e2e=18.022068 prompt_tok=32943 cached=0 new_tok=32943 completion_tok=17 prefill_tps=1859.4 decode_tps=63.9
+[strata] PP64K warm-up 0: status=ok
+[strata] PP64K rep 0: status=ok terminal=done_marker finish=stop ttft=33.590897 e2e=33.900584 prompt_tok=65710 cached=0 new_tok=65710 completion_tok=21 prefill_tps=1963.8 decode_tps=64.3
+[strata] PP64K rep 1: status=ok terminal=done_marker finish=stop ttft=33.600521 e2e=33.863215 prompt_tok=65718 cached=0 new_tok=65718 completion_tok=21 prefill_tps=1961.2 decode_tps=75.1
+[strata] PP64K rep 2: status=ok terminal=done_marker finish=stop ttft=33.587074 e2e=33.851192 prompt_tok=65718 cached=0 new_tok=65718 completion_tok=21 prefill_tps=1962.2 decode_tps=74.7
+[strata] PP96K warm-up 0: status=ok
+[strata] PP96K rep 0: status=ok terminal=done_marker finish=stop ttft=52.038344 e2e=52.297432 prompt_tok=98491 cached=0 new_tok=98491 completion_tok=21 prefill_tps=1897.3 decode_tps=76.1
+[strata] PP96K rep 1: status=ok terminal=done_marker finish=stop ttft=52.050215 e2e=52.33467 prompt_tok=98491 cached=0 new_tok=98491 completion_tok=21 prefill_tps=1896.9 decode_tps=69.7
+[strata] PP96K rep 2: status=ok terminal=done_marker finish=stop ttft=52.180389 e2e=52.471572 prompt_tok=98491 cached=0 new_tok=98491 completion_tok=21 prefill_tps=1892.3 decode_tps=68.0
+[strata] PP127K warm-up 0: status=ok
+[strata] PP127K rep 0: status=ok terminal=done_marker finish=stop ttft=69.132591 e2e=69.397022 prompt_tok=130232 cached=0 new_tok=130232 completion_tok=17 prefill_tps=1888.4 decode_tps=60.4
+[strata] PP127K rep 1: status=ok terminal=done_marker finish=stop ttft=69.123797 e2e=69.39568 prompt_tok=130232 cached=0 new_tok=130232 completion_tok=21 prefill_tps=1888.6 decode_tps=72.5
+[strata] PP127K rep 2: status=ok terminal=done_marker finish=stop ttft=69.759712 e2e=70.023521 prompt_tok=130224 cached=0 new_tok=130224 completion_tok=21 prefill_tps=1871.1 decode_tps=74.7
+[strata] DECODE_PROSE warm-up 0: status=ok
+[strata] DECODE_PROSE rep 0: status=ok terminal=done_marker finish=stop ttft=1.561131 e2e=15.106197 prompt_tok=266 cached=0 new_tok=266 completion_tok=808 prefill_tps=174.3 decode_tps=59.5
+[strata] DECODE_PROSE rep 1: status=ok terminal=done_marker finish=stop ttft=1.596501 e2e=15.564798 prompt_tok=266 cached=0 new_tok=266 completion_tok=851 prefill_tps=170.4 decode_tps=60.8
+[strata] DECODE_PROSE rep 2: status=ok terminal=done_marker finish=stop ttft=1.631888 e2e=15.036884 prompt_tok=266 cached=0 new_tok=266 completion_tok=805 prefill_tps=166.8 decode_tps=59.9
+[strata] DECODE_CODE warm-up 0: status=ok
+[strata] DECODE_CODE rep 0: status=ok terminal=done_marker finish=stop ttft=1.699192 e2e=15.47627 prompt_tok=280 cached=0 new_tok=280 completion_tok=1181 prefill_tps=168.6 decode_tps=85.5
+[strata] DECODE_CODE rep 1: status=ok terminal=done_marker finish=stop ttft=1.587728 e2e=17.282005 prompt_tok=280 cached=0 new_tok=280 completion_tok=1319 prefill_tps=180.7 decode_tps=83.9
+[strata] DECODE_CODE rep 2: status=ok terminal=done_marker finish=stop ttft=1.706581 e2e=17.183284 prompt_tok=272 cached=0 new_tok=272 completion_tok=1306 prefill_tps=162.8 decode_tps=84.2
+[strata] DECODE_JSON warm-up 0: status=ok
+[strata] DECODE_JSON rep 0: status=ok terminal=done_marker finish=stop ttft=1.643068 e2e=16.541427 prompt_tok=321 cached=0 new_tok=321 completion_tok=1339 prefill_tps=200.0 decode_tps=89.7
+[strata] DECODE_JSON rep 1: status=ok terminal=done_marker finish=stop ttft=1.713999 e2e=16.342543 prompt_tok=321 cached=0 new_tok=321 completion_tok=1341 prefill_tps=191.5 decode_tps=91.5
+[strata] DECODE_JSON rep 2: status=ok terminal=done_marker finish=stop ttft=1.691783 e2e=16.949792 prompt_tok=297 cached=0 new_tok=297 completion_tok=1382 prefill_tps=179.7 decode_tps=90.4
+[strata] DECODE_AGENTIC warm-up 0: status=ok
+[strata] DECODE_AGENTIC rep 0: status=ok terminal=done_marker finish=length ttft=1.715157 e2e=37.036333 prompt_tok=293 cached=0 new_tok=293 completion_tok=2048 prefill_tps=174.5 decode_tps=57.9
+[strata] DECODE_AGENTIC rep 1: status=ok terminal=done_marker finish=length ttft=1.654574 e2e=37.646745 prompt_tok=301 cached=0 new_tok=301 completion_tok=2048 prefill_tps=185.5 decode_tps=56.9
+[strata] DECODE_AGENTIC rep 2: status=ok terminal=done_marker finish=length ttft=1.669055 e2e=37.030736 prompt_tok=301 cached=0 new_tok=301 completion_tok=2048 prefill_tps=184.2 decode_tps=57.9
+[strata] TOOLCALL warm-up 0: status=ok
+[strata] TOOLCALL rep 0: status=ok terminal=done_marker finish=tool_calls ttft=2.789927 e2e=4.136709 prompt_tok=524 cached=0 new_tok=524 completion_tok=66 prefill_tps=189.9 decode_tps=48.1
+[strata] TOOLCALL rep 1: status=ok terminal=done_marker finish=tool_calls ttft=2.605201 e2e=3.213174 prompt_tok=524 cached=0 new_tok=524 completion_tok=39 prefill_tps=203.1 decode_tps=62.0
+[strata] TOOLCALL rep 2: status=ok terminal=done_marker finish=tool_calls ttft=2.607213 e2e=3.218955 prompt_tok=524 cached=0 new_tok=524 completion_tok=40 prefill_tps=202.8 decode_tps=63.5
+[strata] WARM_REUSE_16K warm-up 0: status=ok
+[strata] WARM_REUSE_16K rep 0: status=ok terminal=done_marker finish=stop ttft=0.112334 e2e=0.518543 prompt_tok=16384 cached=16377 new_tok=7 completion_tok=19 prefill_tps=86.6 decode_tps=44.8
+[strata] WARM_REUSE_16K rep 1: status=ok terminal=done_marker finish=stop ttft=0.087637 e2e=0.490986 prompt_tok=16384 cached=16377 new_tok=7 completion_tok=19 prefill_tps=118.0 decode_tps=45.2
+[strata] WARM_REUSE_16K rep 2: status=ok terminal=done_marker finish=stop ttft=0.084434 e2e=0.40524 prompt_tok=16384 cached=16377 new_tok=7 completion_tok=19 prefill_tps=123.9 decode_tps=56.2
+[strata] REPLAY_64K warm-up 0: status=ok
+[strata] REPLAY_64K rep 0: status=ok terminal=done_marker finish=stop ttft=0.105764 e2e=0.41604 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=124.6 decode_tps=64.2
+[strata] REPLAY_64K rep 1: status=ok terminal=done_marker finish=stop ttft=0.114853 e2e=0.38596 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=106.4 decode_tps=73.0
+[strata] REPLAY_64K rep 2: status=ok terminal=done_marker finish=stop ttft=0.104513 e2e=0.369636 prompt_tok=65536 cached=65529 new_tok=7 completion_tok=21 prefill_tps=127.5 decode_tps=74.5
+[strata] REPLAY_96K warm-up 0: status=ok
+[strata] REPLAY_96K rep 0: status=ok terminal=done_marker finish=stop ttft=0.126556 e2e=0.363512 prompt_tok=98304 cached=98297 new_tok=7 completion_tok=19 prefill_tps=125.9 decode_tps=75.0
+[strata] REPLAY_96K rep 1: status=ok terminal=done_marker finish=stop ttft=0.119474 e2e=0.35267 prompt_tok=98304 cached=98297 new_tok=7 completion_tok=19 prefill_tps=126.4 decode_tps=76.0
+[strata] REPLAY_96K rep 2: status=ok terminal=done_marker finish=stop ttft=0.120161 e2e=0.351165 prompt_tok=98304 cached=98297 new_tok=7 completion_tok=19 prefill_tps=128.4 decode_tps=76.6
+[strata] INCREMENTAL_16K warm-up 0: status=ok
+[strata] INCREMENTAL_16K rep 0: status=ok terminal=done_marker finish=stop ttft=0.705208 e2e=0.878705 prompt_tok=16427 cached=16377 new_tok=50 completion_tok=12 prefill_tps=74.4 decode_tps=63.2
+[strata] INCREMENTAL_16K rep 1: status=ok terminal=done_marker finish=stop ttft=0.649095 e2e=0.821941 prompt_tok=16427 cached=16377 new_tok=50 completion_tok=12 prefill_tps=80.4 decode_tps=63.4
+[strata] INCREMENTAL_16K rep 2: status=ok terminal=done_marker finish=stop ttft=0.638061 e2e=0.834698 prompt_tok=16427 cached=16377 new_tok=50 completion_tok=12 prefill_tps=82.0 decode_tps=56.1
+[strata] INCR_50 warm-up 0: status=ok
+[strata] INCR_50 rep 0: status=ok terminal=done_marker finish=stop ttft=0.920566 e2e=1.350149 prompt_tok=16451 cached=16377 new_tok=74 completion_tok=21 prefill_tps=83.3 decode_tps=47.0
+[strata] INCR_50 rep 1: status=ok terminal=done_marker finish=stop ttft=0.899233 e2e=1.450982 prompt_tok=16451 cached=16377 new_tok=74 completion_tok=34 prefill_tps=84.9 decode_tps=59.8
+[strata] INCR_50 rep 2: status=ok terminal=done_marker finish=stop ttft=0.904687 e2e=1.422373 prompt_tok=16451 cached=16377 new_tok=74 completion_tok=34 prefill_tps=84.4 decode_tps=63.6
+[strata] INCR_512 warm-up 0: status=ok
+[strata] INCR_512 rep 0: status=ok terminal=done_marker finish=stop ttft=2.29849 e2e=3.884473 prompt_tok=16913 cached=16377 new_tok=536 completion_tok=90 prefill_tps=236.5 decode_tps=56.1
+[strata] INCR_512 rep 1: status=ok terminal=done_marker finish=stop ttft=2.304302 e2e=4.309985 prompt_tok=16913 cached=16377 new_tok=536 completion_tok=116 prefill_tps=235.6 decode_tps=57.3
+[strata] INCR_512 rep 2: status=ok terminal=done_marker finish=stop ttft=2.269842 e2e=3.77372 prompt_tok=16913 cached=16377 new_tok=536 completion_tok=84 prefill_tps=240.0 decode_tps=55.0
+[strata] INCR_4K warm-up 0: status=ok
+[strata] INCR_4K rep 0: status=ok terminal=done_marker finish=stop ttft=7.578187 e2e=10.815706 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=191 prefill_tps=546.7 decode_tps=58.6
+[strata] INCR_4K rep 1: status=ok terminal=done_marker finish=stop ttft=7.569095 e2e=9.185297 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=99 prefill_tps=547.1 decode_tps=60.3
+[strata] INCR_4K rep 2: status=ok terminal=done_marker finish=stop ttft=7.578117 e2e=9.059958 prompt_tok=20496 cached=16377 new_tok=4119 completion_tok=87 prefill_tps=546.3 decode_tps=57.9
+[strata] INCR_16K warm-up 0: status=ok
+[strata] INCR_16K rep 0: status=ok terminal=done_marker finish=stop ttft=10.174128 e2e=11.785092 prompt_tok=32785 cached=16377 new_tok=16408 completion_tok=110 prefill_tps=1621.2 decode_tps=67.5
+[strata] INCR_16K rep 1: status=ok terminal=done_marker finish=stop ttft=10.17175 e2e=11.654656 prompt_tok=32785 cached=16377 new_tok=16408 completion_tok=103 prefill_tps=1620.8 decode_tps=68.6
+[strata] INCR_16K rep 2: status=ok terminal=done_marker finish=stop ttft=10.171036 e2e=11.792088 prompt_tok=32785 cached=16377 new_tok=16408 completion_tok=96 prefill_tps=1621.1 decode_tps=58.5
+wrote /root/act/dogfood01/results/A.json
+harness rc=0

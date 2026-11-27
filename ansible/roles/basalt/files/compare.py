@@ -109,12 +109,44 @@ def check_suite_identity(payloads: dict) -> str:
 
 
 def check_case_membership(payloads: dict, mandatory: list) -> None:
-    """Every mandatory case must be present in every arm, exactly once."""
+    """Every mandatory case must be present in every arm, exactly once.
+
+    A **duplicate** is a defect of its own. The predecessor only looked
+    for the cases that were missing, and a cell that was measured twice
+    -- with a different prompt, a different budget or a different number
+    of repetitions -- was then compared against the other arm as though
+    it were one cell. The comparison of two cells that are not the same
+    cell is not a comparison.
+    """
     for label, payload in payloads.items():
         present = set(cells(payload))
         missing = [case for case in mandatory if case not in present]
         if missing:
             raise ComparisonError("the arm %s is missing the cases %s" % (label, missing))
+        duplicated = []
+        for cell in payload.get("results") or []:
+            name = cell.get("case")
+            if mandatory and name not in mandatory:
+                continue
+            occurrences = sum(1 for c in payload.get("results") or [] if c.get("case") == name)
+            if occurrences > 1 and name not in duplicated:
+                duplicated.append(name)
+        if duplicated:
+            raise ComparisonError(
+                "the arm %s carries the cases %s more than once" % (label, duplicated))
+        # The **repetitions** of a cell are also a membership: a cell
+        # that carries the same repetition index twice is a duplicated
+        # measurement, and a cell that carries fewer repetitions than
+        # the manifest requires is an incomplete one.
+        for cell in payload.get("results") or []:
+            name = cell.get("case")
+            if mandatory and name not in mandatory:
+                continue
+            indices = [r.get("repetition") for r in cell.get("runs") or []]
+            if len(indices) != len(set(indices)):
+                raise ComparisonError(
+                    "the arm %s carries a duplicated repetition in the case %s"
+                    % (label, name))
 
 
 def check_failed_requests(payloads: dict, mandatory: list) -> None:

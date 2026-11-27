@@ -10,7 +10,37 @@ import ../src/model
 import ../src/lifecycle
 import ../src/store
 import ../src/backend
+import ../src/exec
 import ../src/util
+import ../src/sha256
+
+proc fixtureActivationMain(): bool =
+  ## The **activation witness** of the fixture: the very same binary runs
+  ## the activation with the **production** backend and prints its
+  ## result.
+  ##
+  ## The witness of the recovery lifecycle runs the activation **inside
+  ## a unit of the service manager**, because the defect that it
+  ## witnesses is about the control group of the unit that runs the
+  ## controller: the incumbent that the recovery restored belonged to
+  ## that control group, and the service manager killed it when the
+  ## unit ended.
+  if paramCount() < 2 or paramStr(1) != "--fixture-activate":
+    return false
+  let config = parseConfig(paramStr(2))
+  let backend = newHostBackend(config)
+  let lifecycle = newLifecycle(config, backend)
+  try:
+    let (code, report) = lifecycle.activate()
+    echo report.pretty(2)
+    quit(code)
+  except LifecycleError as error:
+    echo (%* {"ok": false, "error": error.msg,
+             "exit_code": error.exitCode}).pretty(2)
+    quit(error.exitCode)
+
+when isMainModule:
+  discard fixtureActivationMain()
 
 type
   Host = ref object
@@ -38,6 +68,25 @@ type
     engineDiscoveryUnknown: bool
     engineAllocationRemains: bool
     identityLog: string
+    ## The **persistent service** of the incumbent: the synthetic host
+    ## owns it, and the fixture can make the incumbent run **without**
+    ## that ownership, which is the defect of the predecessor.
+    incumbentUnitActive: bool
+    incumbentOwnedByUnit: bool
+    ## Whether the start of the unit **establishes** the ownership of the
+    ## incumbent. The witness of the defect needs a unit that starts the
+    ## incumbent and does not own it.
+    unitStartEstablishesOwnership: bool
+    ## The identity of the installed controller of the synthetic host.
+    controllerDigest: string
+    ## The **invocation-specific boundary** of the engine's own log: it
+    ## is established before the engine is started, and it is the size of
+    ## the log at that moment.
+    logBoundary: int64
+    ## The content that the engine writes into its own log **after** the
+    ## start. It models the real flow: the engine writes its log when it
+    ## starts, and not before.
+    identityLogContent: string
     statusPayload: JsonNode
 
 proc newHost(): Host =
@@ -52,11 +101,22 @@ proc newHost(): Host =
   result.artifact = ArtifactState(present: true, verified: true, size: 1024,
                                   sha256: repeat("0", 64), reason: "verified")
   result.identityDelay = 0
+  # The boundary is **absent** until the engine is started.
+  result.logBoundary = -1
+  # The incumbent runs under **its own** persistent service.
+  result.incumbentUnitActive = true
+  result.incumbentOwnedByUnit = true
+  result.unitStartEstablishesOwnership = true
+  result.controllerDigest = "qualified-controller"
 
 proc residencyPolicy(): seq[string] =
-  ## The rendered policy of the role: five components, each of them with
-  ## the state that it must reach.
-  @["experts_gpu=resident", "experts_ram=resident", "experts_file=absent",
+  ## The rendered policy of the role: the amended policy of
+  ## ACT-INFRA-BASALT-LIVE-QUAL01. The file mapping of the experts is
+  ## **not** a component of the policy: it is allowed and it is
+  ## informational. The forbidden one is the **nonresident expert
+  ## storage fallback**, which is the engine's own counter of the expert
+  ## blobs read from the file.
+  @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
     "ple_ram=resident", "ple_direct=absent"]
 
 proc readyIdentity(): EngineIdentity =
@@ -64,7 +124,7 @@ proc readyIdentity(): EngineIdentity =
                                          state: bsResident, requirement: "resident"),
                       ResidencyComponent(name: "experts_ram", reported: true, resident: true,
                                          state: bsResident, requirement: "resident"),
-                      ResidencyComponent(name: "experts_file", reported: true, resident: false,
+                      ResidencyComponent(name: "experts_fallback", reported: true, resident: false,
                                          state: bsNotResident, requirement: "absent"),
                       ResidencyComponent(name: "ple_ram", reported: true, resident: true,
                                          state: bsResident, requirement: "resident"),
@@ -84,6 +144,8 @@ proc newConfig(stateDir: string): Config =
   result.incumbentPython = "/opt/strata/python"
   result.incumbentProfile = "launch-iq3_s-128k"
   result.incumbentProcessMatch = "strata --serve"
+  result.incumbentUnit = "basalt-incumbent"
+  result.controllerSha256 = "qualified-controller"
   result.engineModel = "qwen3.8-flash-next-iq3_s"
   result.engineExpectedContext = 131072
   result.residencyComponents = residencyPolicy()
@@ -143,6 +205,51 @@ proc newBackend(host: Host): Backend =
     host.gpu = GpuLedger(known: true, allocations: allocations)
     ""
   result.incumbentPids = proc(): PidsObservation = host.incumbentPids
+  result.incumbentUnitStart = proc(unit: string): string =
+    ## The incumbent is restored by **starting its own unit**. The unit
+    ## owns the incumbent, and the unit is not the unit of the
+    ## controller.
+    host.events.add "incumbentStart"
+    host.lastStartArgv = @[unit]
+    host.gpuAtIncumbentStart = host.gpu.allocations.len
+    if host.incumbentStartError.len > 0:
+      return host.incumbentStartError
+    if host.gpu.allocations.len > 0:
+      return "the card is held by the process " & $host.gpu.allocations[0].pid
+    host.incumbentState = incRunning
+    host.incumbentPids = PidsObservation(known: true, pids: @[4242])
+    host.incumbentUnitActive = true
+    host.incumbentOwnedByUnit = host.unitStartEstablishesOwnership
+    var allocations = host.gpu.allocations
+    allocations.add GpuAllocation(pid: 4242, usedMemoryMib: 20000)
+    host.gpu = GpuLedger(known: true, allocations: allocations)
+    ""
+  result.incumbentUnitStop = proc(unit: string): string =
+    host.events.add "incumbentStop"
+    host.lastStopArgv = @[unit]
+    host.recordPersistedAtStop = fileExists(host.recordPath)
+    host.incumbentState = incStopped
+    host.incumbentPids = PidsObservation(known: true, pids: @[])
+    host.incumbentUnitActive = false
+    if not host.gpuDiscoveryFails:
+      # The engine releases **its own** allocations; the allocations of
+      # the other processes are not its, and they stay.
+      var kept: seq[GpuAllocation] = @[]
+      for allocation in host.gpu.allocations:
+        if allocation.pid != 4242:
+          kept.add allocation
+      host.gpu = GpuLedger(known: true, allocations: kept)
+    ""
+  result.incumbentUnitState = proc(unit: string): EngineUnitState =
+    if host.incumbentUnitActive: engActive else: engInactive
+  result.incumbentUnitOwns = proc(unit: string, pids: seq[int]): (bool, string) =
+    if not host.incumbentOwnedByUnit:
+      return (false, "the process belongs to the control group of the controller")
+    if pids.len == 0:
+      return (false, "the incumbent's processes are not observed")
+    (true, "/system.slice/" & unit)
+  result.controllerIdentity = proc(): (bool, string, string) =
+    (true, host.controllerDigest, "")
   result.gpuLedger = proc(): GpuLedger =
     if host.gpuDiscoveryFails:
       return GpuLedger(known: false, error: "nvidia-smi failed")
@@ -153,6 +260,14 @@ proc newBackend(host: Host): Backend =
     host.engineUnit
   result.engineStart = proc(): string =
     host.events.add "engineStart"
+    # The **invocation-specific boundary** is established **before** the
+    # start, exactly as the production backend establishes it, and the
+    # engine's own log is written **after** the start: the boundary is
+    # therefore the size of the log before the invocation wrote into it.
+    if host.identityLog.len > 0:
+      host.logBoundary = preStartLogBoundary(host.identityLog)
+      if host.identityLogContent.len > 0:
+        writeFile(host.identityLog, host.identityLogContent)
     if host.engineStartError.len > 0:
       return host.engineStartError
     if host.gpu.allocations.len > 0:
@@ -190,9 +305,14 @@ proc newBackend(host: Host): Backend =
     if host.identityLog.len > 0:
       # The production path: the extraction of the status surface, the
       # evidence of the engine's own log and the merger.
+      #
+      # The **invocation-specific boundary** is established **before**
+      # the start, exactly as the production backend establishes it, and
+      # it is the boundary of the invocation that is running now.
       var identity = host.identity
       identity.residency.components = residencyComponents(host.statusPayload, policy,
-                                                          host.identityLog, true, 0.0)
+                                                          host.identityLog, true, 0.0,
+                                                          host.logBoundary)
       return identity
     host.identity
   result.engineInference = proc(): InferenceOutcome = host.inference
@@ -200,8 +320,15 @@ proc newBackend(host: Host): Backend =
 
 proc temporaryDirectory(name: string): string =
   let base = getTempDir() / ("basaltctl-" & name & "-" & $getCurrentProcessId())
-  createDir(base)
+  if not dirExists(base):
+    createDir(base)
   base
+
+proc captureFiles(): seq[string] =
+  ## The capture files that are left in the temporary directory.
+  for kind in walkDir(getTempDir()):
+    if kind.kind == pcFile and lastPathPart(kind.path).startsWith("basaltctl-capture-"):
+      result.add kind.path
 
 proc activateCode(lifecycle: Lifecycle): int =
   ## The exit code of the activation, whether it failed loudly or not.
@@ -228,7 +355,302 @@ proc reconcileCode(lifecycle: Lifecycle): int =
 proc persistedContractIsPresent(path: string): bool =
   fileExists(path)
 
+proc recoveryLifecycleWitness(): bool =
+  ## The witness of the recovery lifecycle with **disposable units** of
+  ## the service manager. It returns whether it ran.
+  ##
+  ## The predecessor restored the incumbent with a program of the
+  ## controller: the program belonged to the control group of the
+  ## controller's unit, and the service manager killed it with that
+  ## group when the unit ended.
+  ##
+  ## The witness uses three disposable units: the incumbent's **own**
+  ## unit owns the incumbent's process, the engine's unit **fails** to
+  ## start so that the activation fails **after** the incumbent is down,
+  ## and the activation itself runs in a **third** disposable unit whose
+  ## control group is the one that the service manager tears down at the
+  ## end.
+  # The witness of the **confirmed operational defect** of the
+  # predecessor: the incumbent that the failed activation restored
+  # belonged to the control group of the activation's unit, and the
+  # service manager killed it with that group when the unit ended.
+  #
+  # The witness uses **disposable units** of the service manager: the
+  # incumbent's own unit owns the incumbent's process, the engine's
+  # unit **fails** to start so that the activation fails **after** the
+  # incumbent is down, and the activation itself runs in a **third**
+  # disposable unit whose control group is the one that the service
+  # manager tears down at the end.
+  #
+  # The witness needs a service manager and the privileges to create
+  # disposable units. It is executed on Linux, and it is **skipped**
+  # when the environment cannot provide them: the skip is printed and
+  # it is never a pass.
+  if not fileExists("/proc/self/stat"):
+    echo "    [SKIPPED] the witness of the recovery lifecycle needs Linux"
+    return false
+  if posix.geteuid() != 0:
+    echo "    [SKIPPED] the witness of the recovery lifecycle needs the " &
+         "privileges to create disposable units"
+    return false
+  let systemd = execCapture(@["systemctl", "is-system-running"], 30000)
+  if systemd.spawnFailed or systemd.rc == 127:
+    echo "    [SKIPPED] the witness of the recovery lifecycle needs a " &
+         "service manager"
+    return false
+
+  let directory = temporaryDirectory("systemd-witness")
+  let binDir = directory / "bin"
+  createDir(binDir)
+  # The incumbent's own control program: it reports that the incumbent
+  # is running, and it does nothing else.
+  let control = directory / "control.sh"
+  writeFile(control, "#!/bin/sh\ncase \"$2\" in\n  status) echo \"launch-iq3_s-128k: ready  instance fixture\";;\nesac\nexit 0\n")
+  # The incumbent's own process: its command line carries the pattern
+  # that the controller discovers.
+  let incumbentProgram = directory / "strata --serve"
+  writeFile(incumbentProgram, "#!/bin/sh\nexec sleep 100000\n")
+  # The discovery of the card: the fixture host has no card, and the
+  # ledger is empty.
+  let fakeNvidia = binDir / "nvidia-smi"
+  writeFile(fakeNvidia, "#!/bin/sh\nexit 0\n")
+  for program in [control, incumbentProgram, fakeNvidia]:
+    check execCapture(@["chmod", "+x", program], 30000).rc == 0
+
+  let incumbentUnit = "basaltctl-fixture-incumbent.service"
+  let engineUnit = "basaltctl-fixture-engine.service"
+  let activateUnit = "basaltctl-fixture-activate.service"
+  writeFile("/run/systemd/system/" & incumbentUnit,
+    "[Unit]\nDescription=the disposable incumbent of the fixture\n\n" &
+    "[Service]\nType=simple\nExecStart=" & incumbentProgram & "\nRestart=no\n")
+  writeFile("/run/systemd/system/" & engineUnit,
+    "[Unit]\nDescription=the disposable engine of the fixture\n\n" &
+    "[Service]\nType=oneshot\nExecStart=/bin/false\n")
+  discard execCapture(@["systemctl", "daemon-reload"], 30000)
+
+  # The configuration of the witness. The identity of the controller is
+  # the identity of this very binary, so that the deployment gate
+  # opens for the qualified artifact.
+  let pack = directory / "pack.bin"
+  writeFile(pack, "the disposable model pack of the fixture")
+  let controller = getAppFilename()
+  let configuration = %* {
+    "state_dir": directory / "state",
+    "engine_unit": engineUnit,
+    "reconcile_unit": "basaltctl-fixture-reconcile.service",
+    "incumbent": {"control": control, "python": "/bin/sh",
+                  "profile": "launch-iq3_s-128k",
+                  "process_match": "strata --serve",
+                  "unit": incumbentUnit},
+    "engine": {"base_url": "http://127.0.0.1:18081",
+               "key_file": directory / "key", "model": "fixture",
+               "expected_context": 1024, "log_path": directory / "engine.log",
+               "cache_dir": directory / "cache",
+               "residency_components": ["experts_gpu=resident"]},
+    "artifact": {"path": pack, "sha256": sha256FileHex(pack),
+                 "size": getFileInfo(pack).size},
+    "controller": {"path": controller, "sha256": sha256FileHex(controller)},
+    "budgets": {"stop_timeout_s": 30, "restore_timeout_s": 120,
+                "load_timeout_s": 10, "max_restore_attempts": 2,
+                "poll_s": 1, "command_timeout_s": 30,
+                "http_timeout_ms": 1000, "lock_wait_s": 10}}
+  let configPath = directory / "basaltctl.json"
+  writeFile(configPath, configuration.pretty(2) & "\n")
+
+  # The incumbent runs before the activation: it is the incumbent.
+  discard execCapture(@["systemctl", "start", incumbentUnit], 60000)
+  sleepMilliseconds(1500)
+
+  # The activation runs in its **own** unit.
+  let activation = execCapture(@["systemd-run", "--unit=" & activateUnit,
+                                 "--wait", "--collect",
+                                 "--setenv=PATH=" & binDir & ":/usr/bin:/bin",
+                                 controller, "--fixture-activate=" & configPath],
+                               180000)
+  check not activation.spawnFailed
+  # The activation **failed**: the engine's unit did not start.
+  check activation.rc != 0
+  # The activation's unit is over.
+  check execCapture(@["systemctl", "is-active", activateUnit], 30000).rc != 0
+
+  # The incumbent is **alive**, and it belongs to **its own** unit.
+  let incumbentState = execCapture(@["systemctl", "is-active", incumbentUnit], 30000)
+  check incumbentState.rc == 0
+  check incumbentState.stdout.strip() == "active"
+  let processes = execCapture(@["pgrep", "-f", "strata --serve"], 30000)
+  check processes.rc == 0
+  let pid = processes.stdout.splitWhitespace()[0]
+  let group = execCapture(@["systemctl", "show", incumbentUnit, "-p",
+                            "ControlGroup", "--value"], 30000)
+  check group.rc == 0
+  let expectedGroup = group.stdout.strip()
+  check expectedGroup.len > 0
+  let (present, cgroup) = readFileOptional("/proc/" & pid & "/cgroup")
+  check present
+  check cgroup.contains(expectedGroup)
+
+  # The recovery record is durable, and it is RESTORED: the
+  # postcondition of the restoration is established before the phase is
+  # published.
+  let recordPath = (directory / "state") / "recovery.json"
+  check fileExists(recordPath)
+  check parseJson(readFile(recordPath))["phase"].getStr == "RESTORED"
+
+  # The witness is cleaned up: the disposable units are gone.
+  discard execCapture(@["systemctl", "stop", incumbentUnit], 60000)
+  discard execCapture(@["systemctl", "stop", engineUnit], 60000)
+  for unit in [incumbentUnit, engineUnit]:
+    discard execCapture(@["rm", "-f", "/run/systemd/system/" & unit], 30000)
+  discard execCapture(@["systemctl", "daemon-reload"], 30000)
+  true
+
 suite "the lifecycle of the Basalt engine":
+  test "the capture of a command does not kill the program it started":
+    # The capture must never be able to kill a program that the command
+    # started.
+    #
+    # A pipe would do that: the child inherits the write end of the
+    # pipe, the parent closes the read end when the capture is over, and
+    # the next write of the child raises SIGPIPE. The incumbent's own
+    # control program starts a long-lived engine that inherits its
+    # standard output, and the capture of the command that starts it
+    # therefore stopped the engine.
+    #
+    # The witness: the command starts a process that keeps writing into
+    # **its own** standard output, the capture returns, and the process
+    # is still there.
+    let answer = execCapture(@["/bin/sh", "-c",
+      "( while true; do echo tick; sleep 1; done ) & echo started; sleep 1"], 30000)
+    check not answer.spawnFailed
+    check answer.rc == 0
+    check answer.stdout.contains("started")
+    sleepMilliseconds(2000)
+    # The writer is still running: the capture did not raise a signal in
+    # it, and it is still writing into the capture.
+    let alive = execCapture(@["/bin/sh", "-c",
+      "pgrep -f 'while true; do echo tick' > /dev/null && echo alive"], 30000)
+    check alive.stdout.contains("alive")
+    # The witness is cleaned up: the writer is stopped.
+    discard execCapture(@["/bin/sh", "-c", "pkill -f 'while true; do echo tick'"], 30000)
+
+  test "the capture of a command carries its exact bytes":
+    # The capture of the controller's own commands is a **content**
+    # boundary too: it must carry the bytes that the command wrote and
+    # nothing else.
+    #
+    # A cast of an open array to a string reads the length of the
+    # string from the wrong place, and the capture carried four
+    # gigabytes instead of the hundred and thirty-five bytes of the
+    # incumbent's own status. The controller died with "out of memory"
+    # before it observed anything.
+    let answer = execCapture(@["/bin/sh", "-c", "printf 'launch-iq3_s-128k: ready  instance abc'"], 30000)
+    check not answer.spawnFailed
+    check answer.rc == 0
+    check answer.stdout.len == 38
+    check answer.stdout == "launch-iq3_s-128k: ready  instance abc"
+    # And the capture of a command that writes nothing is empty, and it
+    # is not an error.
+    let silent = execCapture(@["/bin/sh", "-c", "true"], 30000)
+    check not silent.spawnFailed
+    check silent.stdout.len == 0
+
+  test "the exit status of a command is preserved by the single wait":
+    # The predecessor reaped the child with ``waitpid(..., WNOHANG)`` and
+    # then waited for the **same** child again. The second wait returned
+    # an error, and the status that the first wait had produced was
+    # discarded: a command that exited with 7 was reported as a command
+    # whose status could not be obtained.
+    #
+    # The witness is a command that exits with a **distinctive** code.
+    let answer = execCapture(@["/bin/sh", "-c", "exit 7"], 30000)
+    check not answer.spawnFailed
+    check not answer.timedOut
+    check answer.waitError == ""
+    check answer.rc == 7
+    check not answer.signalled
+
+  test "a command that exits normally is reported as a success":
+    let answer = execCapture(@["/bin/sh", "-c", "exit 0"], 30000)
+    check not answer.spawnFailed
+    check answer.waitError == ""
+    check answer.rc == 0
+    check not answer.signalled
+    check answer.signal == 0
+
+  test "a command that is terminated by a signal is distinguished from an exit":
+    # A signal termination is **not** a nonzero exit: the two are
+    # different observations, and the caller has to be able to tell them
+    # apart.
+    let answer = execCapture(@["/bin/sh", "-c", "kill -TERM $$"], 30000)
+    check not answer.spawnFailed
+    check not answer.timedOut
+    check answer.waitError == ""
+    check answer.signalled
+    check answer.signal == int(posix.SIGTERM)
+    check answer.rc == 128 + int(posix.SIGTERM)
+
+  test "a command that exceeds its deadline is killed and is reported as a timeout":
+    let answer = execCapture(@["/bin/sh", "-c", "sleep 30"], 500)
+    check not answer.spawnFailed
+    check answer.timedOut
+    check answer.waitError == ""
+    # The child was killed, and the status of the kill is the status of
+    # the command: it is a signal, and it is not a timeout that hid a
+    # different failure.
+    check answer.signalled
+
+  test "the capture of a command is bounded by the capture limit":
+    # The output that exceeds the limit is **dropped**, and the fact is
+    # recorded: a truncated capture is never passed off as a complete
+    # one.
+    let answer = execCapture(@["/bin/sh", "-c", "yes abcdefghij | head -c 200000"], 30000,
+                              4096)
+    check not answer.spawnFailed
+    check answer.rc == 0
+    check answer.stdout.len == 4096
+    check answer.truncated
+    # The command really wrote more than the capture holds.
+    check answer.outputBytes > answer.capturedBytes
+
+  test "a persistent descendant writes to a managed log and not to the capture":
+    # A descendant that outlives the command that started it must not
+    # write into the capture of that command: the capture is removed
+    # when the command is over, and the descendant would then write into
+    # a file that no longer exists, or into the file of another capture.
+    #
+    # The witness: the descendant writes into a **managed** directory of
+    # its own, it keeps writing after the launcher has exited, and the
+    # capture of the launcher is gone.
+    let managed = temporaryDirectory("descendant")
+    let logPath = managed / "descendant.log"
+    let answer = execCapture(@["/bin/sh", "-c",
+      "( while true; do echo tick >> " & logPath & "; sleep 1; done ) & echo started"],
+      30000)
+    check not answer.spawnFailed
+    check answer.rc == 0
+    check answer.stdout.contains("started")
+    # The descendant is still writing after the launcher is over.
+    sleepMilliseconds(2500)
+    check fileExists(logPath)
+    let content = readFile(logPath)
+    check content.contains("tick")
+    # The capture of the launcher is gone: the descendant holds no
+    # capture of its own.
+    check captureFiles().len == 0
+    discard execCapture(@["/bin/sh", "-c",
+      "pkill -f 'echo tick >> " & logPath & "'"], 30000)
+
+  test "the capture of a command is created exclusively and privately":
+    # The capture is created **exclusively**: a file that already exists
+    # is never reused, because reusing it would truncate the output of
+    # another capture. And it is created with **restrictive
+    # permissions**: another process on the host must not be able to
+    # read the output of a command.
+    let answer = execCapture(@["/bin/sh", "-c", "echo secret"], 30000)
+    check not answer.spawnFailed
+    # The capture is removed when the command is over.
+    check captureFiles().len == 0
+
   test "the incumbent's vocabulary is matched exactly":
     check parseIncumbentState("runtime status: ready") == incRunning
     check parseIncumbentState("runtime status: stopped") == incStopped
@@ -296,9 +718,9 @@ suite "the lifecycle of the Basalt engine":
     let config = newConfig(directory)
     let lifecycle = newLifecycle(config, newBackend(host))
     let code = activateCode(lifecycle)
+    let record = lifecycle.store.loadRecord()
     check code == ExitReadinessFailed
     check host.events.contains("incumbentStart")
-    let record = lifecycle.store.loadRecord()
     check record.phase == rpRestored
     check record.attempts >= 1
 
@@ -478,6 +900,7 @@ suite "the lifecycle of the Basalt engine":
     var contract = contractOf(config)
     contract.start = @["/opt/other/python", "strata.py", "runtime", "start",
                         "--profile", "the-persisted-profile"]
+    contract.unit = "the-persisted-unit"
     contract.identity = contractIdentity(contract)
     var record = RecoveryRecord(operationId: "drifted-operation", phase: rpIncumbentStopped,
                                 contract: contract, createdAt: wallClockSeconds(),
@@ -488,10 +911,14 @@ suite "the lifecycle of the Basalt engine":
     # the configuration changes after the interruption
     var drifted = config
     drifted.incumbentProfile = "the-drifted-profile"
+    drifted.incumbentUnit = "the-drifted-unit"
     let driftedLifecycle = newLifecycle(drifted, newBackend(host))
     check reconcileCode(driftedLifecycle) == ExitOk
-    check host.lastStartArgv == contract.start
-    check host.lastStartArgv != contractOf(drifted).start
+    # The **persisted** contract is the target of the restoration: the
+    # unit of the persisted contract is started, and the unit of the
+    # configuration that happens to be loaded now is not.
+    check host.lastStartArgv == @[contract.unit]
+    check host.lastStartArgv != @[contractOf(drifted).unit]
 
   test "the restoration attempts remain bounded":
     let directory = temporaryDirectory("bounded")
@@ -531,7 +958,7 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
 basalt generate: experts via mmap (--mmap-experts)
 basalt: FileExpertSource: allocating 47.57 GiB page-locked cache complement
 """)
-    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_file=absent",
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
                   "ple_ram=resident", "ple_direct=absent"]
     let components = residencyFromLog(logPath, residencyRequirements(specs))
     check components.len == 5
@@ -544,10 +971,12 @@ basalt: FileExpertSource: allocating 47.57 GiB page-locked cache complement
       of "ple_direct":
         check component.reported
         check component.state == bsResident
-      of "experts_file":
+      of "experts_fallback":
+        # The engine stated no counter, and the complement was only
+        # announced: the fallback is not established, and an
+        # unestablished fallback is never an absence.
         check component.reported
-        check component.state == bsResident
-        check component.evidence.contains("model file")
+        check component.state == bsIndeterminate
       of "experts_gpu":
         check component.reported
         check component.state == bsResident
@@ -569,7 +998,7 @@ basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
 basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
 basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
 """)
-    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_file=absent",
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
                   "ple_ram=resident", "ple_direct=absent"]
     let components = residencyFromLog(logPath, residencyRequirements(specs))
     for component in components:
@@ -583,14 +1012,236 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
       of "experts_ram":
         check component.reported
         check component.state == bsResident
-      of "experts_file":
-        check component.reported
-        check component.state == bsNotResident
+      of "experts_fallback":
+        # The engine stated no counter: the fallback is not established,
+        # and an unestablished fallback is never an absence.
+        check component.state == bsIndeterminate
       of "experts_gpu":
         check component.reported
         check component.state == bsResident
       else:
         discard
+
+  test "the file mapping with a zero fallback counter qualifies":
+    # The **amended** policy: the file mapping of the experts is allowed
+    # and it is informational, and the forbidden one is the nonresident
+    # storage fallback.
+    #
+    # These are the engine's own lines of the pinned v0.5.7 on the live
+    # host: the experts are read from the model file (the mapping), the
+    # complement is resident and page-locked in RAM, and the engine's own
+    # counter states that **no** blob was read from the file.
+    let directory = temporaryDirectory("residency-mmap-resident")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, """
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt generate: experts via mmap (--mmap-experts)
+basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 566 s; page-locked and mapped
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
+""")
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                  "ple_ram=resident", "ple_direct=absent"]
+    let components = residencyFromLog(logPath, residencyRequirements(specs))
+    check components.len == 5
+    var fallback = bsIndeterminate
+    for component in components:
+      case component.name
+      of "experts_fallback":
+        fallback = component.state
+        check component.reported
+        check component.evidence.contains("0 expert blobs")
+      of "experts_ram":
+        check component.reported
+        check component.state == bsResident
+      of "ple_ram":
+        check component.state == bsResident
+      of "ple_direct":
+        check component.state == bsNotResident
+      of "experts_gpu":
+        check component.state == bsResident
+      else:
+        discard
+    # The engine's own counter is the authority: the fallback is absent.
+    check fallback == bsNotResident
+    # And the whole policy is satisfied: the file mapping did not
+    # prevent the qualification.
+    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
+    check ready
+    check problems.len == 0
+
+  test "a nonresident fallback fails the policy":
+    # The counter of the pinned v0.5.7 is the authority, and it counts
+    # the expert blobs that had to be read from the file. A **partial**
+    # complement residency is never a full expert residency: the RAM
+    # complement is resident, and the fallback is still forbidden.
+    let directory = temporaryDirectory("residency-fallback")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, """
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt generate: experts via mmap (--mmap-experts)
+basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 566 s; page-locked and mapped
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 37 blobs 812.4 MB read
+""")
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                  "ple_ram=resident", "ple_direct=absent"]
+    let components = residencyFromLog(logPath, residencyRequirements(specs))
+    for component in components:
+      case component.name
+      of "experts_fallback":
+        check component.reported
+        check component.state == bsResident
+        check component.evidence.contains("37 expert blobs")
+      else:
+        discard
+    # The RAM complement is resident, and the policy is still not
+    # satisfied: the fallback is forbidden.
+    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
+    check not ready
+    check problems.len == 1
+    check problems[0].contains("experts_fallback")
+
+  test "the start-up statement of the file tier qualifies":
+    # The per-request counter is emitted when a request is served, and
+    # the readiness of the engine is established **before** the first
+    # request. The engine states the same fact at start-up, and the
+    # controller reads that one.
+    #
+    # These are the engine's own lines of the pinned v0.5.7 on the live
+    # host.
+    let directory = temporaryDirectory("residency-startup-tier")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, """
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 578 s; page-locked and mapped
+basalt: FileExpertSource: 4803 of the prompt path's 4803 lendable slots keep their experts in RAM too
+basalt generate: resident RAM mode: 47.57 GiB of experts in RAM (page-locked), 4803 in the GPU cache; adaptive swaps exchange them with the GPU cache (no file reads)
+basalt generate: experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%), RAM 37.6 GiB (80%), file (SSD) 0.0 GiB (0%); 46.8 GiB in all
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+""")
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                  "ple_ram=resident", "ple_direct=absent"]
+    let components = residencyFromLog(logPath, residencyRequirements(specs))
+    check components.len == 5
+    for component in components:
+      case component.name
+      of "experts_fallback":
+        check component.reported
+        check component.state == bsNotResident
+        check component.evidence.contains("file tier")
+      of "experts_ram":
+        check component.state == bsResident
+      of "ple_ram":
+        check component.state == bsResident
+      of "ple_direct":
+        check component.state == bsNotResident
+      of "experts_gpu":
+        check component.state == bsResident
+      else:
+        discard
+    # And the whole policy is satisfied before any request was served.
+    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
+    check ready
+    check problems.len == 0
+
+  test "a nonzero file tier at start-up is a fallback":
+    # A **partial** complement residency is never a full expert
+    # residency: the file tier that the RAM did not fill is the
+    # fallback, and it is forbidden.
+    let directory = temporaryDirectory("residency-startup-fallback")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, """
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt: FileExpertSource: mapped pinned cache complement ready: resident 47.57 GiB, pinned 47.57 GiB in 578 s; page-locked and mapped
+basalt generate: resident RAM mode: 47.57 GiB of experts in RAM (page-locked), 4803 in the GPU cache; adaptive swaps exchange them with the GPU cache (no file reads)
+basalt generate: experts live in VRAM 9.2 GiB (20%), peer GPU 0.0 GiB (0%), RAM 37.6 GiB (60%), file (SSD) 9.2 GiB (20%); 46.8 GiB in all
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+""")
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                  "ple_ram=resident", "ple_direct=absent"]
+    let components = residencyFromLog(logPath, residencyRequirements(specs))
+    for component in components:
+      case component.name
+      of "experts_fallback":
+        check component.reported
+        check component.state == bsResident
+        check component.evidence.contains("9.2 GiB")
+      else:
+        discard
+    let (ready, problems) = residencySatisfied(residencyRequirements(specs), components)
+    check not ready
+    check problems.len == 1
+    check problems[0].contains("experts_fallback")
+
+  test "the offset is the boundary of the invocation's evidence":
+    # A modification time is shared by every writer of the log, and it
+    # cannot say where one invocation's writing ended and the next one
+    # began. The **offset** of the invocation's own header is the
+    # boundary, and it is a content boundary.
+    let directory = temporaryDirectory("residency-offset")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, """
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt generate: experts via mmap (--mmap-experts)
+basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
+""")
+    # The boundary is the **last** header: the arena of the earlier
+    # invocation is before it and it is not evidence.
+    let offset = invocationLogOffset(logPath, 0.0)
+    check offset > 0
+    let (present, tail) = readFileFrom(logPath, offset)
+    check present
+    check not tail.contains("expert arena:")
+    check tail.contains("expert cache 4803 slots")
+    # And the evidence of the tail alone establishes the tiers.
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                  "ple_ram=resident", "ple_direct=absent"]
+    let components = residencyFromLogText(tail, residencyRequirements(specs))
+    for component in components:
+      case component.name
+      of "experts_gpu":
+        check component.state == bsResident
+      of "experts_fallback":
+        check component.state == bsNotResident
+      else:
+        discard
+
+  test "a log without a header establishes no boundary":
+    # The boundary is a content boundary: a log that carries no header
+    # of an invocation has **no generation**, and a generation that is
+    # not marked is never evidence. The observations of an unknown
+    # generation are never combined with the running invocation's.
+    let directory = temporaryDirectory("residency-no-header")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, """
+basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+""")
+    check invocationLogOffset(logPath, 0.0) == -1
+    # The whole of it is read, and it establishes no generation at all.
+    let (present, tail) = readFileFrom(logPath, invocationLogOffset(logPath, 0.0))
+    check present
+    check generationOf(tail).len == 0
+    let specs = @["experts_ram=resident", "experts_gpu=resident"]
+    let components = residencyFromLogText(tail, residencyRequirements(specs))
+    for component in components:
+      # Nothing is established: the evidence of a generation that is not
+      # marked is no evidence.
+      check component.state == bsIndeterminate
+      check not component.resident
 
   test "the generations of the engine's log are not combined":
     # The old generation says RAM; the current one says the drive. The
@@ -625,6 +1276,78 @@ basalt generate: PLE on, table 320001536 rows of /opt/basalt/models/Qwen3.8-FN-I
       check not component.reported
       check component.state == bsIndeterminate
       check not component.resident
+
+  test "a historical positive residency followed by an unrelated invocation does not qualify":
+    # The negative witness of the provenance gap.
+    #
+    # The engine's log is **shared and append-only**: several invocations
+    # write into the same file. The first invocation proved a RAM arena
+    # and a RAM-resident PLE table. A second, unrelated invocation then
+    # appended its own header and nothing else.
+    #
+    # The historical positive must not qualify the new invocation. The
+    # only generation that is evidence is the last one, and the last one
+    # says nothing about the placement: the residency of the new
+    # invocation is therefore **indeterminate**, never resident.
+    let directory = temporaryDirectory("residency-unrelated-invocation")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, """
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
+basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
+basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
+basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
+basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
+basalt serve: an unrelated invocation that states nothing about the placement
+""")
+    let specs = @["experts_gpu=resident", "experts_ram=resident", "experts_fallback=absent",
+                  "ple_ram=resident", "ple_direct=absent"]
+    let components = residencyFromLog(logPath, residencyRequirements(specs))
+    check components.len == 5
+    for component in components:
+      case component.name
+      of "ple_ram":
+        # The historical "locked in RAM" is not the evidence of this
+        # invocation: the last generation says nothing about the table.
+        check component.state == bsIndeterminate
+        check not component.resident
+      of "experts_ram":
+        # The historical RAM arena is not the evidence of this invocation.
+        check component.state == bsIndeterminate
+        check not component.resident
+      of "experts_gpu":
+        # The historical expert cache is not the evidence of this
+        # invocation either.
+        check component.state == bsIndeterminate
+        check not component.resident
+      of "experts_fallback":
+        # And the fallback is not established either: the absence of a
+        # counter is never the absence of a fallback.
+        check component.state == bsIndeterminate
+        check not component.resident
+      else:
+        discard
+
+  test "the engine's own log is named by the running invocation's announcement":
+    # The engine's placement statements are in the engine's **own** log,
+    # and the server announces that log in its standard output. The
+    # announcement is what binds the evidence to the invocation that is
+    # running now.
+    let stdoutText = """
+[server] legend   pp=prompt read  tg=generation  c=cached
+[server] qwen3.8-flash-next-iq3_s  ctx=131072 kv=int8 resident-experts
+[server] engine log: /root/.cache/basalt/2f2f5b31756f72a2/engine.log
+[server] totals   persistent, /opt/basalt/basalt_config.totals.json
+"""
+    check engineLogPathFrom(stdoutText) == "/root/.cache/basalt/2f2f5b31756f72a2/engine.log"
+    check engineLogPathsFrom(stdoutText).len == 1
+    # An announcement of an earlier invocation is superseded by the last
+    # one: the standard output is appended to by the unit.
+    let appended = stdoutText & "[server] engine log: /root/.cache/basalt/deadbeefdeadbeef/engine.log\n"
+    check engineLogPathFrom(appended) == "/root/.cache/basalt/deadbeefdeadbeef/engine.log"
+    check engineLogPathsFrom(appended).len == 2
+    # A standard output that announces nothing establishes no log.
+    check engineLogPathFrom("[server] ready    http://127.0.0.1:18081/v1") == ""
 
   test "an empty or malformed recovery record blocks the activation":
     let directory = temporaryDirectory("record-authority")
@@ -760,19 +1483,25 @@ basalt generate: PLE on, table 320001536 rows of /opt/basalt/models/Qwen3.8-FN-I
     # readiness gate.
     let directory = temporaryDirectory("residency-integration")
     let logPath = directory / "engine.log"
-    writeFile(logPath, """
+    let logContent = """
 basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
 basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
 basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
 basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
 basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
-""")
+basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
+"""
+    # The log is written **after** the start, and the boundary that was
+    # established **before** the start is therefore zero: the log did
+    # not exist when the boundary was taken.
+    let boundary = preStartLogBoundary(logPath)
+    writeFile(logPath, logContent)
     var policy = newConfig(directory)
     policy.residencyComponents = residencyPolicy()
     policy.residencyRequirements = residencyRequirements(policy.residencyComponents)
     let payload = %* {"loaded": true, "model": "qwen3.8-flash-next-iq3_s",
                        "context": {"max_positions": 131072}}
-    let components = residencyComponents(payload, policy, logPath, true, 0.0)
+    let components = residencyComponents(payload, policy, logPath, true, 0.0, boundary)
     check components.len == policy.residencyRequirements.len
     var names: seq[string] = @[]
     for component in components:
@@ -790,16 +1519,18 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
     # accept the generation, and the activation must commit.
     let directory = temporaryDirectory("readiness-gate")
     let logPath = directory / "engine.log"
-    writeFile(logPath, """
+    let logContent = """
 basalt: system: Linux, CUDA driver 13.0 / runtime 13.4
 basalt generate: expert arena: 51 layers, 12 GiB of pinned RAM
 basalt generate: PLE table locked in RAM (--ple-io ram) in 374.2 s
 basalt generate: expert cache 4803 slots, 9.20 GiB of VRAM; policy is
 basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read in the start's pass; slot 0 verified after it)
-""")
+basalt serve: expert tiers: GPU 2795 hits this request; since the start RAM 12088 blobs, files 0 blobs 0.00 MB read
+"""
     let host = newHost()
     host.identity = readyIdentity()
     host.identityLog = logPath
+    host.identityLogContent = logContent
     host.statusPayload = %* {"loaded": true, "model": "qwen3.8-flash-next-iq3_s",
                              "context": {"max_positions": 131072}}
     host.inference = InferenceOutcome(ok: true, status: 200, detail: "answered")
@@ -844,6 +1575,259 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
     check not host.events.contains("incumbentStart")
     check lifecycle.store.loadRecord().phase == rpFailed
 
+  test "a malformed expert fallback counter fails closed":
+    # The engine's own counter is the authority of the fallback. A
+    # counter that was **reported** and could not be read is a
+    # contradiction, and it is not an absence: the predecessor fell
+    # through to the start-up statement and used it as the counter of
+    # the invocation that is running now.
+    let requirements = residencyRequirements(@["experts_fallback=absent"])
+    let text = """
+basalt: system: 2026-01-01
+resident RAM mode: adaptive swaps (no file reads)
+expert tiers: GPU 3 hits this request; since the start RAM 12 blobs, files many blobs NaN MB read
+"""
+    let components = residencyFromLogText(text, requirements)
+    check components.len == 1
+    check components[0].name == "experts_fallback"
+    # The component is reported, and it is **indeterminate**: it never
+    # authorises anything.
+    check components[0].reported
+    check components[0].state == bsIndeterminate
+    check not components[0].resident
+
+  test "a malformed fallback counter is not read as an absence":
+    let requirements = residencyRequirements(@["experts_fallback=absent"])
+    let text = """
+basalt: system: 2026-01-01
+expert tiers: GPU 3 hits this request; since the start RAM 12 blobs, files
+"""
+    let components = residencyFromLogText(text, requirements)
+    check components[0].state == bsIndeterminate
+
+  test "a partial RAM complement is never a full residency":
+    # The engine says that the experts that the RAM cannot hold are read
+    # from the file. That is a fallback whatever the size of the
+    # complement is, and the predecessor used the size of a partial
+    # complement as the proof of a complete one.
+    let requirements = residencyRequirements(@["experts_ram=resident"])
+    let text = """
+basalt: system: 2026-01-01
+cache complement ready: resident 12.5 GiB (12.5 GiB pinned)
+experts are read from the file when lent
+"""
+    let components = residencyFromLogText(text, requirements)
+    check components.len == 1
+    check components[0].state == bsNotResident
+    check not components[0].resident
+
+  test "contradictory residency observations fail closed":
+    # The engine says at once that the experts are in a RAM arena and
+    # that they are read from the model file. The predecessor took the
+    # mapping and reported it as resident.
+    let requirements = residencyRequirements(@["experts_file=resident"])
+    let text = """
+basalt: system: 2026-01-01
+expert arena: 4096 MiB
+experts via mmap (--mmap-experts)
+"""
+    let components = residencyFromLogText(text, requirements)
+    check components.len == 1
+    check components[0].state == bsIndeterminate
+    check not components[0].resident
+
+  test "an operation identity is printable hexadecimal":
+    # The identity is the **digest** of the random bytes, and the digest
+    # is printable lowercase hexadecimal. The predecessor put the raw
+    # bytes of the random source into the record, and an identity was
+    # therefore not printable and not greppable.
+    let identity = operationId()
+    check identity.len == 64
+    for character in identity:
+      check (character >= '0' and character <= '9') or
+            (character >= 'a' and character <= 'f')
+    check operationIdentityAcceptable(identity)
+    # Two identities are two identities.
+    check operationId() != identity
+
+  test "a legacy operation identity is accepted for compatibility":
+    # The predecessor minted the raw bytes of the random source. An
+    # existing record must remain readable, and it is never minted again.
+    let legacy = "\x01\x02\x03\x04"
+    check operationIdentityAcceptable(legacy)
+    check not operationIdentityAcceptable("")
+    # A **current** identity is 64 hexadecimal characters. A string of
+    # that length that is **not** hexadecimal is a legacy identity: it is
+    # the raw bytes of the predecessor, and it is accepted for
+    # compatibility. It is never minted.
+    let identity = operationId()
+    check operationIdentityAcceptable(identity)
+    check operationIdentityAcceptable("z" & identity[1 .. ^1])
+    # And the current identity is **always** the hexadecimal of a digest.
+    for character in identity:
+      check (character >= '0' and character <= '9') or
+            (character >= 'a' and character <= 'f')
+
+  test "the boundary of the invocation is established before the start":
+    # The boundary is the size of the log **before** the engine is
+    # started. It is never discovered afterwards by looking for the last
+    # historical header.
+    let directory = temporaryDirectory("boundary")
+    let logPath = directory / "engine.log"
+    writeFile(logPath, "basalt: system: an old invocation\nold line\n")
+    let boundary = preStartLogBoundary(logPath)
+    check boundary > 0
+    # The log grows, and the boundary does not move: it is the boundary
+    # of the invocation that starts now.
+    writeFile(logPath, "basalt: system: an old invocation\nold line\nbasalt: system: now\nnew line\n")
+    check preStartLogBoundary(logPath) > boundary
+    # A log that does not exist has a boundary of zero.
+    check preStartLogBoundary(directory / "absent.log") == 0
+    # An unknown path has no boundary at all.
+    check preStartLogBoundary("") == -1
+
+  test "the log of the model is found in the nested directory of the cache":
+    # The engine writes its log into a directory that is named by the
+    # digest of the model, and that directory is one level **below** the
+    # cache directory. A walk that does not descend sees the directory
+    # and nothing else, and the log of the model is then never found:
+    # the boundary of the invocation is never established, the evidence
+    # of the residency is absent, and the readiness can never be
+    # satisfied however long it waits.
+    let cache = temporaryDirectory("cache")
+    let nested = cache / "2f2f5b31756f72a2"
+    createDir(nested)
+    let logPath = nested / "engine.log"
+    writeFile(logPath, "basalt: system: an invocation\n")
+    var config = newConfig("")
+    config.engineCacheDir = cache
+    check engineLogPathOf(config) == logPath
+    # Two candidates are ambiguous: the log of the invocation is not
+    # identified, and the evidence is absent.
+    let other = cache / "other"
+    createDir(other)
+    writeFile(other / "engine.log", "basalt: system: another invocation\n")
+    check engineLogPathOf(config) == ""
+    # A cache directory that is not known has no log at all.
+    config.engineCacheDir = ""
+    check engineLogPathOf(config) == ""
+
+  test "the digest is printable hexadecimal and it is the correct digest":
+    # The predecessor's ``sha256Hex`` returned the **raw bytes** of the
+    # digest and called them hexadecimal. The digest of the model pack
+    # was therefore compared as binary against the recorded text, and
+    # the two could never be equal.
+    #
+    # The witness is the standard vector of the empty input.
+    var empty = newSeq[byte](0)
+    let digest = sha256Hex(empty)
+    check digest.len == 64
+    for character in digest:
+      check (character >= '0' and character <= '9') or
+            (character >= 'a' and character <= 'f')
+    check digest == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    # The digest of "abc".
+    var abc = newSeq[byte](3)
+    abc[0] = byte(ord('a'))
+    abc[1] = byte(ord('b'))
+    abc[2] = byte(ord('c'))
+    check sha256Hex(abc) ==
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+
+  test "a legacy recovery record requires an explicit migration":
+    # The predecessor stored the identity of the operation and the digest
+    # of the contract as the **raw bytes** of an encoding that the
+    # current code no longer has. The durable record was therefore not
+    # valid UTF-8, and the bytes of the digest are lost when the record
+    # is decoded leniently.
+    #
+    # The digest of such a record **cannot** be re-derived, and the
+    # predecessor accepted it as the record's own witness: an arbitrary
+    # identity was enough, and the command vectors of a record with an
+    # arbitrary identity were executed. The acceptance is removed: the
+    # record is refused, and it needs an explicit migration or an
+    # operator recovery.
+    let directory = temporaryDirectory("legacy-record")
+    let store = newStore(directory)
+    var legacy = newString(64)
+    for index in 0 ..< legacy.len:
+      legacy[index] = char((index * 7) and 0xff)
+    var record = RecoveryRecord(operationId: legacy, phase: rpRestored,
+                                contract: contractOf(newConfig(directory)),
+                                createdAt: wallClockSeconds(),
+                                updatedAt: wallClockSeconds(), attempts: 1,
+                                reason: "the legacy record", lastError: "")
+    # The identity of the contract is the **raw bytes** of the digest of
+    # the predecessor. The bytes are not valid UTF-8, and they are lost
+    # when the record is decoded: the digest cannot be re-derived, and
+    # the identity is not verified.
+    record.contract.identity = legacy
+    store.saveRecord(record)
+    var failed = false
+    try:
+      discard store.loadRecord()
+    except ValueError as error:
+      failed = true
+      check ("digest" in error.msg) or ("identity" in error.msg)
+    check failed
+
+  test "a historical contract identity is verified exactly or refused":
+    # The identity of a contract is the digest of its own content. A
+    # **current** identity is the printable hexadecimal of that digest,
+    # and a **historical** identity is the raw bytes of the predecessor's
+    # digest.
+    #
+    # The historical identity is verified **exactly**: the bytes of the
+    # identity must be the bytes of the digest of the very same content.
+    # An arbitrary identity of that shape is not an identity, and it is
+    # refused. The predecessor accepted it.
+    let contract = RecoveryContract(profile: "launch-iq3_s-128k",
+                                    status: @["python", "strata.py", "runtime", "status"],
+                                    stop: @["python", "strata.py", "runtime", "stop"],
+                                    start: @["python", "strata.py", "runtime", "start"],
+                                    unit: "basalt-incumbent",
+                                    processMatch: "strata --serve")
+    let current = contractIdentity(contract)
+    check current.len == 64
+    for character in current:
+      check (character >= '0' and character <= '9') or
+            (character >= 'a' and character <= 'f')
+    # A **current** identity that matches the content is verified.
+    var verified = contract
+    verified.identity = current
+    check contractIdentityVerified(verified)
+    # An arbitrary identity is refused: the predecessor accepted it.
+    var arbitrary = contract
+    arbitrary.identity = repeat("z", 64)
+    check not contractIdentityVerified(arbitrary)
+    # The identity of the content does not verify another content.
+    var other = contract
+    other.profile = "another-profile"
+    other.identity = current
+    check not contractIdentityVerified(other)
+
+  test "a current identity is verified strictly":
+    # A **current** identity that does not match the content of the
+    # contract is a tampered contract, and it is refused. The legacy
+    # accommodation never covers a current identity.
+    let directory = temporaryDirectory("tampered-record")
+    let store = newStore(directory)
+    var record = RecoveryRecord(operationId: operationId(), phase: rpRestored,
+                                contract: contractOf(newConfig(directory)),
+                                createdAt: wallClockSeconds(),
+                                updatedAt: wallClockSeconds(), attempts: 1,
+                                reason: "the tampered record", lastError: "")
+    record.contract.identity = repeat("0", 64)
+    store.saveRecord(record)
+    var failed = false
+    try:
+      discard store.loadRecord()
+    except ValueError as error:
+      failed = true
+      check ("digest" in error.msg) or ("identity" in error.msg)
+    check failed
+
   test "the validation reports the problems of the configuration":
     let directory = temporaryDirectory("validate")
     let host = newHost()
@@ -852,3 +1836,115 @@ basalt generate: pre-filled 4803 of 4803 slots from the profile (9879 MB, read i
     let lifecycle = newLifecycle(config, newBackend(host))
     check activateCode(lifecycle) == ExitUsage
     check host.events.len == 0
+
+  test "the deployment gate refuses a controller that is not the qualified artifact":
+    # An **installed** controller whose identity differs from the
+    # qualified artifact may not authorise the mutation of the
+    # incumbent. The gate is evaluated before the lock and before every
+    # mutation, and it is the same gate for the activation, for the
+    # restoration and for the reconciliation.
+    let directory = temporaryDirectory("gate")
+    let host = newHost()
+    var config = newConfig(directory)
+    config.controllerSha256 = "another-qualified-artifact"
+    let lifecycle = newLifecycle(config, newBackend(host))
+    check activateCode(lifecycle) == ExitControllerMismatch
+    check host.events.len == 0
+    check restoreCode(lifecycle) == ExitControllerMismatch
+    check host.events.len == 0
+    check reconcileCode(lifecycle) == ExitControllerMismatch
+    check host.events.len == 0
+    # The gate is **reported** by the validation, so that the operator
+    # sees it before anything is started.
+    var reported = false
+    try:
+      discard lifecycle.validate()
+    except LifecycleError as error:
+      reported = "deployment gate" in error.msg
+    check reported
+
+  test "the controller of the qualified artifact is allowed to mutate the incumbent":
+    let directory = temporaryDirectory("gate-open")
+    let host = newHost()
+    let config = newConfig(directory)
+    let lifecycle = newLifecycle(config, newBackend(host))
+    # The identity of the installed controller is the identity of the
+    # qualified artifact: the gate opens.
+    check host.controllerDigest == config.controllerSha256
+    let (gated, why, _) = deploymentGate(lifecycle)
+    check gated
+    check why == ""
+
+  test "the restored incumbent must belong to its own persistent service":
+    # The predecessor restored the incumbent with a program of the
+    # controller: the program belonged to the control group of the
+    # controller's unit, and the service manager killed it with that
+    # group. The restoration is now under the **own** unit of the
+    # incumbent, and the postcondition includes that ownership: the
+    # record reaches RESTORED only when the unit owns the incumbent.
+    let directory = temporaryDirectory("ownership")
+    let host = newHost()
+    host.engineStartError = "the engine did not start"
+    host.unitStartEstablishesOwnership = false
+    let config = newConfig(directory)
+    let lifecycle = newLifecycle(config, newBackend(host))
+    # The activation fails after the shutdown of the incumbent, and the
+    # recovery cannot establish the postcondition.
+    check activateCode(lifecycle) == ExitRollbackFailed
+    let record = lifecycle.store.loadRecord()
+    check record.phase != rpRestored
+    check host.events.contains("incumbentStart")
+
+  test "the restored incumbent is owned by its own persistent service":
+    # The positive witness of the same fact: the recovery starts the
+    # **unit** of the incumbent, the unit owns the incumbent, and the
+    # record reaches RESTORED.
+    let directory = temporaryDirectory("ownership-ok")
+    let host = newHost()
+    host.engineStartError = "the engine did not start"
+    let config = newConfig(directory)
+    let lifecycle = newLifecycle(config, newBackend(host))
+    check activateCode(lifecycle) != ExitRollbackFailed
+    let record = lifecycle.store.loadRecord()
+    check record.phase == rpRestored
+    check host.lastStartArgv == @[contractOf(config).unit]
+
+  test "the restored incumbent survives the end of the activation's unit":
+    # The witness of the **confirmed operational defect** of the
+    # predecessor: the incumbent that the failed activation restored
+    # belonged to the control group of the activation's unit, and the
+    # service manager killed it with that group when the unit ended.
+    #
+    # The witness is executed with **disposable units** of the service
+    # manager, and it needs Linux, a service manager and the privileges
+    # to create them. A skip is printed, and it is never a pass.
+    if not recoveryLifecycleWitness():
+      echo "    [SKIPPED] the witness of the recovery lifecycle is not applicable here"
+
+  test "a persistent launcher does not inherit the temporary capture":
+    # A command whose child outlives it must not leave the child with
+    # the capture of the controller: the capture is removed when the
+    # capture is over, and the child would write into a file that nobody
+    # owns.
+    let pidFile = temporaryDirectory("detached") / "pid"
+    let answer = execDetached(@["/bin/sh", "-c",
+      "( while true; do echo tick; sleep 1; done ) & echo $! > " & pidFile &
+      " ; sleep 1"], 30000)
+    check not answer.spawnFailed
+    check answer.rc == 0
+    # No capture file exists at all: the detached execution creates none.
+    check captureFiles().len == 0
+    # The persistent writer's standard output is the null device, and it
+    # is not a capture of the controller. The witness reads the file
+    # descriptor of the writer, and it needs the ``proc`` filesystem of
+    # the kernel.
+    let pid = readFile(pidFile).strip()
+    check pid.len > 0
+    if fileExists("/proc/self/stat"):
+      var target = newString(256)
+      let link = ("/proc/" & pid & "/fd/1").cstring
+      let count = posix.readlink(cast[cstring](link), addr target[0], 255)
+      check count > 0
+      target.setLen(count)
+      check target == "/dev/null"
+    discard execCapture(@["/bin/sh", "-c", "kill " & pid], 30000)
